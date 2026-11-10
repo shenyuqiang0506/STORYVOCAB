@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { isTargetWord, normalizeWord, type Vocabulary } from '../../shared/cloze.mjs';
+import { isTargetWord, missingWords, normalizeWord, type Vocabulary } from '../../shared/cloze.mjs';
 import { api, feedback, formatTime, message, type Session, type Snapshot, type Statistics, type StoryRecord } from './api';
 
 const filters = [
@@ -11,10 +11,13 @@ const reviewOrder = new Map([['FORGET', 0], ['VAGUE', 1]]);
 
 export function Study({ session }: { session: Session }) {
   const connected = session.mode !== 'guest' && session.mode !== null;
+  const { generation } = session;
+  const sample = generation.mode === 'fixture' ? generation.sample_words : null;
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [loading, setLoading] = useState(connected);
   const [studyError, setStudyError] = useState('');
   const [filter, setFilter] = useState('focus');
+  const [search, setSearch] = useState('');
   const [words, setWords] = useState<Vocabulary[]>([]);
   const [manual, setManual] = useState('');
   const [title, setTitle] = useState('');
@@ -22,7 +25,8 @@ export function Study({ session }: { session: Session }) {
   const [zh, setZh] = useState('');
   const [level, setLevel] = useState('中级');
   const [style, setStyle] = useState('生活故事');
-  const [form, setForm] = useState<'ai' | 'import'>(connected ? 'ai' : 'import');
+  const [form, setForm] = useState<'ai' | 'import'>(connected && (generation.mode === 'compatible' ||
+    (sample && session.mode === 'fixture')) ? 'ai' : 'import');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [stats, setStats] = useState<Statistics | null>(null);
@@ -48,9 +52,21 @@ export function Study({ session }: { session: Session }) {
 
   const items = (snapshot?.items ?? []).slice().sort((a, b) => (reviewOrder.get(a.first_response ?? '') ?? 2) -
     (reviewOrder.get(b.first_response ?? '') ?? 2) || a.order - b.order);
-  const visible = items.filter(item => filter === 'all' || item.first_response === filter ||
-    filter === 'focus' && (item.first_response === 'FORGET' || item.first_response === 'VAGUE'));
+  const query = normalizeWord(search);
+  const visible = items.filter(item => {
+    const matchesFeedback = filter === 'all' || item.first_response === filter ||
+      (filter === 'focus' && (item.first_response === 'FORGET' || item.first_response === 'VAGUE'));
+    return matchesFeedback && normalizeWord(item.spelling).includes(query);
+  });
   const selected = new Set(words.map(({ word }) => normalizeWord(word)));
+  const onlySampleWords = sample !== null && [...selected].every(word => sample.includes(word));
+  const canGenerate = generation.mode === 'compatible' || (onlySampleWords && selected.size === sample.length);
+  const englishParagraphs = form === 'import' ? splitParagraphs(en) : [];
+  const chineseParagraphs = form === 'import' ? splitParagraphs(zh) : [];
+  const missing = missingWords(englishParagraphs.map(en => ({ en })), words);
+  const canImport = englishParagraphs.length > 0 && missing.length === 0;
+  const canSubmit = !busy && words.length >= 2 && (form === 'import' ? canImport : canGenerate);
+  const translationDifference = chineseParagraphs.length - englishParagraphs.length;
 
   async function refresh() {
     setLoading(true);
@@ -84,12 +100,13 @@ export function Study({ session }: { session: Session }) {
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!canSubmit) return;
     setError('');
     setBusy(true);
     try {
       const record = form === 'ai'
         ? await api<StoryRecord>('/generate', { body: { words: words.map(item => item.word), level, style } })
-        : await api<StoryRecord>('/stories/import', { body: { title, en_paragraphs: splitParagraphs(en), zh_paragraphs: splitParagraphs(zh), vocabulary: words } });
+        : await api<StoryRecord>('/stories/import', { body: { title, en_paragraphs: englishParagraphs, zh_paragraphs: chineseParagraphs, vocabulary: words } });
       window.location.assign(`/stories/${record.id}`);
     } catch (error) {
       setError(message(error));
@@ -114,7 +131,7 @@ export function Study({ session }: { session: Session }) {
         <div className="section-head"><div><p className="eyebrow">01 / 词汇</p><h2 id="study-heading">今日反馈</h2></div>
           {connected && <button className="button subtle" type="button" onClick={() => void refresh()} disabled={loading}>{loading ? '同步中…' : '刷新'}</button>}
         </div>
-        {session.mode === 'fixture' && <p className="notice">当前显示模拟墨墨反馈，可用 art 和 recall 体验短文生成。</p>}
+        {session.mode === 'fixture' && <p className="notice">当前显示模拟墨墨反馈。</p>}
         {!connected && <p className="empty">访客模式可在右侧手动添加词汇。<a href="/">连接墨墨</a>后可按每日反馈筛选。</p>}
         {studyError && <p className="error" role="alert">{studyError}</p>}
         {connected && <>
@@ -123,6 +140,8 @@ export function Study({ session }: { session: Session }) {
           <div className="switches" aria-label="反馈筛选">
             {filters.map(([key, label]) => <button key={key} type="button" aria-pressed={key === filter} onClick={() => setFilter(key)}>{label}</button>)}
           </div>
+          <label>搜索今日词汇<input type="search" autoComplete="off" placeholder="在当前反馈筛选中按拼写搜索"
+            value={search} onChange={event => setSearch(event.target.value)} /></label>
           {visible.length ? <ul className="study-list">
             {visible.map(item => <li key={item.voc_id}>
               <label className="study-row">
@@ -133,7 +152,7 @@ export function Study({ session }: { session: Session }) {
                   {item.first_response ? (Object.hasOwn(feedback, item.first_response) ? feedback[item.first_response] : '未知反馈') : '未反馈'}</span>
               </label>
             </li>)}
-          </ul> : <p className="empty">{loading ? '正在读取今日词汇…' : '当前筛选下没有词汇。'}</p>}
+          </ul> : <p className="empty">{loading ? '正在读取今日词汇…' : '当前筛选下没有匹配的词汇。'}</p>}
           <button className="text-button" type="button" onClick={() => void showStats()}>查看近 30 天反馈</button>
           {statsError && <p className="error" role="alert">{statsError}</p>}
           {stats && <div className="stats">
@@ -155,25 +174,43 @@ export function Study({ session }: { session: Session }) {
           {words.map(({ word }) => <button key={word} type="button" className="word-chip" onClick={() => toggleWord(word)} aria-label={`移除 ${word}`}>{word} <span aria-hidden>×</span></button>)}
         </div>
         <div className="switches" aria-label="短文来源">
-          <button type="button" aria-pressed={form === 'ai'} onClick={() => setForm('ai')}>AI 生成</button>
-          <button type="button" aria-pressed={form === 'import'} onClick={() => setForm('import')}>粘贴短文</button>
+          <button type="button" aria-pressed={form === 'ai'} disabled={generation.mode === 'unavailable' || busy}
+            onClick={() => { setForm('ai'); setError(''); }}>{sample ? '样例短文' : 'AI 生成'}</button>
+          <button type="button" aria-pressed={form === 'import'} disabled={busy}
+            onClick={() => { setForm('import'); setError(''); }}>粘贴短文</button>
         </div>
+        {generation.mode === 'unavailable' && <p className="notice">当前可通过粘贴短文来练习，AI 生成需要先配置模型。</p>}
         <form className="form-stack" onSubmit={create}>
-          {form === 'ai' ? <div className="field-grid">
+          {form === 'ai' && sample && <>
+            <p className="notice">样例短文使用 {sample.join(' 和 ')}。你可以切到「粘贴短文」，用当前选词练习。</p>
+            {onlySampleWords && !canGenerate && <button className="button subtle" type="button" onClick={() => addWords(sample)}>选入样例词</button>}
+          </>}
+          {form === 'ai' && !sample && <div className="field-grid">
             <label>难度<select value={level} onChange={event => setLevel(event.target.value)}><option>初级</option><option>中级</option><option>高级</option></select></label>
             <label>风格<select value={style} onChange={event => setStyle(event.target.value)}><option>生活故事</option><option>旅行见闻</option><option>校园故事</option></select></label>
-          </div> : <>
+          </div>}
+          {form === 'import' && <>
             <label>标题（可选）<input value={title} onChange={event => setTitle(event.target.value)} maxLength={150} /></label>
-            <label>英文原文<textarea required rows={5} value={en} onChange={event => setEn(event.target.value)} placeholder="用空行分隔段落。原文需包含所有目标词。" /></label>
+            <label>英文原文<textarea required rows={5} value={en} onChange={event => setEn(event.target.value)}
+              aria-describedby="import-coverage" placeholder="用空行分隔段落。原文需包含所有目标词。" /></label>
+            <p id="import-coverage" className={missing.length && englishParagraphs.length ? 'notice' : 'muted small'} role="status">
+              {englishParagraphs.length > 0 && words.length > 0
+                ? <>原文已匹配 {words.length - missing.length} / {words.length} 个目标词。{missing.length > 0 && `缺少 ${missing.join('、')}。`}</>
+                : '粘贴英文原文并选择目标词后，这里会显示匹配情况。'}
+            </p>
             <label>中文译文（可选）<textarea rows={3} value={zh} onChange={event => setZh(event.target.value)} placeholder="按英文的段落顺序粘贴译文" /></label>
+            {englishParagraphs.length > 0 && chineseParagraphs.length > 0 && translationDifference !== 0 && <p className="notice" role="status">
+              {translationDifference < 0 ? `后 ${-translationDifference} 段英文在中英对照中会显示「暂无译文」。`
+                : `多出的 ${translationDifference} 段译文会显示在正文之后。`}
+            </p>}
             {words.length > 0 && <details><summary>添加词义提示</summary><div className="form-stack inset">
               {words.map((item, index) => <label key={item.word}>{item.word}<input value={item.meaning ?? ''} maxLength={300}
                 onChange={event => setWords(words.map((word, i) => i === index ? { ...word, meaning: event.target.value } : word))} /></label>)}
             </div></details>}
           </>}
           {error && <p className="error" role="alert">{error}</p>}
-          <button className="button primary" type="submit" disabled={busy || words.length < 2}>
-            {busy ? '正在准备…' : form === 'ai' ? '生成并开始练习' : '导入并开始练习'}
+          <button className="button primary" type="submit" disabled={!canSubmit}>
+            {busy ? '正在准备…' : form === 'import' ? '导入并开始练习' : sample ? '开始样例练习' : '生成并开始练习'}
           </button>
         </form>
       </section>

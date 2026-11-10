@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { HttpError, badInput } from './errors.mjs';
 import { hash, markjiGrammarVersion, tokenPage } from './maimemo.mjs';
 import { beginOidc, finishOidc, oidcEnabled } from './oidc.mjs';
+import { generationAvailability } from './stories.mjs';
 
 const sessionAge = 30 * 24 * 60 * 60 * 1000;
 const stateAge = 5 * 60 * 1000;
@@ -70,7 +71,7 @@ export function registerAuth(app, db, study, origin) {
     const session = await current(req);
     const canAuthorize = session?.mode === 'token' || session?.mode === 'oidc';
     res.json({ mode: session?.mode ?? null, auth_mode: oidcEnabled() ? 'oidc' : 'fixture', token_page: tokenPage, env_token: Boolean(process.env.MAIMEMO_TOKEN),
-      can_write: canAuthorize && markjiGrammarVersion() !== null });
+      can_write: canAuthorize && markjiGrammarVersion() !== null, generation: generationAvailability() });
   });
 
   app.post('/api/auth/guest', async (req, res) => {

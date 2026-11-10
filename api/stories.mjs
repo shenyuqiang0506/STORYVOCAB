@@ -64,25 +64,32 @@ export function validateModelStory(result, targets) {
 
 const promptVersion = 'story-v1';
 
+export function generationAvailability() {
+  const { AI_MODE: mode = 'fixture', AI_BASE_URL: base, AI_MODEL: model, AI_API_KEY: key } = process.env;
+  if (mode === 'fixture') return { mode, sample_words: fixture.vocabulary.map(({ word }) => word) };
+  if (mode === 'compatible' && base?.trim() && model?.trim() && key?.trim()) return { mode };
+  return { mode: 'unavailable' };
+}
+
 export async function generateStory(body, request = fetch) {
   const values = Array.isArray(body?.words) ? body.words.map(word => ({ word })) : null;
   const targets = targetVocabulary(values);
   const words = targets.map(({ word }) => word);
   const level = text(body.level, 30, '难度', true) || '中级';
   const style = text(body.style, 60, '风格', true) || '生活故事';
-  const mode = process.env.AI_MODE ?? 'fixture';
+  const generation = generationAvailability();
   const metadata = { prompt_version: promptVersion, level, style };
-  if (mode === 'fixture') {
-    if (words.length !== 2 || !words.map(normalizeWord).every(word => ['art', 'recall'].includes(word))) {
+  if (generation.mode === 'fixture') {
+    if (words.length !== generation.sample_words.length || !words.map(normalizeWord).every(word => generation.sample_words.includes(word))) {
       throw new HttpError(400, 'fixture_words', '样例模式支持 art 和 recall。其他词可粘贴短文练习，或配置真实模型。');
     }
     return { story: validateModelStory(fixture, targets), ...metadata, model: 'fixture' };
   }
 
-  const { AI_MODEL: model, AI_API_KEY: key, AI_BASE_URL: base } = process.env;
-  if (mode !== 'compatible' || !base || !model || !key) {
+  if (generation.mode === 'unavailable') {
     throw new HttpError(503, 'model_not_configured', '请配置 AI_BASE_URL、AI_MODEL 和 AI_API_KEY。');
   }
+  const { AI_MODEL: model, AI_API_KEY: key, AI_BASE_URL: base } = process.env;
   for (let attempt = 0; attempt < 2; attempt++) {
     let response;
     try {

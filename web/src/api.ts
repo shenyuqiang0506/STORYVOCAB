@@ -1,6 +1,8 @@
 import type { Score, Story } from '../../shared/cloze.mjs';
 
-export type Session = { mode: 'guest' | 'fixture' | 'token' | 'oidc' | null; auth_mode: 'fixture' | 'oidc'; token_page: string; env_token: boolean; can_write: boolean };
+export type Session = { mode: 'guest' | 'fixture' | 'token' | 'oidc' | null; auth_mode: 'fixture' | 'oidc'; token_page: string; env_token: boolean;
+  can_write: boolean;
+  generation: { mode: 'fixture'; sample_words: string[] } | { mode: 'compatible' | 'unavailable' } };
 export type StudyItem = { voc_id: string; spelling: string; order: number; first_response: string | null; is_new: boolean; is_finished: boolean };
 export type Snapshot = { study_date: string; items: StudyItem[]; synced_at: string | null; possibly_incomplete: boolean; error?: string };
 export type StoryRecord = { id: string; source: 'ai' | 'import'; created_at: string; story: Story };
