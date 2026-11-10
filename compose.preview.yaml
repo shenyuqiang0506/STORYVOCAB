@@ -1,0 +1,62 @@
+name: storyvocab-preview
+
+services:
+  mongo:
+    image: mongo:7.0
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: storyvocab_admin
+      MONGO_INITDB_ROOT_PASSWORD: ${PREVIEW_MONGO_ADMIN_PASSWORD:?Set the preview MongoDB admin password}
+      MONGO_INITDB_DATABASE: storyvocab
+      PREVIEW_MONGO_APP_PASSWORD: ${PREVIEW_MONGO_APP_PASSWORD:?Set the preview MongoDB application password}
+    volumes:
+      - mongo_data:/data/db
+      - ./deploy/preview.mongo.js:/docker-entrypoint-initdb.d/preview.js:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --host mongo storyvocab --username storyvocab --password \"$$PREVIEW_MONGO_APP_PASSWORD\" --norc --quiet --eval 'quit(db.runCommand({ping: 1}).ok === 1 ? 0 : 1)'"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  api:
+    build:
+      context: .
+      target: api
+    command: ["node", "api/server.mjs"]
+    user: node
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      MONGODB_URI: mongodb://storyvocab:${PREVIEW_MONGO_APP_PASSWORD:?Set the preview MongoDB application password}@mongo:27017/storyvocab
+      PUBLIC_ORIGIN: http://127.0.0.1:15173
+      SESSION_COOKIE_PREFIX: sv_preview
+      TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:?Set a separate preview encryption key}
+      AI_MODE: ${AI_MODE:-fixture}
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_API_KEY: ${AI_API_KEY:-}
+      MARKJI_WRITE_ENABLED: "false"
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  web:
+    build:
+      context: .
+      target: web-static
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:15173:80"
+    depends_on:
+      api:
+        condition: service_healthy
+        restart: true
+
+volumes:
+  mongo_data:

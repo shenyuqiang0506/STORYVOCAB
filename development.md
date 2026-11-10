@@ -189,6 +189,32 @@ API 以 `code`、`message`、可选 `details` 表示错误。参数无效返回 
 
 完成 M1 和 M2 后，依据实际需求决定是否部署。单人单机使用可继续保留本地模式。出现跨设备访问、多人使用或定时同步需求时，再选择服务器。M3 的验证可从本机访问上游完成，测试用的数据和凭证与日常账号隔离。
 
+### SSH 私有内测
+
+在装有 Docker Engine 28 或更新版本和 Compose 的服务器上，用 `compose.preview.yaml` 启动内测。Web 使用静态构建，MongoDB 使用独立数据卷和应用账号，入口绑定服务器的 `127.0.0.1:15173`。内测使用独立的会话 Cookie 名，与本地词境分开登录。[Docker 端口发布说明](https://docs.docker.com/engine/network/port-publishing/#publishing-ports)
+
+将已审核的 Git 版本放在服务器的独立目录。在该目录第一次启动前生成新的 `.env`，MongoDB 密码使用十六进制以便直接用于连接字符串。已有数据卷继续使用对应的凭证和加密密钥。
+
+```sh
+if [ ! -e .env ]; then
+  umask 077
+  {
+    printf 'PREVIEW_MONGO_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 32)"
+    printf 'PREVIEW_MONGO_APP_PASSWORD=%s\n' "$(openssl rand -hex 32)"
+    printf 'TOKEN_ENCRYPTION_KEY=%s\n' "$(openssl rand -hex 32)"
+  } > .env
+fi
+docker compose -f compose.preview.yaml up -d --build --wait
+```
+
+默认使用样例模型，可在内测 `.env` 中配置独立的 DeepSeek 凭证后启用真实生成。真实墨墨词汇可在内测页面通过 Token 连接，真实写卡开关保持关闭。通过以下隧道在本机打开 `http://127.0.0.1:15173`。
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:15173:127.0.0.1:15173 user@server
+```
+
+### 公网开放
+
 如果部署到服务器，使用生产 Compose 配置运行 Web、API、MongoDB 和已启用的任务容器。Web 镜像使用生产构建的静态资源，由容器内的反向代理提供 HTTPS 并将 `/api` 转发给 API。宿主机只发布 Web 的入口端口，API、MongoDB 和任务容器通过 Compose 网络通信。生产镜像按发布版本固定，数据库和 TLS 证书使用持久卷。启用 MongoDB 认证，生产凭证按容器职责注入。墨墨回调改为已登记的 HTTPS 地址。
 
 | 门槛 | 对外开放前的验收 |

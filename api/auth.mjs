@@ -7,8 +7,6 @@ import { generationAvailability } from './stories.mjs';
 const sessionAge = 30 * 24 * 60 * 60 * 1000;
 const stateAge = 5 * 60 * 1000;
 const secret = () => randomBytes(32).toString('base64url');
-const sessionCookie = 'sv_session';
-const browserCookie = 'sv_browser';
 
 function cookie(req, name) {
   const entry = req.headers.cookie?.split(';').map(item => item.trim()).find(item => item.startsWith(`${name}=`));
@@ -54,6 +52,9 @@ export async function getStoredToken(db, userId, { markji = false } = {}) {
 }
 
 export function registerAuth(app, db, study, origin) {
+  const cookiePrefix = process.env.SESSION_COOKIE_PREFIX || 'sv';
+  const sessionCookie = `${cookiePrefix}_session`;
+  const browserCookie = `${cookiePrefix}_browser`;
   const sessions = db.collection('sessions');
   const transactions = db.collection('auth_transactions');
   const users = db.collection('users');

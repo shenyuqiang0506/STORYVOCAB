@@ -15,3 +15,10 @@ COPY shared ./shared
 COPY tsconfig.json ./
 EXPOSE 5173
 CMD ["npm", "run", "web"]
+
+FROM web AS web-build
+RUN npm run build
+
+FROM nginx:stable-alpine AS web-static
+COPY --from=web-build /app/web/dist /usr/share/nginx/html
+COPY deploy/preview.nginx.conf /etc/nginx/conf.d/default.conf
