@@ -215,7 +215,13 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:15173:127.0.0.1:15173 user@serve
 
 ### 公网开放
 
-如果部署到服务器，使用生产 Compose 配置运行 Web、API、MongoDB 和已启用的任务容器。Web 镜像使用生产构建的静态资源，由容器内的反向代理提供 HTTPS 并将 `/api` 转发给 API。宿主机只发布 Web 的入口端口，API、MongoDB 和任务容器通过 Compose 网络通信。生产镜像按发布版本固定，数据库和 TLS 证书使用持久卷。启用 MongoDB 认证，生产凭证按容器职责注入。墨墨回调改为已登记的 HTTPS 地址。
+公网内测在独立目录生成一份新的 `.env`，沿用上节的凭证变量，另加 `STORYVOCAB_SITE`。将其设为公网 IPv4 或指向本机的域名，只填主机名或 IP。宿主机的 TCP 80 和 443 由 Caddy 发布，API、MongoDB 和静态 Web 走容器网络。Caddy 自动签发和续订短期 HTTPS 证书。TLS 证书和数据库分别使用持久卷。[Let's Encrypt IP 地址证书](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability)
+
+```sh
+docker compose -f compose.preview.yaml -f compose.public.yaml up -d --build --wait
+```
+
+公网内测使用独立的数据库和登录会话，默认运行样例模型。网关为 API 设置按来源和全站的请求速率限制。面向更多用户开放前，按下表验收真实集成。启用墨墨 OIDC 时，将回调地址登记为站点的 HTTPS 地址。
 
 | 门槛 | 对外开放前的验收 |
 | --- | --- |

@@ -1,0 +1,30 @@
+name: storyvocab-public
+
+services:
+  api:
+    environment:
+      PUBLIC_ORIGIN: https://${STORYVOCAB_SITE:?Set the public hostname or IPv4 address}
+      SESSION_COOKIE_PREFIX: sv_public
+
+  web:
+    ports: !reset []
+    volumes:
+      - ./deploy/public.nginx.conf:/etc/nginx/conf.d/default.conf:ro
+
+  gateway:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    environment:
+      STORYVOCAB_SITE: ${STORYVOCAB_SITE:?Set the public hostname or IPv4 address}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - tls_data:/data
+    depends_on:
+      web:
+        condition: service_started
+
+volumes:
+  tls_data:
