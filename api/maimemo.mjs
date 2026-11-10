@@ -77,7 +77,8 @@ export async function maimemoRequest(token, path, { method = 'GET', body, write 
 
     if (response.ok) {
       try {
-        return await response.json();
+        const payload = await response.json();
+        return payload?.data ?? payload;
       } catch {
         throw new HttpError(502, 'maimemo_invalid_response', '墨墨返回的数据格式无法识别。');
       }
@@ -109,7 +110,7 @@ const studyFixture = [
 export async function readToday(token, mode) {
   const response = mode === 'fixture' ? { today_items: studyFixture } :
     await maimemoRequest(token, todayPath, { method: 'POST', body: { limit: 1000 } });
-  const todayItems = response?.today_items ?? response?.data?.today_items;
+  const todayItems = response?.today_items;
   if (!Array.isArray(todayItems) || todayItems.length > 1000) {
     throw new HttpError(502, 'maimemo_invalid_response', '墨墨今日词汇的格式与接口文档不符。');
   }

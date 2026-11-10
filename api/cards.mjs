@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { toMarkji } from '../shared/cloze.mjs';
-import { getStoredToken } from './auth.mjs';
+import { encryptToken, getStoredToken, validateMaimemoToken } from './auth.mjs';
 import { HttpError, badInput } from './errors.mjs';
 import { hash, maimemoRequest, markjiGrammarVersion } from './maimemo.mjs';
 import { ownStory } from './stories.mjs';
@@ -9,9 +9,16 @@ const decksPath = '/api/v1/markji/decks';
 const deckPath = deck => `${decksPath}/${encodeURIComponent(deck)}`;
 const chapterPath = (deck, chapter) => `${deckPath(deck)}/chapters/${encodeURIComponent(chapter)}`;
 
+function requireCardAccount(session) {
+  if (!['token', 'oidc'].includes(session.mode)) {
+    throw new HttpError(403, 'markji_account_required', '请先登录墨墨账号。');
+  }
+}
+
 function requireWrite(session) {
+  requireCardAccount(session);
   const grammarVersion = markjiGrammarVersion();
-  if (!['token', 'oidc'].includes(session.mode) || grammarVersion === null) {
+  if (grammarVersion === null) {
     throw new HttpError(403, 'markji_disabled', '请先连接墨墨，并在本机确认写入权限和语法版本。');
   }
   return grammarVersion;
@@ -27,18 +34,29 @@ function visibleJob({ _id, status, remote_card_id, attempts, next_retry_at, erro
     deck_id: payload.deck, chapter_id: payload.chapter };
 }
 
+async function listTargets(token, deck) {
+  const response = deck === undefined ? await maimemoRequest(token, `${decksPath}?offset=0&limit=100`) :
+    await maimemoRequest(token, `${deckPath(remoteId(deck))}/chapters`);
+  const list = deck === undefined ? response?.decks : response?.chapters;
+  if (!Array.isArray(list)) throw new HttpError(502, 'markji_response', '无法读取墨墨牌组或章节。');
+  return list.filter(item => typeof item?.id === 'string').map(item => ({ id: item.id, name: item.name ?? item.title ?? item.id }));
+}
+
 export function registerCards(app, db, authorize) {
   const jobs = db.collection('jobs');
-  app.get('/api/cards/targets', authorize, async (req, res) => {
-    requireWrite(req.session);
-    const token = await getStoredToken(db, req.session.user_id);
-    const deck = req.query.deck;
-    const response = deck === undefined ? await maimemoRequest(token, `${decksPath}?offset=0&limit=100`) :
-      await maimemoRequest(token, `${deckPath(remoteId(deck))}/chapters`);
-    const list = deck === undefined ? response?.decks : response?.chapters;
-    if (!Array.isArray(list)) throw new HttpError(502, 'markji_response', '无法读取墨墨牌组或章节。');
-    const items = list.filter(item => typeof item?.id === 'string').map(item => ({ id: item.id, name: item.name ?? item.title ?? item.id }));
+  app.post('/api/cards/connect', authorize, async (req, res) => {
+    requireCardAccount(req.session);
+    const token = validateMaimemoToken(req.body?.token);
+    const markji_token_cipher = encryptToken(token);
+    const items = await listTargets(token);
+    await db.collection('users').updateOne({ _id: req.session.user_id }, { $set: { markji_token_cipher } });
     res.json({ items });
+  });
+
+  app.get('/api/cards/targets', authorize, async (req, res) => {
+    requireCardAccount(req.session);
+    const token = await getStoredToken(db, req.session.user_id, { markji: true });
+    res.json({ items: await listTargets(token, req.query.deck) });
   });
 
   app.post('/api/cards/create', authorize, async (req, res) => {
@@ -108,7 +126,7 @@ export async function processCardJob(db) {
   let mayHaveCreated = job.status === 'needs_reconcile';
 
   try {
-    const token = await getStoredToken(db, job.user_id);
+    const token = await getStoredToken(db, job.user_id, { markji: true });
     const { payload } = job;
     if (mayHaveCreated) {
       const { chapter, cards } = await getChapter(token, payload, true);

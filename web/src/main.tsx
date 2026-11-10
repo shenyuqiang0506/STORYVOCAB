@@ -127,7 +127,7 @@ function App() {
   if (path === '/' || !session.mode) return <Shell session={session}><Login session={session} /></Shell>;
   const story = path.match(/^\/stories\/([0-9a-f]{24})$/);
   return <Shell session={session}>
-    {path === '/study/today' ? <Study session={session} /> : path === '/history' ? <HistoryPage /> : story ? <Practice id={story[1]} canWrite={session.can_write} /> :
+    {path === '/study/today' ? <Study session={session} /> : path === '/history' ? <HistoryPage /> : story ? <Practice id={story[1]} canBrowseCards={session.can_browse_cards} canWrite={session.can_write} /> :
       <p className="empty">找不到这个页面。<a href="/study/today">返回今日选词</a></p>}
   </Shell>;
 }

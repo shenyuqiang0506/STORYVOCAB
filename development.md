@@ -123,6 +123,7 @@ Markji： [F#1#Art] helps me [F#2#recall] the \[scene\]. I [F#2#recall] the deta
 | M1 | `GET /api/generations/:id/practice` | 查询当前用户该短文的练习记录和成绩。 |
 | M2 | `POST /api/generate` | 接收 `words` 及可选 `level`、`style`。校验和保存成功后返回 `id` 和短文。 |
 | M3 | `POST /api/cards/create` · `GET /api/jobs/:id` | 提交已授权的 Markji 写入任务，以及查询写入或核对状态。 |
+| M3 | `POST /api/cards/connect` | 验证当前账号提供的记忆卡 Token 能读取自建牌组，再单独加密保存。 |
 | M3 | `GET /api/cards/targets` · `GET /api/generations/:id/jobs` | 读取自建牌组与章节，以及短文的历史任务。 |
 | M3 | `POST /api/jobs/:id/retry` | 用户核对远端章节后重试原任务。 |
 | M3 | `GET /api/stats/forget?days=30` | 返回已同步快照的首次反馈分布与难词排序，附样本数和覆盖日期。 |
@@ -131,7 +132,7 @@ API 以 `code`、`message`、可选 `details` 表示错误。参数无效返回 
 
 | 集合 | 字段与约束 |
 | --- | --- |
-| `users` · M1 | 本地 `_id`、`settings`、`created_at`。正式接入后保存可验证的外部账号标识，并建立唯一映射。 |
+| `users` · M1/M3 | 本地 `_id`、`settings`、`created_at`。墨墨背单词和记忆卡 Token 分开加密保存。正式接入后保存可验证的外部账号标识，并建立唯一映射。 |
 | `generations` · M1/M2 | `user_id`、`source`（`import` 或 `ai`）、`input_words`、`story`、`created_at`。生成记录附 `model`、`prompt_version` 和可用的 `usage`。建立历史查询索引 `{user_id, created_at, _id}`。 |
 | `practice_sessions` · M1 | `user_id`、`generation_id`、`attempt_id`、`answer_items`、`correct_count`、`total_count`、`checked_at`。唯一键 `{user_id, generation_id, attempt_id}`。 |
 | `study_snapshots` · M1 | 按 `{user_id, study_date}` 唯一保存当天词汇、同步时间和截断标记。词项按 `voc_id` 去重，保留拼写、学习顺序、首次反馈及新学和完成状态。用一次写入替换快照，避免出现一半旧数据、一半新数据。 |
@@ -161,7 +162,9 @@ API 以 `code`、`message`、可选 `details` 表示错误。参数无效返回 
 
 文本导出在 M1 交付。M3 写入前需要授权凭证、可写的自建牌组与章节，以及验证过的语法版本。先用牌组列表和章节查询让用户选择目标。建卡使用 `POST /api/v1/markji/decks/{deck}/chapters/{chapter}/cards`，请求体包含与路径一致的 `deck` 和 `chapter`、`card.content` 和整数 `card.grammar_version`，可选 `order`。文档未给出适用的语法版本值，启用写入前需用已知可用的卡片或官方说明确认。成功后保存响应中的 `card.id`。[建卡接口](/Users/shen/Desktop/document.yaml:1375)
 
-确认语法版本和写入权限后，在 `.env` 设置 `MARKJI_WRITE_ENABLED=true` 和 `MARKJI_GRAMMAR_VERSION`，再执行 `docker compose --profile markji up -d --build --wait` 启动任务容器。写卡从短文页显式提交，默认配置仅开放文本导出。
+短文页的「墨墨记忆卡」面板可以连接记忆卡 Token 并浏览自建牌组与章节。只读验证通过后，后端将记忆卡 Token 与背单词 Token 分开加密保存。当前背单词 Token 读取记忆卡牌组时返回 403，可在墨墨记忆卡网页版的「开放 API」获取相应 Token。[墨墨记忆卡官方说明](https://memodocs.maimemo.com/docs/markji-help-261027)
+
+确认语法版本和写入权限后，在 `.env` 设置 `MARKJI_WRITE_ENABLED=true` 和 `MARKJI_GRAMMAR_VERSION`，再执行 `docker compose --profile markji up -d --build --wait` 启动任务容器。写卡从短文页显式提交，默认配置允许浏览牌组和章节、导出文本。
 
 对相同短文、卡片类型和目标章节使用同一幂等键。先原子登记本地任务，再由单一任务领取者写入。任务状态为 `pending`、`running`、`succeeded`、`needs_reconcile` 或 `failed`。重复提交返回同一任务。发出建卡请求前记录目标章节的卡片 ID 和内容指纹。若超时、连接中断，或进程中断后无法判断请求结果，任务进入 `needs_reconcile`。领取锁过期后同样先核对，避免自动重新发出创建请求。
 

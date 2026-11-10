@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { scoreAnswers, segmentText, toMarkji } from '../shared/cloze.mjs';
 import { importStory, generateStory } from '../api/stories.mjs';
-import { configureMaimemo, readToday } from '../api/maimemo.mjs';
+import { configureMaimemo, maimemoRequest, readToday } from '../api/maimemo.mjs';
 import { studyDate } from '../api/study.mjs';
 
 const vocabulary = [{ word: 'art' }, { word: "don't" }];
@@ -44,6 +44,19 @@ test('today sync reads the live data envelope and preserves the first response',
   assert.deepEqual(items, [
     { voc_id: 'test-id', spelling: 'art', order: 1, first_response: 'FORGET', is_new: false, is_finished: true },
   ]);
+});
+
+test('Markji requests accept both documented fields and the data envelope', async t => {
+  configureMaimemo({ collection: () => ({ updateOne: async () => ({ matchedCount: 1 }) }) });
+  const decks = { decks: [{ id: 'deck', name: 'Test deck' }] };
+  const card = { card: { id: 'new-card' } };
+  const requests = [Response.json(decks), Response.json({ data: card })];
+  t.mock.method(globalThis, 'fetch', async () => requests.shift());
+
+  assert.deepEqual(await maimemoRequest('test-token', '/api/v1/markji/decks'), decks);
+  assert.deepEqual(await maimemoRequest('test-token', '/api/v1/markji/decks/deck/chapters/chapter/cards', {
+    method: 'POST', write: true, body: { deck: 'deck', chapter: 'chapter', card: { content: '[F#1#art]', grammar_version: 1 } },
+  }), card);
 });
 
 test('model output retries once when invalid, truncated, or missing a target', async () => {

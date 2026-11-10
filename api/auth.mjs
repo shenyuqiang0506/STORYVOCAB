@@ -24,20 +24,27 @@ function tokenKey() {
   return Buffer.from(hex, 'hex');
 }
 
-function encryptToken(token) {
+export function validateMaimemoToken(token) {
+  if (typeof token !== 'string' || !/^[\x21-\x7e]{8,4096}$/.test(token)) throw badInput('请输入从墨墨官方获取的 Token。');
+  return token;
+}
+
+export function encryptToken(token) {
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', tokenKey(), iv);
   return Buffer.concat([iv, cipher.update(token, 'utf8'), cipher.final(), cipher.getAuthTag()]).toString('base64');
 }
 
-export async function getStoredToken(db, userId) {
+export async function getStoredToken(db, userId, { markji = false } = {}) {
   const user = await db.collection('users').findOne({ _id: userId });
-  if (!user?.token_cipher) throw new HttpError(401, 'maimemo_required', '请先连接墨墨。');
-  if (user.token_expires_at && user.token_expires_at <= new Date()) {
+  const markjiCipher = markji && user?.markji_token_cipher;
+  const encrypted = markjiCipher || user?.token_cipher;
+  if (!encrypted) throw new HttpError(401, 'maimemo_required', '请先连接墨墨。');
+  if (!markjiCipher && user.token_expires_at && user.token_expires_at <= new Date()) {
     throw new HttpError(401, 'maimemo_credentials', '墨墨授权已过期，请重新登录。');
   }
   try {
-    const data = Buffer.from(user.token_cipher, 'base64');
+    const data = Buffer.from(encrypted, 'base64');
     const decipher = createDecipheriv('aes-256-gcm', tokenKey(), data.subarray(0, 12));
     decipher.setAuthTag(data.subarray(-16));
     return Buffer.concat([decipher.update(data.subarray(12, -16)), decipher.final()]).toString('utf8');
@@ -71,7 +78,7 @@ export function registerAuth(app, db, study, origin) {
     const session = await current(req);
     const canAuthorize = session?.mode === 'token' || session?.mode === 'oidc';
     res.json({ mode: session?.mode ?? null, auth_mode: oidcEnabled() ? 'oidc' : 'fixture', token_page: tokenPage, env_token: Boolean(process.env.MAIMEMO_TOKEN),
-      can_write: canAuthorize && markjiGrammarVersion() !== null, generation: generationAvailability() });
+      can_browse_cards: canAuthorize, can_write: canAuthorize && markjiGrammarVersion() !== null, generation: generationAvailability() });
   });
 
   app.post('/api/auth/guest', async (req, res) => {
@@ -126,8 +133,7 @@ export function registerAuth(app, db, study, origin) {
   });
 
   app.post('/api/auth/maimemo/token', async (req, res) => {
-    const token = req.body?.token ?? process.env.MAIMEMO_TOKEN;
-    if (typeof token !== 'string' || !/^[\x21-\x7e]{8,4096}$/.test(token)) throw badInput('请输入从墨墨官方获取的 Token。');
+    const token = validateMaimemoToken(req.body?.token ?? process.env.MAIMEMO_TOKEN);
     const encrypted = encryptToken(token);
     const userId = `token:${hash(token)}`;
     await study.sync(userId, 'token', token);

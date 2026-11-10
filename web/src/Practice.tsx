@@ -4,11 +4,12 @@ import { api, formatTime, message, type CardTarget, type Job, type Practice as R
 
 const jobLabels = { pending: '已排队', running: '写入中', succeeded: '已写入', needs_reconcile: '待核对', failed: '失败' };
 
-function CardWriter({ storyId }: { storyId: string }) {
-  const [decks, setDecks] = useState<CardTarget[]>([]);
-  const [chapters, setChapters] = useState<CardTarget[]>([]);
+function MarkjiPanel({ storyId, canWrite }: { storyId: string; canWrite: boolean }) {
+  const [decks, setDecks] = useState<CardTarget[] | null>(null);
+  const [chapters, setChapters] = useState<CardTarget[] | null>(null);
   const [deck, setDeck] = useState('');
   const [chapter, setChapter] = useState('');
+  const [token, setToken] = useState('');
   const [job, setJob] = useState<Job | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [error, setError] = useState('');
@@ -37,28 +38,58 @@ function CardWriter({ storyId }: { storyId: string }) {
     finally { setBusy(false); }
   }
 
+  function showDecks(items: CardTarget[]) {
+    setDecks(items);
+    setDeck('');
+    setChapter('');
+    setChapters(null);
+  }
+
+  function connect(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || !token.trim()) return;
+    void run(async () => {
+      const { items } = await api<{ items: CardTarget[] }>('/cards/connect', { body: { token: token.trim() } });
+      showDecks(items);
+      setToken('');
+    });
+  }
+
   function selectDeck(value: string) {
     setDeck(value);
     setChapter('');
-    setChapters([]);
+    setChapters(null);
     if (value) void run(async () => setChapters((await api<{ items: CardTarget[] }>(`/cards/targets?deck=${encodeURIComponent(value)}`)).items));
   }
 
   function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!canWrite || busy || !chapter) return;
     setConfirmed(false);
     void run(async () => showJob(await api<Job>('/cards/create', { body: { generation_id: storyId, deck_id: deck, chapter_id: chapter } })));
   }
 
   return <details className="surface">
-    <summary>写入墨墨记忆卡</summary>
+    <summary>墨墨记忆卡</summary>
+    <details className="inset">
+      <summary>连接或更换记忆卡 Token</summary>
+      <p className="muted small inset">在墨墨记忆卡网页端的「开放 API」获取 Token。<a href="https://www.markji.com/" target="_blank" rel="noreferrer">打开墨墨记忆卡 ↗</a></p>
+      <form className="form-stack inset" onSubmit={connect}>
+        <label>记忆卡 API Token<input type="password" autoComplete="off" required maxLength={4096}
+          value={token} onChange={event => setToken(event.target.value)} /></label>
+        <button className="button subtle" type="submit" disabled={busy || !token.trim()}>验证并连接</button>
+      </form>
+    </details>
     <form className="form-stack inset" onSubmit={create}>
-      <button type="button" className="button subtle" disabled={busy} onClick={() => void run(async () => setDecks((await api<{ items: CardTarget[] }>('/cards/targets')).items))}>读取自建牌组</button>
+      <button type="button" className="button subtle" disabled={busy} onClick={() => void run(async () => showDecks((await api<{ items: CardTarget[] }>('/cards/targets')).items))}>读取自建牌组</button>
       <div className="field-grid">
-        <label>牌组<select value={deck} disabled={busy} onChange={event => selectDeck(event.target.value)}><option value="">选择牌组</option>{decks.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-        <label>章节<select value={chapter} disabled={busy} onChange={event => setChapter(event.target.value)}><option value="">选择章节</option>{chapters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label>牌组<select value={deck} disabled={busy || !decks?.length} onChange={event => selectDeck(event.target.value)}><option value="">选择牌组</option>{decks?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label>章节<select value={chapter} disabled={busy || !chapters?.length} onChange={event => setChapter(event.target.value)}><option value="">选择章节</option>{chapters?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
       </div>
-      <button className="button primary" type="submit" disabled={busy || !chapter}>提交写卡任务</button>
+      {decks?.length === 0 && <p className="muted small">没有可用的自建牌组。</p>}
+      {chapters?.length === 0 && <p className="muted small">这个牌组还没有章节。</p>}
+      {canWrite ? <button className="button primary" type="submit" disabled={busy || !chapter}>提交写卡任务</button>
+        : <p className="muted small">当前可浏览牌组和章节，写入尚未启用。</p>}
     </form>
     {job && <div className="form-stack inset">
       {jobs.length > 1 && <label>已提交任务<select value={job.id} onChange={event => {
@@ -67,7 +98,7 @@ function CardWriter({ storyId }: { storyId: string }) {
       }}>{jobs.map(item => <option key={item.id} value={item.id}>{item.chapter_id} · {jobLabels[item.status]}</option>)}</select></label>}
       <p role="status">{jobLabels[job.status]}{job.remote_card_id && ` · ${job.remote_card_id}`}{job.error && ` · ${job.error}`}</p>
       <button className="button subtle" type="button" disabled={busy} onClick={() => void run(async () => showJob(await api<Job>(`/jobs/${job.id}`)))}>刷新任务状态</button>
-      {(job.status === 'needs_reconcile' || job.status === 'failed') && !job.next_retry_at && <>
+      {canWrite && (job.status === 'needs_reconcile' || job.status === 'failed') && !job.next_retry_at && <>
         <label className="check-row"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />我已在墨墨检查目标章节，确认没有创建卡片</label>
         <button className="button subtle" type="button" disabled={busy || !confirmed} onClick={() => void run(async () => {
           showJob(await api<Job>(`/jobs/${job.id}/retry`, { body: { confirmed: true } }));
@@ -82,7 +113,7 @@ function CardWriter({ storyId }: { storyId: string }) {
 const modes = [['original', '原文'], ['cloze', '挖空'], ['bilingual', '中英对照']] as const;
 type Mode = typeof modes[number][0];
 
-export function Practice({ id, canWrite }: { id: string; canWrite: boolean }) {
+export function Practice({ id, canBrowseCards, canWrite }: { id: string; canBrowseCards: boolean; canWrite: boolean }) {
   const [record, setRecord] = useState<StoryRecord | null>(null);
   const [past, setPast] = useState<Result[]>([]);
   const [mode, setMode] = useState<Mode>('cloze');
@@ -205,7 +236,7 @@ export function Practice({ id, canWrite }: { id: string; canWrite: boolean }) {
               <button type="button" className="text-button" onClick={download}>下载文本</button></div>
           </div>}
         </section>
-        {canWrite && <CardWriter storyId={id} />}
+        {canBrowseCards && <MarkjiPanel storyId={id} canWrite={canWrite} />}
         <section className="surface">
           <p className="eyebrow">PRACTICE LOG</p><h2>练习记录</h2>
           {past.length ? <ul className="simple-list">{past.map(item => <li key={item.attempt_id}>{formatTime(item.checked_at)} <strong>{item.correct_count} / {item.total_count}</strong></li>)}</ul> : <p className="muted">提交检查后，成绩会保存在这里。</p>}
