@@ -1,4 +1,8 @@
 services:
+  mongo:
+    ports:
+      - "127.0.0.1:27017:27017"
+
   api:
     command: ["node", "--watch", "--inspect=0.0.0.0:9229", "api/server.mjs"]
     ports:

@@ -51,6 +51,8 @@ docker compose -f compose.yaml -f compose.debug.yaml up -d --build --wait
 
 在 WebStorm 创建 Node.js 远程调试配置，连接 `127.0.0.1:9229`，将容器路径 `/app` 映射到项目根目录。源码保存后，Web 热更新，API 自动重启。恢复普通启动时使用 `docker compose up -d --build --wait`。
 
+调试配置也会把 MongoDB 端口绑定到本机回环地址。WebStorm 数据源使用 `mongodb://127.0.0.1:27017/storyvocab_dev`，身份验证选择「无身份验证」。
+
 用 `docker compose exec api npm test` 运行核心测试，用 `docker compose exec web npm run build` 检查前端类型和构建。
 
 ### 墨墨登录与回跳
@@ -169,7 +171,7 @@ API 以 `code`、`message`、可选 `details` 表示错误。参数无效返回 
 
 本机已通过 Docker 健康检查、桌面与 375px Chrome 流程、模拟授权回跳、重复评分、访客隔离，以及容器重建后的数据保留验证。已用真实墨墨 Token 验证今日词汇读取和页面展示。写卡任务已用模拟上游验证响应丢失和进程中断后的核对。真实墨墨 OIDC 回调、写卡和模型生成需配置各自的凭证后验收。
 
-- [ ] M1 在只有 Docker 和 Compose 的宿主机上用一条 Compose 命令构建并启动应用。浏览器能打开 Web、通过同源 `/api` 访问健康接口，宿主机仅发布 Web 的回环端口。执行 `docker compose down` 后重启，验证 MongoDB 数据保留。
+- [ ] M1 在只有 Docker 和 Compose 的宿主机上用一条 Compose 命令构建并启动应用。浏览器能打开 Web、通过同源 `/api` 访问健康接口，默认配置仅发布 Web 的回环端口。执行 `docker compose down` 后重启，验证 MongoDB 数据保留。
 - [ ] M1 用模拟授权验证登录跳转、回跳选词页、退出和重新登录。覆盖用户取消、`state` 错误、过期或重复回调，以及换 Token 失败。墨墨确认契约后用真实账号复验整条链路。
 - [ ] M1 用授权账号读取墨墨今日词汇，对照当日首次反馈。确认默认优先显示「忘记」「模糊」，可查看全部状态并补词。重复刷新当天词汇不产生重复记录。
 - [ ] M1 覆盖缺少反馈、缺少凭证、App 未初始化、限流、上游错误和北京时间跨日。当天缓存标明同步时间，次日只显示新日期的快照。

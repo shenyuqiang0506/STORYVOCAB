@@ -23,6 +23,8 @@ docker compose up -d --build --wait
 docker compose -f compose.yaml -f compose.debug.yaml up -d --build --wait
 ```
 
+同一调试配置允许 WebStorm 的 MongoDB 数据源通过 `mongodb://127.0.0.1:27017/storyvocab_dev` 连接。身份验证选择「无身份验证」。
+
 ```sh
 docker compose exec api npm test
 docker compose exec web npm run build
