@@ -1,0 +1,72 @@
+import express from 'express';
+import { getStoredToken, registerAuth } from './auth.mjs';
+import { registerCards } from './cards.mjs';
+import { connectDatabase, createIndexes } from './database.mjs';
+import { HttpError, badInput } from './errors.mjs';
+import { configureMaimemo } from './maimemo.mjs';
+import { registerStories } from './stories.mjs';
+import { createStudyService } from './study.mjs';
+
+const { client, db } = await connectDatabase();
+await createIndexes(db);
+configureMaimemo(db);
+const app = express();
+const study = createStudyService(db);
+const origin = new URL(process.env.PUBLIC_ORIGIN ?? 'http://127.0.0.1:5173');
+app.disable('x-powered-by');
+
+app.get('/api/health', async (_req, res) => {
+  try {
+    await db.command({ ping: 1 }, { timeoutMS: 2200 });
+    res.json({ status: 'ok', mongo: 'ok' });
+  } catch {
+    res.status(503).json({ status: 'unavailable', mongo: 'unavailable' });
+  }
+});
+
+app.use('/api', (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  res.set('Referrer-Policy', 'no-referrer');
+  if (req.get('Host') !== origin.host || (req.get('Origin') && req.get('Origin') !== origin.origin) ||
+    req.get('Sec-Fetch-Site') === 'cross-site' && req.method !== 'GET') {
+    throw new HttpError(403, 'origin_denied', '请通过词境的本机 Web 地址访问。');
+  }
+  next();
+});
+app.use('/api', express.json({ limit: '256kb' }));
+
+const authorize = registerAuth(app, db, study, origin);
+registerStories(app, db, authorize);
+registerCards(app, db, authorize);
+
+app.get('/api/study/today', authorize, async (req, res) => {
+  res.json(await study.today(req.session.user_id, req.session.mode));
+});
+
+app.post('/api/study/sync', authorize, async (req, res) => {
+  const { user_id, mode } = req.session;
+  const token = mode === 'token' || mode === 'oidc' ? await getStoredToken(db, user_id) : undefined;
+  await study.sync(user_id, mode, token);
+  res.json(await study.today(user_id, mode));
+});
+
+app.get('/api/stats/forget', authorize, async (req, res) => {
+  const days = Number(req.query.days ?? 30);
+  if (!Number.isInteger(days) || days < 1 || days > 90) throw badInput('统计天数须为 1–90。');
+  res.json(await study.stats(req.session.user_id, days));
+});
+
+app.use('/api', (_req, _res, next) => next(new HttpError(404, 'not_found', '找不到这个接口。')));
+app.use((error, _req, res, _next) => {
+  if (error instanceof HttpError) return res.status(error.status).json({ code: error.code, message: error.message, details: error.details });
+  if (error.type === 'entity.parse.failed' || error.type === 'entity.too.large') {
+    return res.status(400).json({ code: 'invalid_json', message: '请求内容格式无效或超出大小限制。' });
+  }
+  console.error('Request failed:', error.name);
+  return res.status(503).json({ code: 'service_unavailable', message: '本机服务暂不可用，请稍后重试。' });
+});
+
+const server = app.listen(3000, '0.0.0.0', () => console.log('StoryVocab API listening on :3000'));
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.once(signal, () => server.close(() => client.close()));
+}

@@ -1,0 +1,31 @@
+# 词境 StoryVocab
+
+词境是一个在本机运行的英语词汇练习工具。它读取墨墨背单词的当日首次反馈，让你优先挑选「忘记」和「模糊」的词，生成或导入双语短文，再用挖空练习巩固。
+
+## 本地启动
+
+启动 Docker Desktop 后，在项目根目录运行以下命令。Web、API 和 MongoDB 都由 Docker Compose 启动。
+
+```sh
+test -f .env || cp .env.example .env
+docker compose up -d --build --wait
+```
+
+打开 [本地词境](http://127.0.0.1:5173)。选择「使用墨墨登录（模拟）」，勾选 `art` 和 `recall` 即可生成样例短文。访客也可以手动添加目标词并粘贴原文。练习支持原文、中英对照、挖空、词义提示、评分和历史，并可导出 Markji 文本。
+
+真实墨墨 Token 已通过本机联调。配置好 `.env` 中的 `TOKEN_ENCRYPTION_KEY` 后，可在登录页提交从墨墨官方获取的 Token，读取真实的今日词汇。真实 OIDC 登录、模型生成和 Markji 写卡的配置及验收状态见 [开发文档](development.md)。
+
+## 调试与测试
+
+用 WebStorm 打开项目目录。需要调试后端时，使用下面的命令启动，连接 `127.0.0.1:9229`，并将容器路径 `/app` 映射到项目根目录。
+
+```sh
+docker compose -f compose.yaml -f compose.debug.yaml up -d --build --wait
+```
+
+```sh
+docker compose exec api npm test
+docker compose exec web npm run build
+```
+
+`docker compose down` 会停止服务并保留 MongoDB 命名卷。`.env` 存放本机配置和凭证，由 Git 忽略。新环境的配置项以 [.env.example](.env.example) 为准。

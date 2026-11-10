@@ -1,0 +1,85 @@
+name: storyvocab
+
+x-api-environment: &api-environment
+  MONGODB_URI: mongodb://mongo:27017/storyvocab_dev
+  PUBLIC_ORIGIN: http://127.0.0.1:5173
+  AI_MODE: ${AI_MODE:-fixture}
+  AI_BASE_URL: ${AI_BASE_URL:-}
+  AI_MODEL: ${AI_MODEL:-}
+  AI_API_KEY: ${AI_API_KEY:-}
+  MAIMEMO_BASE_URL: ${MAIMEMO_BASE_URL:-https://open.maimemo.com/open}
+  MAIMEMO_TOKEN: ${MAIMEMO_TOKEN:-}
+  MAIMEMO_OIDC_CLIENT_ID: ${MAIMEMO_OIDC_CLIENT_ID:-}
+  MAIMEMO_OIDC_CLIENT_SECRET: ${MAIMEMO_OIDC_CLIENT_SECRET:-}
+  MAIMEMO_OIDC_TOKEN_AUTH_METHOD: ${MAIMEMO_OIDC_TOKEN_AUTH_METHOD:-}
+  MAIMEMO_OIDC_SCOPE: ${MAIMEMO_OIDC_SCOPE:-}
+  TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:-}
+  MARKJI_WRITE_ENABLED: ${MARKJI_WRITE_ENABLED:-false}
+  MARKJI_GRAMMAR_VERSION: ${MARKJI_GRAMMAR_VERSION:-}
+
+services:
+  mongo:
+    image: mongo:7.0
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--norc", "--quiet", "--eval", "quit(db.adminCommand({ping: 1}).ok === 1 ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  api:
+    build:
+      context: .
+      target: api
+    environment: *api-environment
+    volumes:
+      - ./api:/app/api
+      - ./shared:/app/shared
+      - ./test:/app/test:ro
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  web:
+    build:
+      context: .
+      target: web
+    environment:
+      API_PROXY_TARGET: http://api:3000
+    ports:
+      - "127.0.0.1:5173:5173"
+    volumes:
+      - ./web:/app/web
+      - ./shared:/app/shared
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "Promise.all(['/', '/api/health', '/api/auth/session'].map(p => fetch('http://127.0.0.1:5173' + p))).then(rs => process.exit(rs.every(r => r.ok) ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  worker:
+    build:
+      context: .
+      target: api
+    profiles: ["markji"]
+    command: ["npm", "run", "worker"]
+    environment: *api-environment
+    volumes:
+      - ./api:/app/api
+      - ./shared:/app/shared
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+volumes:
+  mongo_data:

@@ -1,0 +1,185 @@
+import { ObjectId } from 'mongodb';
+import { isTargetWord, missingWords, normalizeWord, scoreAnswers } from '../shared/cloze.mjs';
+import { HttpError, badInput, text } from './errors.mjs';
+import { hash } from './maimemo.mjs';
+
+export function targetVocabulary(values) {
+  if (!Array.isArray(values) || values.length > 50) throw badInput('请选择 2–15 个目标词。');
+  const vocabulary = new Map();
+  for (const item of values) {
+    const word = text(item?.word, 60, '目标词');
+    if (!isTargetWord(word)) throw badInput(`「${word}」须为单个英文词，可以包含词内连字符或撇号。`);
+    const key = normalizeWord(word);
+    if (!vocabulary.has(key)) vocabulary.set(key, { word, meaning: text(item.meaning, 300, '释义', true) || undefined });
+  }
+  if (vocabulary.size < 2 || vocabulary.size > 15) throw badInput('去重后须有 2–15 个目标词。');
+  return [...vocabulary.values()];
+}
+
+function paragraphs(values, label, optional = false) {
+  if (optional && values === undefined) return [];
+  if (!Array.isArray(values) || (!optional && !values.length) || values.length > 30) throw badInput(`${label}须为最多 30 段文本。`);
+  return values.map(value => text(value, 5000, label, optional));
+}
+
+function assertCoverage(story) {
+  const missing = missingWords(story.paragraphs, story.vocabulary);
+  if (missing.length) throw badInput(`英文原文缺少目标词 ${missing.join('、')}。`, { missing });
+  return story;
+}
+
+export function importStory(body) {
+  const en = paragraphs(body?.en_paragraphs, '英文段落');
+  const zh = paragraphs(body?.zh_paragraphs, '中文段落', true);
+  return assertCoverage({
+    title: text(body?.title, 150, '标题', true) || '未命名短文',
+    paragraphs: en.map((value, index) => ({ en: value, zh: zh[index] || undefined })),
+    extra_zh: zh.slice(en.length).filter(Boolean),
+    vocabulary: targetVocabulary(body?.vocabulary),
+  });
+}
+
+const fixture = {
+  title: 'The Saturday Sketch',
+  paragraphs: [
+    { en: 'Art helps Mia recall a quiet Saturday. At the market, she stopped to draw the [scene] by a flower stall.',
+      zh: '艺术帮米娅回想起一个安静的周六。在集市上，她停下来画花摊边的景象。' },
+    { en: 'When Mia found the drawing again, she could recall the sound of rain on the awning.',
+      zh: '米娅再次找到那张画时，还能回想起雨落在遮阳篷上的声音。' },
+  ],
+  vocabulary: [{ word: 'art', meaning: '艺术' }, { word: 'recall', meaning: '回想起' }],
+};
+
+export function validateModelStory(result, targets) {
+  if (!Array.isArray(result?.paragraphs) || !result.paragraphs.length || result.paragraphs.length > 15 ||
+    !Array.isArray(result.vocabulary) || result.vocabulary.length !== targets.length) throw badInput('模型输出结构有误。');
+  const vocabulary = targetVocabulary(result.vocabulary);
+  const meanings = new Map(vocabulary.map(item => [normalizeWord(item.word), item.meaning]));
+  return assertCoverage({
+    title: text(result.title, 150, '标题'),
+    paragraphs: result.paragraphs.map(paragraph => ({ en: text(paragraph?.en, 5000, '英文段落'), zh: text(paragraph?.zh, 5000, '中文段落') })),
+    vocabulary: targets.map(({ word }) => ({ word, meaning: text(meanings.get(normalizeWord(word)), 300, '模型词义') })),
+  });
+}
+
+const promptVersion = 'story-v1';
+
+export async function generateStory(body, request = fetch) {
+  const values = Array.isArray(body?.words) ? body.words.map(word => ({ word })) : null;
+  const targets = targetVocabulary(values);
+  const words = targets.map(({ word }) => word);
+  const level = text(body.level, 30, '难度', true) || '中级';
+  const style = text(body.style, 60, '风格', true) || '生活故事';
+  const mode = process.env.AI_MODE ?? 'fixture';
+  const metadata = { prompt_version: promptVersion, level, style };
+  if (mode === 'fixture') {
+    if (words.length !== 2 || !words.map(normalizeWord).every(word => ['art', 'recall'].includes(word))) {
+      throw new HttpError(400, 'fixture_words', '样例模式支持 art 和 recall。其他词可粘贴短文练习，或配置真实模型。');
+    }
+    return { story: validateModelStory(fixture, targets), ...metadata, model: 'fixture' };
+  }
+
+  const { AI_MODEL: model, AI_API_KEY: key, AI_BASE_URL: base } = process.env;
+  if (mode !== 'compatible' || !base || !model || !key) {
+    throw new HttpError(503, 'model_not_configured', '请配置 AI_BASE_URL、AI_MODEL 和 AI_API_KEY。');
+  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let response;
+    try {
+      response = await request(`${base.replace(/\/$/, '')}/chat/completions`, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(45_000),
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model, response_format: { type: 'json_object' }, messages: [
+          { role: 'system', content: 'Write a short coherent English story with aligned Chinese translations. Return only JSON with title, paragraphs [{en,zh}], vocabulary [{word,meaning}]. Use every supplied target word verbatim at least once in the English text. Give its meaning in Chinese as used in the story.' },
+          { role: 'user', content: JSON.stringify({ words, level, style }) },
+        ] }),
+      });
+    } catch {
+      throw new HttpError(502, 'model_unavailable', '暂时无法连接模型，请稍后重试。');
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw new HttpError(502, 'model_unavailable', '模型拒绝了本次请求，请检查模型配置或稍后重试。');
+    }
+    try {
+      const result = await response.json();
+      const choice = result.choices?.[0];
+      if (choice?.finish_reason === 'length') continue;
+      const story = validateModelStory(JSON.parse(choice?.message?.content), targets);
+      const usage = result.usage && Object.fromEntries(['prompt_tokens', 'completion_tokens', 'total_tokens']
+        .filter(key => Number.isInteger(result.usage[key])).map(key => [key, result.usage[key]]));
+      return { story, ...metadata, model, usage };
+    } catch {
+      // Retry malformed, truncated, or incomplete output once.
+    }
+  }
+  throw new HttpError(502, 'model_invalid_story', '生成的短文格式不完整或缺少目标词，请重新生成。');
+}
+
+export async function ownStory(db, userId, id) {
+  const result = /^[0-9a-f]{24}$/i.test(id) && await db.collection('generations').findOne({ _id: new ObjectId(id), user_id: userId });
+  if (!result) throw new HttpError(404, 'story_not_found', '找不到这篇短文。');
+  return result;
+}
+
+export function registerStories(app, db, authorize) {
+  const stories = db.collection('generations');
+  const attempts = db.collection('practice_sessions');
+
+  async function save(res, userId, source, record) {
+    const created_at = new Date();
+    const input_words = record.story.vocabulary.map(({ word }) => word);
+    const { insertedId } = await stories.insertOne({ user_id: userId, source, input_words, ...record, created_at });
+    res.status(201).json({ id: insertedId, source, story: record.story, created_at });
+  }
+
+  app.post('/api/stories/import', authorize, async (req, res) => {
+    await save(res, req.session.user_id, 'import', { story: importStory(req.body) });
+  });
+
+  app.post('/api/generate', authorize, async (req, res) => {
+    await save(res, req.session.user_id, 'ai', await generateStory(req.body));
+  });
+
+  app.get('/api/generations', authorize, async (req, res) => {
+    const page = Number(req.query.page ?? 1);
+    if (!Number.isInteger(page) || page < 1 || page > 1000) throw badInput('页码无效。');
+    const rows = await stories.find({ user_id: req.session.user_id }, { projection: { 'story.title': 1, source: 1, input_words: 1, created_at: 1 } })
+      .sort({ created_at: -1, _id: -1 }).skip((page - 1) * 20).limit(21).toArray();
+    res.json({ page, has_more: rows.length > 20, items: rows.slice(0, 20).map(({ _id, story, ...row }) => ({ id: _id, title: story.title, ...row })) });
+  });
+
+  app.get('/api/generations/:id', authorize, async (req, res) => {
+    const { _id, story, source, created_at } = await ownStory(db, req.session.user_id, req.params.id);
+    res.json({ id: _id, story, source, created_at });
+  });
+
+  app.get('/api/generations/:id/practice', authorize, async (req, res) => {
+    const user_id = req.session.user_id;
+    const { _id: generation_id } = await ownStory(db, user_id, req.params.id);
+    const items = await attempts.find({ user_id, generation_id }, { projection: { _id: 0, user_id: 0, generation_id: 0, answer_hash: 0 } })
+      .sort({ checked_at: -1 }).limit(30).toArray();
+    res.json({ items });
+  });
+
+  app.post('/api/generations/:id/practice', authorize, async (req, res) => {
+    const user_id = req.session.user_id;
+    const { _id: generation_id, story } = await ownStory(db, user_id, req.params.id);
+    const { attempt_id, answers } = req.body ?? {};
+    if (typeof attempt_id !== 'string' || !/^[a-z0-9-]{8,80}$/i.test(attempt_id) || !answers || typeof answers !== 'object' || Array.isArray(answers)) {
+      throw badInput('练习编号或答案无效。');
+    }
+    for (const [key, answer] of Object.entries(answers)) {
+      if (!/^[1-9]\d*$/.test(key) || Number(key) > story.vocabulary.length || typeof answer !== 'string' || answer.length > 120) {
+        throw badInput('答案包含未知空格或超出长度限制。');
+      }
+    }
+    const score = scoreAnswers(story.vocabulary, answers);
+    const answer_hash = hash(JSON.stringify(score.answer_items.map(item => item.answer)));
+    const _id = hash(JSON.stringify([user_id, generation_id, attempt_id]));
+    const record = { user_id, generation_id, attempt_id, answer_hash, ...score, checked_at: new Date() };
+    const saved = await attempts.findOneAndUpdate({ _id }, { $setOnInsert: record }, { upsert: true, returnDocument: 'after' });
+    if (saved.answer_hash !== answer_hash) throw new HttpError(409, 'attempt_conflict', '该练习编号已用于另一组答案。');
+    res.json({ ...score, attempt_id, checked_at: saved.checked_at });
+  });
+}

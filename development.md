@@ -1,0 +1,194 @@
+# 词境 StoryVocab 开发文档
+
+日期 2026-11-10 · 状态 本地开发与联调
+
+词境的登录页提供「使用墨墨登录」。用户在墨墨官方页面授权后回到词境，系统使用墨墨发放的 Token 读取今日词汇和当日首次反馈。用户按「忘记」「模糊」等状态选词，生成双语短文，完成挖空练习后可查看成绩和历史，也可以导出可粘贴到墨墨记忆卡的文本。先在本机完成登录、读取和练习流程，再验证记忆卡写入。服务端部署单独决策。
+
+本文以开发模板为产品需求，以 OpenAPI YAML 为墨墨接口依据。工作区已实现 `GET /api/health` 和 `POST /api/generate`，以及本地登录、练习和墨墨适配层。[开发规格模板](/Users/shen/Desktop/development-template.md) · [墨墨 OpenAPI v1](/Users/shen/Desktop/document.yaml)
+
+## 1. 交付顺序
+
+| 阶段 | 开发内容 | 退出条件 |
+| --- | --- | --- |
+| M1 本地墨墨登录、读取与练习 | 用 Docker Compose 启动 Web、API 和 MongoDB。实现墨墨跳转和回调，先用模拟授权验证。用官方 Token 同步今日首次反馈，按「忘记」和「模糊」选词。支持粘贴短文、挖空、评分、历史和 Markji 导出。 | 在本机用授权账号核对墨墨反馈、筛选和重复同步。官方回调确认后，用真实账号验收一键登录。无凭证时可用访客模式导入。重建容器后可重开短文和已提交成绩。 |
+| M2 本地生成 | 将从墨墨选出的词和手动补充的词传给 AI 生成双语短文。先接固定样例，再接实际模型。 | 样例模式可离线回归。配置模型后，从今日反馈选词并生成短文，覆盖校验通过后可直接进入练习。 |
+| M3 本地 Markji 写入 | 验证记忆卡写入，并汇总已同步的每日反馈。 | 用明确授权的账号验证建卡和异常核对。统计显示快照覆盖日期和样本数。 |
+| M4 部署决策 | 按使用需求决定是否启动服务器方案。 | 本地验收记录齐备。如需上线，先通过第 8 节对应门槛。 |
+
+## 2. 本地 Docker 架构与启动约定
+
+本项目管理的服务统一使用 Docker Compose 运行。Web 使用 React + Vite，API 使用 Node.js + Express，数据库使用 MongoDB 官方镜像。浏览器通过 Vite 的同源代理访问 `/api`，API 负责输入校验、评分、数据库访问和外部调用。`shared/cloze.mjs` 由前后端共享，负责分段、目标词匹配和 Markji 导出。
+
+| Compose 服务或外部依赖 | 本地地址或配置 |
+| --- | --- |
+| `web` | Vite 在容器内监听 `0.0.0.0:5173`。宿主机入口为 `http://127.0.0.1:5173`，`/api` 转发至 `http://api:3000`。 |
+| `api` | 容器内监听 `0.0.0.0:3000`，通过 Compose 网络访问。MongoDB 连接串为 `mongodb://mongo:27017/storyvocab_dev`。 |
+| `mongo` | 本地使用 `mongo:7.0`，通过 Compose 网络访问容器端口 `27017`。命名卷 `mongo_data` 挂载到 `/data/db`。 |
+| `worker` · M3 | 执行 Markji 写入和核对任务，复用 API 镜像并使用独立启动命令。 |
+| AI 模型服务 | `AI_MODE=fixture` 在 API 容器中读取预置样例。启用真实模型时由 API 读取 `AI_MODEL` 和 `AI_API_KEY`。 |
+| 墨墨开放 API | API 容器访问 `MAIMEMO_BASE_URL`。正式授权参数由 API 管理。可选 `MAIMEMO_TOKEN` 用于本机只读联调，保存在忽略提交的 `.env` 中。 |
+
+项目包含 `.env.example`、`compose.yaml` 和构建 Web 与 API 镜像的 Dockerfile。开发模式挂载源码以便热更新，容器使用自身安装的依赖。MongoDB 配置 `ping` 健康检查，API 就绪检查依赖 MongoDB，Web 就绪检查覆盖入口和 API 转发。启动 Docker 后，在项目根目录执行以下命令。`.env.example` 提供无凭证默认值。
+
+```sh
+cp -n .env.example .env
+docker compose up -d --build --wait
+```
+
+用 `docker compose logs -f web api mongo` 查看日志，用 `docker compose exec mongo mongosh` 进入数据库容器。`docker compose down` 停止服务并保留命名卷。`GET /api/health` 在 MongoDB 可用时返回 200，数据库不可用时返回 503。它只检查本地依赖。API 从服务端会话解析用户 ID，限制可信 Host 和 Origin。访客会话拥有独立的数据范围。浏览器以纯文本渲染短文和释义，模型及用户输入中的 HTML 按原样显示。
+
+本机 Docker Desktop 的 Linux 内核为 `7.0.12-linuxkit`。MongoDB 8.0 在该内核上触发启动保护，因此本地使用官方兼容矩阵支持的 MongoDB 7.0。[MongoDB 内核兼容性说明](https://jira.mongodb.org/browse/SERVER-125742)
+
+打开 `http://127.0.0.1:5173`，选择模拟授权后勾选 `art` 和 `recall`，可用默认样例生成短文。访客可直接粘贴短文并练习。
+
+### WebStorm 调试
+
+用 WebStorm 打开项目根目录。前端可从 `web/src` 调试，使用本地浏览器的开发者工具或连接 WebStorm 的 JavaScript 调试器。需要在后端打断点时，使用调试覆盖配置启动容器。
+
+```sh
+docker compose -f compose.yaml -f compose.debug.yaml up -d --build --wait
+```
+
+在 WebStorm 创建 Node.js 远程调试配置，连接 `127.0.0.1:9229`，将容器路径 `/app` 映射到项目根目录。源码保存后，Web 热更新，API 自动重启。恢复普通启动时使用 `docker compose up -d --build --wait`。
+
+用 `docker compose exec api npm test` 运行核心测试，用 `docker compose exec web npm run build` 检查前端类型和构建。
+
+### 墨墨登录与回跳
+
+1. 用户点击「使用墨墨登录」。`GET /api/auth/maimemo/start` 创建短时、一次性的授权事务，将 `state` 与当前浏览器会话绑定，再把浏览器重定向到墨墨官方授权页。
+2. 用户在墨墨页面完成登录和授权。词境向墨墨登记的本地回调候选为 `http://127.0.0.1:5173/api/auth/maimemo/callback`，通过 Vite 转发到 API。正式使用前确认墨墨是否接受此地址及协议。
+3. 若墨墨确认采用授权码流程，回调校验并消费 `state`，由后端交换授权码并保存 Token。按确认的协议配置 PKCE。若为 OIDC，另外校验 ID Token 的签名、签发方、受众、有效期和 `nonce`，用 `issuer` 与 `sub` 映射词境用户。正式账号登录需要上游提供稳定、可验证的用户标识。
+4. 成功后签发词境会话 Cookie，跳转到 `/study/today` 并开始刷新今日反馈。用户取消、回调过期或换取凭证失败时，返回登录页并提供重试。会话 Cookie 使用 `HttpOnly` 和 `SameSite=Lax`，HTTPS 环境启用 `Secure`。墨墨 Token 保存在后端，浏览器跳转和应用日志均排除 Token。
+
+官方 Token 获取页会跳到墨墨的 OIDC 授权服务，回调地址指向墨墨自己的 Token 页面。公开发现文档提供授权和换 Token 端点。词境需要独立注册的客户端、获批的 scope 和已登记的回调地址。取得这些配置后，在 `.env` 填入 `MAIMEMO_OIDC_CLIENT_ID`、按注册要求配置 `MAIMEMO_OIDC_CLIENT_SECRET` 和 `MAIMEMO_OIDC_TOKEN_AUTH_METHOD`，并用 `MAIMEMO_OIDC_SCOPE` 指定获批的产品权限。词境会请求 `openid` 用于账号识别。默认使用本机模拟授权。联调时也可打开官方 Token 页面，取得 Token 后手动返回词境，提交 Token 验证今日词汇读取权限。[墨墨 Token 获取页](https://open.maimemo.com/open/api/v1/tokens/openapi) · [墨墨 OIDC 发现文档](https://accounts.maimemo.com/oidc/.well-known/openid-configuration)
+
+真实 Token 通过 `TOKEN_ENCRYPTION_KEY` 在后端加密保存。联调前生成 32 字节随机密钥并以 64 位十六进制填入本机 `.env`，然后重建 API 容器。Token 调试模式以 Token 指纹区分本地账号。更换 Token 会进入另一个本地数据范围。OIDC 模式按 `issuer` 和 `sub` 识别账号，当前在访问凭证过期后提示重新登录。
+
+```sh
+docker compose exec api node -p "require('node:crypto').randomBytes(32).toString('hex')"
+docker compose up -d --wait api web
+```
+
+## 3. 短文、挖空与评分
+
+### 输入和生成
+
+- 选词页默认展示墨墨今日反馈。用户可按反馈筛选和勾选，也可手动补词。已选词用于粘贴短文练习或生成短文。
+- 导入时提交标题（可省略）、英文段落、可选中文及目标词。英文和中文按段落序号配对。英文仍可练习，缺译段落显示「暂无译文」，多出的中文保留在译文区。导入允许缺少释义，提示区显示「暂无释义」。
+- 目标词去除首尾空白，用统一的匹配规则去重，保留首次输入顺序。去重后须有 2–15 个目标词。首期接受单个英文词，包含词内连字符或撇号的形式也可输入。导入或生成时，每个目标词都须在英文原文至少完整出现一次。缺词时列出词项供用户修改。
+- 模型返回 `title`、`paragraphs[{en, zh}]` 和 `vocabulary[{word, meaning}]`。每段中英文字段均有内容，每个词有中文释义。服务端校验 JSON 结构、目标词集合和英文覆盖，并按用户输入顺序整理词表。解析失败、截断或缺词时最多再生成一次。仍失败时保留选词，返回可重新提交的错误。词义准确性通过样例人工验收。
+- M2 通过服务端适配器切换样例和真实模型。样例模式支持 `art` 和 `recall`，其他词组可走手动导入。真实模型配置 `AI_MODE=compatible`、`AI_BASE_URL`、`AI_MODEL` 和 `AI_API_KEY`，使用兼容 `chat/completions` 的 JSON 输出接口。调用只发送生成所需的词、难度和风格。
+
+### 统一匹配规则
+
+`segmentText` 输出普通文本片段和目标词片段。目标词片段携带原文和 `group_id`。按词表顺序从 1 编号，同一词跨段重复出现也用同一个组号。英文词按完整词匹配并忽略大小写，匹配时将词内弯撇号视同直撇号，显示和导出保留原字形。连字符或撇号连接的两侧字母属于同一个词。比如 `art` 匹配 `Art,`，`partial` 和 `art-house` 保持原样。首期按原形精确匹配。后续如需接受词形变化，由显式 `forms` 表统一扩展匹配和评分。
+
+| 网页交互 | 行为 |
+| --- | --- |
+| 原文 | 显示完整英文，高亮目标词，保留原文标点和段落。 |
+| 挖空 | 同组空格共用一个答案。输入一处，其他位置同步。 |
+| 中英对照 | 按段显示原文和中文。切换视图后保留当前答案。 |
+| 提示与答案 | 提示仅显示中文释义。点击查看答案可展示原文。重新练习可清空本轮状态。 |
+| 检查 | 服务端按组评分。答案去除首尾空白后使用统一的匹配规则，空答案计错。同组出现多次只计一题。返回每组结果、正确数、总数和正确率。 |
+| 手机宽度 | 在 375px 视口中可点选输入框、提交和切换模式，页面无横向溢出。 |
+
+### Markji 文本导出
+
+`toMarkji` 消费同一组文本片段，把命中的词写为 `[F#编号#原文词]`。普通文本的 `[` 和 `]` 写成 `\[` 和 `\]`，保留段落换行。只转义原文，生成的外层标签直接输出。首期导出英文正文，供用户复制或保存为 UTF-8 文本。遇到独占一行的 `---`，或原文有紧邻方括号的反斜杠时，提示用户调整对应位置，保留原短文和网页练习。M3 用实际客户端核对转义和渲染。
+
+```text
+词表顺序：art, recall
+英文原文：Art helps me recall the [scene]. I recall the details.
+Markji： [F#1#Art] helps me [F#2#recall] the \[scene\]. I [F#2#recall] the details.
+```
+
+## 4. 本地 REST 接口和数据
+
+| 阶段 | 接口 | 契约 |
+| --- | --- | --- |
+| M1 | `GET /api/health` | 返回本地 API 与数据库状态。 |
+| M1 | `GET /api/auth/session` · `POST /api/auth/guest` | 查看当前会话及可用登录方式，或创建独立访客会话。 |
+| M1 | `GET /api/auth/maimemo/start` | 创建一次性授权事务并跳转官方授权页。正式地址待墨墨确认。 |
+| M1 | `GET /api/auth/maimemo/callback` | 校验授权结果，建立词境会话，重定向至选词页或登录页。 |
+| M1 | `POST /api/auth/maimemo/token` | 仅在本机联调模式接收用户从官方页面获取的 Token，验证读取权限后绑定本地配置。 |
+| M1 | `POST /api/auth/logout` | 结束当前词境会话。 |
+| M1 | `GET /api/study/today` | 读取北京时间当天的本地快照，返回日期、词汇及反馈、最近成功同步时间、同步状态和可能截断标记。 |
+| M1 | `POST /api/study/sync` | 首次进入选词页或点击刷新时触发墨墨读取。同一用户的并发刷新合并为一次，2 秒内重复刷新复用刚保存的快照。 |
+| M1 | `POST /api/stories/import` | 接收可选 `title`、`en_paragraphs[]`、可选 `zh_paragraphs[]` 和 `vocabulary[{word, meaning?}]`。校验后保存，返回 `id` 和短文。 |
+| M1 | `GET /api/generations?page=1` | 按创建时间和 ID 倒序返回当前用户的短文摘要，包含导入和生成记录。 |
+| M1 | `GET /api/generations/:id` | 返回当前用户的短文。 |
+| M1 | `POST /api/generations/:id/practice` | 接收 `attempt_id` 和按组填写的 `answers`，由服务端重新评分并保存。 |
+| M1 | `GET /api/generations/:id/practice` | 查询当前用户该短文的练习记录和成绩。 |
+| M2 | `POST /api/generate` | 接收 `words` 及可选 `level`、`style`。校验和保存成功后返回 `id` 和短文。 |
+| M3 | `POST /api/cards/create` · `GET /api/jobs/:id` | 提交已授权的 Markji 写入任务，以及查询写入或核对状态。 |
+| M3 | `GET /api/cards/targets` · `GET /api/generations/:id/jobs` | 读取自建牌组与章节，以及短文的历史任务。 |
+| M3 | `POST /api/jobs/:id/retry` | 用户核对远端章节后重试原任务。 |
+| M3 | `GET /api/stats/forget?days=30` | 返回已同步快照的首次反馈分布与难词排序，附样本数和覆盖日期。 |
+
+API 以 `code`、`message`、可选 `details` 表示错误。参数无效返回 400，找不到短文或当前用户无权访问返回 404。模型或墨墨依赖不可用时返回可理解的错误，网页保留已有输入。练习重试沿用同一 `attempt_id` 和提交内容，返回已保存结果。修改答案后再次检查使用新 ID。同一 ID 配不同答案时返回 409。
+
+| 集合 | 字段与约束 |
+| --- | --- |
+| `users` · M1 | 本地 `_id`、`settings`、`created_at`。正式接入后保存可验证的外部账号标识，并建立唯一映射。 |
+| `generations` · M1/M2 | `user_id`、`source`（`import` 或 `ai`）、`input_words`、`story`、`created_at`。生成记录附 `model`、`prompt_version` 和可用的 `usage`。建立历史查询索引 `{user_id, created_at, _id}`。 |
+| `practice_sessions` · M1 | `user_id`、`generation_id`、`attempt_id`、`answer_items`、`correct_count`、`total_count`、`checked_at`。唯一键 `{user_id, generation_id, attempt_id}`。 |
+| `study_snapshots` · M1 | 按 `{user_id, study_date}` 唯一保存当天词汇、同步时间和截断标记。词项按 `voc_id` 去重，保留拼写、学习顺序、首次反馈及新学和完成状态。用一次写入替换快照，避免出现一半旧数据、一半新数据。 |
+| `jobs` · M3 | 唯一幂等键作为文档 ID。任务内同时保存卡片内容指纹、目标章节、语法版本、状态、锁、重试时间和远端卡片 ID。状态和写入结果在同一文档更新。任务参数和日志均排除凭证。 |
+
+短文详情、练习和任务查询均带服务端解析的 `user_id`。练习引用的是保存后的短文版本。同步日志和提示词版本先随对应模块保存，需要独立查询或管理时再拆出集合。`study_events` 等逐次事件表等到上游提供相应数据再建。
+
+## 5. 墨墨每日反馈与选词
+
+随附 YAML 的生产基址为 `https://open.maimemo.com/open`，测试基址为 `https://open-dev.maimemo.com/open`。实际路径是在基址后拼接 `/api/v1/...`。词境 API 用后端持有的 Token 发送 `Authorization: Bearer <token>`。本机联调也可从墨墨背单词 App 的「我的 → 更多设置 → 实验功能 → 开放 API」获取 Token。[墨墨 OpenAPI v1](/Users/shen/Desktop/document.yaml:1)
+
+| 上游请求 | 开发约定 |
+| --- | --- |
+| `POST /api/v1/memo/study/get_today_items` | 今日反馈的主数据源。请求 `limit: 1000`，保留所有完成和新学状态，在本地按反馈筛选。实际接口返回 `data.today_items`，同时兼容 OpenAPI 所示的顶层 `today_items`。将 `voc_spelling` 映射到 `spelling`，保存学习顺序、`is_new`、`is_finished` 和可空的 `first_response`。 |
+| `POST /api/v1/memo/study/get_study_progress` | 可辅助展示进度和判断本次读取是否可能截断。当日 App 尚未初始化时，总数可能不准确。 |
+| `POST /api/v1/memo/study/query_study_records` | 留给后续的学习状态或计划功能。`last_response` 是最近一次反馈，日期可能早于今天。今日反馈始终以 `first_response` 为准。 |
+
+学习数据为公测接口，依赖 App 开启自动同步，今日词汇还依赖当天初始化。进入选词页时先展示当天缓存，再请求刷新。刷新失败时标注上次成功同步时间并保留当天缓存。没有当天缓存时展示同步状态并提供手动输入。按北京时间记录 `study_date`，用 UTC 保存同步时间。同一用户的同步串行执行，以唯一键 upsert。若请求跨越北京时间午夜，重新取数以确认快照所属日期。达到上限时标记可能不完整。以前日期的快照用于历史统计。
+
+选词页默认先展示 `FORGET`（忘记），再展示 `VAGUE`（模糊）。同状态内按墨墨学习顺序排列。用户可切到全部今日词汇，查看 `FAMILIAR`（认识）、`WELL_FAMILIAR`（熟知）、`CANCEL_WELL_FAMILIAR`（取消熟知）或「未反馈」。`is_finished` 和 `is_new` 各自展示，反馈缺失时仍显示「未反馈」。
+
+日报按有已知反馈的唯一词项计算各类别占比，缺失样本单独统计。难词列表按历史已同步快照的忘记与模糊天数排序并显示样本天数。网页作答独立统计。学习快照只支撑日反馈统计，真实遗忘曲线需要逐次复习记录。
+
+按文档设置请求节流，适用窗口同时满足 10 秒 20 次、60 秒 40 次，以及背单词 5 小时 2000 次或记忆卡 5 小时 8000 次。只读请求遇限流、超时或可恢复的服务端错误时有界退避，有 `Retry-After` 时遵从。联调确认凭证权限、真实响应字段、公测数据可用性和限流响应。[学习接口](/Users/shen/Desktop/document.yaml:2589) · [学习数据结构](/Users/shen/Desktop/document.yaml:3863)
+
+## 6. Markji 写入与核对
+
+文本导出在 M1 交付。M3 写入前需要授权凭证、可写的自建牌组与章节，以及验证过的语法版本。先用牌组列表和章节查询让用户选择目标。建卡使用 `POST /api/v1/markji/decks/{deck}/chapters/{chapter}/cards`，请求体包含与路径一致的 `deck` 和 `chapter`、`card.content` 和整数 `card.grammar_version`，可选 `order`。文档未给出适用的语法版本值，启用写入前需用已知可用的卡片或官方说明确认。成功后保存响应中的 `card.id`。[建卡接口](/Users/shen/Desktop/document.yaml:1375)
+
+确认语法版本和写入权限后，在 `.env` 设置 `MARKJI_WRITE_ENABLED=true` 和 `MARKJI_GRAMMAR_VERSION`，再执行 `docker compose --profile markji up -d --build --wait` 启动任务容器。写卡从短文页显式提交，默认配置仅开放文本导出。
+
+对相同短文、卡片类型和目标章节使用同一幂等键。先原子登记本地任务，再由单一任务领取者写入。任务状态为 `pending`、`running`、`succeeded`、`needs_reconcile` 或 `failed`。重复提交返回同一任务。发出建卡请求前记录目标章节的卡片 ID 和内容指纹。若超时、连接中断，或进程中断后无法判断请求结果，任务进入 `needs_reconcile`。领取锁过期后同样先核对，避免自动重新发出创建请求。
+
+核对可通过 `GET /api/v1/markji/decks/{deck}/chapters/{chapter}?with_cards=true` 查询章节卡片，对比新增卡片 ID、内容和语法版本。已知卡片 ID 时可直接查卡片详情。能确认对应卡片时标记成功。其余情况保留待核对状态，由用户查验后决定是否重试原任务。当前契约未声明远端幂等键，也未给出读写一致性保证。[章节查询](/Users/shen/Desktop/document.yaml:1142) · [卡片查询](/Users/shen/Desktop/document.yaml:1326)
+
+## 7. 本地验收清单
+
+本机已通过 Docker 健康检查、桌面与 375px Chrome 流程、模拟授权回跳、重复评分、访客隔离，以及容器重建后的数据保留验证。已用真实墨墨 Token 验证今日词汇读取和页面展示。写卡任务已用模拟上游验证响应丢失和进程中断后的核对。真实墨墨 OIDC 回调、写卡和模型生成需配置各自的凭证后验收。
+
+- [ ] M1 在只有 Docker 和 Compose 的宿主机上用一条 Compose 命令构建并启动应用。浏览器能打开 Web、通过同源 `/api` 访问健康接口，宿主机仅发布 Web 的回环端口。执行 `docker compose down` 后重启，验证 MongoDB 数据保留。
+- [ ] M1 用模拟授权验证登录跳转、回跳选词页、退出和重新登录。覆盖用户取消、`state` 错误、过期或重复回调，以及换 Token 失败。墨墨确认契约后用真实账号复验整条链路。
+- [ ] M1 用授权账号读取墨墨今日词汇，对照当日首次反馈。确认默认优先显示「忘记」「模糊」，可查看全部状态并补词。重复刷新当天词汇不产生重复记录。
+- [ ] M1 覆盖缺少反馈、缺少凭证、App 未初始化、限流、上游错误和北京时间跨日。当天缓存标明同步时间，次日只显示新日期的快照。
+- [ ] 不配置 AI 或墨墨凭证，粘贴短文和目标词，完成原文、挖空、中英对照、提示、检查、查看答案和重新作答。以两段英文、一段中文验证缺译处理。
+- [ ] 用第 3 节样例验证大小写、词边界、标点、同组联动、正整数编号及方括号转义。覆盖首尾引号、撇号、连字符、普通反斜杠和独占一行的 `---`。使用 Markji 客户端粘贴样例并核对呈现。
+- [ ] 重启 API 与数据库后重开短文和练习记录。模拟双击和网络重试，确认同一练习 ID 只保存一条成绩。模拟数据库不可用后恢复，确认错误时输入仍在。
+- [ ] 模拟缺词、非 JSON 和截断响应，确认最多重试一次。用实际模型生成一篇短文，核对每个词的覆盖、中文释义和段落对应关系。
+- [ ] 用 Chrome 或 Safari 检查桌面和 375px 手机视口，包括键盘作答、点击输入框和视图切换。
+- [ ] M3 核对每日反馈统计分母。用测试章节验证重复提交、建卡响应丢失和进程中断后的核对流程。
+
+## 8. 何时考虑服务器
+
+完成 M1 和 M2 后，依据实际需求决定是否部署。单人单机使用可继续保留本地模式。出现跨设备访问、多人使用或定时同步需求时，再选择服务器。M3 的验证可从本机访问上游完成，测试用的数据和凭证与日常账号隔离。
+
+如果部署到服务器，使用生产 Compose 配置运行 Web、API、MongoDB 和已启用的任务容器。Web 镜像使用生产构建的静态资源，由容器内的反向代理提供 HTTPS 并将 `/api` 转发给 API。宿主机只发布 Web 的入口端口，API、MongoDB 和任务容器通过 Compose 网络通信。生产镜像按发布版本固定，数据库和 TLS 证书使用持久卷。启用 MongoDB 认证，生产凭证按容器职责注入。墨墨回调改为已登记的 HTTPS 地址。
+
+| 门槛 | 对外开放前的验收 |
+| --- | --- |
+| 身份与权限 | 所有用户请求绑定服务端认证会话。验证两账号间的历史、同步、成绩和任务隔离。提供删除本地数据、解绑及删除本地保存凭证的入口。如启用 OIDC，验证回调地址、`state`、`nonce`、PKCE、签名和过期处理。 |
+| 凭证与流量 | HTTPS，生产凭证由服务端加密或密钥服务保管，日志脱敏。分别限制每用户生成和写入配额。 |
+| 数据与运维 | 开发和生产分库。完成备份恢复演练、健康和错误监控，以及发布回滚演练。 |
+| 对外承诺 | 仅开放已联调的功能。若部署墨墨同步或写入，附上权限、真实响应、限流和远端核对的实测结果。 |

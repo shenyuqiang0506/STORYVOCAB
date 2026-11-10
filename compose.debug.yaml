@@ -1,0 +1,5 @@
+services:
+  api:
+    command: ["node", "--watch", "--inspect=0.0.0.0:9229", "api/server.mjs"]
+    ports:
+      - "127.0.0.1:9229:9229"

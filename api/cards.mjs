@@ -1,0 +1,151 @@
+import { randomUUID } from 'node:crypto';
+import { toMarkji } from '../shared/cloze.mjs';
+import { getStoredToken } from './auth.mjs';
+import { HttpError, badInput } from './errors.mjs';
+import { hash, maimemoRequest, markjiGrammarVersion } from './maimemo.mjs';
+import { ownStory } from './stories.mjs';
+
+const decksPath = '/api/v1/markji/decks';
+const deckPath = deck => `${decksPath}/${encodeURIComponent(deck)}`;
+const chapterPath = (deck, chapter) => `${deckPath(deck)}/chapters/${encodeURIComponent(chapter)}`;
+
+function requireWrite(session) {
+  const grammarVersion = markjiGrammarVersion();
+  if (!['token', 'oidc'].includes(session.mode) || grammarVersion === null) {
+    throw new HttpError(403, 'markji_disabled', '请先连接墨墨，并在本机确认写入权限和语法版本。');
+  }
+  return grammarVersion;
+}
+
+function remoteId(value) {
+  if (typeof value !== 'string' || !/^[a-z0-9_-]{1,200}$/i.test(value)) throw badInput('牌组或章节 ID 无效。');
+  return value;
+}
+
+function visibleJob({ _id, status, remote_card_id, attempts, next_retry_at, error, payload }) {
+  return { id: _id, status, remote_card_id, attempts, next_retry_at, error,
+    deck_id: payload.deck, chapter_id: payload.chapter };
+}
+
+export function registerCards(app, db, authorize) {
+  const jobs = db.collection('jobs');
+  app.get('/api/cards/targets', authorize, async (req, res) => {
+    requireWrite(req.session);
+    const token = await getStoredToken(db, req.session.user_id);
+    const deck = req.query.deck;
+    const response = deck === undefined ? await maimemoRequest(token, `${decksPath}?offset=0&limit=100`) :
+      await maimemoRequest(token, `${deckPath(remoteId(deck))}/chapters`);
+    const list = deck === undefined ? response?.decks : response?.chapters;
+    if (!Array.isArray(list)) throw new HttpError(502, 'markji_response', '无法读取墨墨牌组或章节。');
+    const items = list.filter(item => typeof item?.id === 'string').map(item => ({ id: item.id, name: item.name ?? item.title ?? item.id }));
+    res.json({ items });
+  });
+
+  app.post('/api/cards/create', authorize, async (req, res) => {
+    const grammar_version = requireWrite(req.session);
+    const { user_id } = req.session;
+    const { generation_id, deck_id, chapter_id } = req.body ?? {};
+    const deck = remoteId(deck_id);
+    const chapter = remoteId(chapter_id);
+    const { _id, story } = await ownStory(db, user_id, String(generation_id ?? ''));
+    let content;
+    try { content = toMarkji(story); } catch (error) { throw badInput(error.message); }
+    const idempotency_key = hash(JSON.stringify([user_id, _id, 'cloze', deck, chapter]));
+    const record = { user_id, generation_id: _id, type: 'markji_create', idempotency_key, status: 'pending', attempts: 0,
+      next_retry_at: new Date(), created_at: new Date(), payload: { deck, chapter, content, grammar_version }, content_hash: hash(content) };
+    const job = await jobs.findOneAndUpdate({ _id: idempotency_key }, { $setOnInsert: record }, { upsert: true, returnDocument: 'after' });
+    res.status(202).json(visibleJob(job));
+  });
+
+  app.get('/api/jobs/:id', authorize, async (req, res) => {
+    const job = await jobs.findOne({ _id: req.params.id, user_id: req.session.user_id });
+    if (!job) throw new HttpError(404, 'job_not_found', '找不到这个写卡任务。');
+    res.json(visibleJob(job));
+  });
+
+  app.get('/api/generations/:id/jobs', authorize, async (req, res) => {
+    const { user_id } = req.session;
+    const { _id: generation_id } = await ownStory(db, user_id, req.params.id);
+    const records = await jobs.find({ user_id, generation_id }).sort({ created_at: -1 }).limit(20).toArray();
+    res.json({ items: records.map(visibleJob) });
+  });
+
+  app.post('/api/jobs/:id/retry', authorize, async (req, res) => {
+    requireWrite(req.session);
+    if (req.body?.confirmed !== true) throw badInput('请先在墨墨确认卡片是否已创建。');
+    const job = await jobs.findOneAndUpdate({ _id: req.params.id, user_id: req.session.user_id,
+      status: { $in: ['failed', 'needs_reconcile'] }, next_retry_at: null, locked_until: null },
+    { $set: { status: 'pending', next_retry_at: new Date(), reconcile_attempts: 0 },
+      $unset: { baseline_ids: '', error: '' } }, { returnDocument: 'after' });
+    if (!job) throw new HttpError(409, 'job_busy', '任务正在运行、已成功或无法重试。');
+    res.status(202).json(visibleJob(job));
+  });
+}
+
+async function getChapter(token, { deck, chapter }, withCards = false) {
+  const response = await maimemoRequest(token, `${chapterPath(deck, chapter)}${withCards ? '?with_cards=true' : ''}`);
+  if (response?.chapter?.id !== chapter || !Array.isArray(response.chapter.card_ids)) {
+    throw new HttpError(502, 'markji_response', '无法确认远端章节的卡片清单。');
+  }
+  return response;
+}
+
+export async function processCardJob(db) {
+  if (markjiGrammarVersion() === null) return;
+  const jobs = db.collection('jobs');
+  const now = new Date();
+  await jobs.updateMany({ status: 'running', locked_until: { $lte: now }, baseline_ids: { $exists: true } },
+    { $set: { status: 'needs_reconcile', next_retry_at: now }, $unset: { lock_id: '', locked_until: '' } });
+  await jobs.updateMany({ status: 'running', locked_until: { $lte: now }, baseline_ids: { $exists: false } },
+    { $set: { status: 'pending', next_retry_at: now }, $unset: { lock_id: '', locked_until: '' } });
+  const lock_id = randomUUID();
+  const job = await jobs.findOneAndUpdate({ status: { $in: ['pending', 'needs_reconcile'] },
+    next_retry_at: { $lte: now, $type: 'date' }, $or: [{ locked_until: null }, { locked_until: { $lte: now } }] },
+  { $set: { lock_id, locked_until: new Date(Date.now() + 90_000) } }, { sort: { next_retry_at: 1 }, returnDocument: 'after' });
+  if (!job) return;
+  const lock = { _id: job._id, lock_id };
+  const finish = fields => jobs.updateOne(lock, { $set: fields, $unset: { lock_id: '', locked_until: '' } });
+  let mayHaveCreated = job.status === 'needs_reconcile';
+
+  try {
+    const token = await getStoredToken(db, job.user_id);
+    const { payload } = job;
+    if (mayHaveCreated) {
+      const { chapter, cards } = await getChapter(token, payload, true);
+      const before = new Set(job.baseline_ids);
+      const added = chapter.card_ids.filter(id => !before.has(id));
+      const observed = new Map((Array.isArray(cards) ? cards : []).map(card => [card.id, card]));
+      if (added.every(id => observed.has(id))) {
+        const matches = added.map(id => observed.get(id)).filter(card => card.grammar_version === payload.grammar_version &&
+          typeof card.content === 'string' && hash(card.content) === job.content_hash);
+        if (matches.length === 1) {
+          await finish({ status: 'succeeded', remote_card_id: matches[0].id, next_retry_at: null, error: null });
+          return;
+        }
+      }
+      throw new HttpError(502, 'markji_unconfirmed', '还无法确认远端卡片。请在墨墨查看目标章节。');
+    }
+
+    const { chapter } = await getChapter(token, payload);
+    const updated = await jobs.updateOne(lock, { $set: { status: 'running', baseline_ids: chapter.card_ids }, $inc: { attempts: 1 } });
+    if (!updated.matchedCount) return;
+    mayHaveCreated = true;
+    const { deck, chapter: chapterId, content, grammar_version } = payload;
+    const response = await maimemoRequest(token, `${chapterPath(deck, chapterId)}/cards`, {
+      method: 'POST', write: true, body: { deck, chapter: chapterId, card: { content, grammar_version } },
+    });
+    if (typeof response?.card?.id !== 'string' || !response.card.id) {
+      throw new HttpError(502, 'markji_unconfirmed', '建卡结果未返回卡片 ID，正在核对。');
+    }
+    await finish({ status: 'succeeded', remote_card_id: response.card.id, next_retry_at: null, error: null });
+  } catch (error) {
+    const message = error instanceof HttpError ? error.message : '写卡任务暂时无法完成。';
+    if (!mayHaveCreated) {
+      await finish({ status: 'failed', next_retry_at: null, error: message });
+      return;
+    }
+    const rounds = (job.reconcile_attempts ?? 0) + (job.status === 'needs_reconcile' ? 1 : 0);
+    await finish({ status: 'needs_reconcile', reconcile_attempts: rounds,
+      next_retry_at: rounds < 3 ? new Date(Date.now() + 5000 * (rounds + 1)) : null, error: message });
+  }
+}
