@@ -5,6 +5,7 @@ import {beginOidc, finishOidc, oidcEnabled} from './oidc.mjs';
 import {generationAvailability} from './stories.mjs';
 
 const sessionAge = 30 * 24 * 60 * 60 * 1000;
+const guestBrowserAge = 365 * 24 * 60 * 60 * 1000;
 const stateAge = 5 * 60 * 1000;
 const secret = () => randomBytes(32).toString('base64url');
 
@@ -55,7 +56,9 @@ export function registerAuth(app, db, study, origin) {
     const cookiePrefix = process.env.SESSION_COOKIE_PREFIX || 'sv';
     const sessionCookie = `${cookiePrefix}_session`;
     const browserCookie = `${cookiePrefix}_browser`;
+    const guestCookie = `${cookiePrefix}_guest`;
     const sessions = db.collection('sessions');
+    const guestBrowsers = db.collection('guest_browsers');
     const transactions = db.collection('auth_transactions');
     const users = db.collection('users');
     const options = {httpOnly: true, sameSite: 'lax', secure: origin.protocol === 'https:', path: '/'};
@@ -64,6 +67,20 @@ export function registerAuth(app, db, study, origin) {
         const value = cookie(req, sessionCookie);
         if (!value) return null;
         return sessions.findOne({_id: hash(value), expires_at: {$gt: new Date()}});
+    }
+
+    async function rememberedGuest(req) {
+        const value = cookie(req, guestCookie);
+        const record = value && await guestBrowsers.findOne({_id: hash(value), expires_at: {$gt: new Date()}});
+        return record ? {value, userId: record.user_id} : null;
+    }
+
+    async function rememberGuest(res, userId, previous) {
+        const value = previous?.userId === userId ? previous.value : secret();
+        await guestBrowsers.updateOne({_id: hash(value)}, {
+            $set: {user_id: userId, expires_at: new Date(Date.now() + guestBrowserAge)}
+        }, {upsert: true});
+        res.cookie(guestCookie, value, {...options, maxAge: guestBrowserAge});
     }
 
     async function setSession(req, res, userId, mode) {
@@ -82,9 +99,12 @@ export function registerAuth(app, db, study, origin) {
 
     app.get('/api/auth/session', async (req, res) => {
         const session = await current(req);
+        const guest = !session || session.mode === 'guest' ? await rememberedGuest(req) : null;
+        if (session?.mode === 'guest') await rememberGuest(res, session.user_id, guest);
         const canAuthorize = session?.mode === 'token' || session?.mode === 'oidc';
         res.json({
             mode: session?.mode ?? null,
+            can_resume_guest: !session && Boolean(guest),
             auth_mode: oidcEnabled() ? 'oidc' : 'fixture',
             token_page: tokenPage,
             env_token: Boolean(process.env.MAIMEMO_TOKEN),
@@ -95,7 +115,13 @@ export function registerAuth(app, db, study, origin) {
     });
 
     app.post('/api/auth/guest', async (req, res) => {
-        if (!(await current(req))) await setSession(req, res, `guest:${secret()}`, 'guest');
+        const session = await current(req);
+        if (!session || session.mode === 'guest') {
+            const previous = await rememberedGuest(req);
+            const userId = session?.user_id ?? previous?.userId ?? `guest:${secret()}`;
+            if (!session) await setSession(req, res, userId, 'guest');
+            await rememberGuest(res, userId, previous);
+        }
         res.json({ok: true});
     });
 
@@ -175,6 +201,10 @@ export function registerAuth(app, db, study, origin) {
     });
 
     app.post('/api/auth/logout', async (req, res) => {
+        const currentSession = await current(req);
+        if (currentSession?.mode === 'guest') {
+            await rememberGuest(res, currentSession.user_id, await rememberedGuest(req));
+        }
         const session = cookie(req, sessionCookie);
         if (session) await sessions.deleteOne({_id: hash(session)});
         res.clearCookie(sessionCookie, options);

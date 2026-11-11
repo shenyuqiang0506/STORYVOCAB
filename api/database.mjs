@@ -10,6 +10,7 @@ export async function connectDatabase() {
 export function createIndexes(db) {
     return Promise.all([
         db.collection('sessions').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
+        db.collection('guest_browsers').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
         db.collection('admin_sessions').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
         db.collection('users').createIndex({created_at: -1, _id: -1}),
         db.collection('auth_transactions').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),

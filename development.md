@@ -143,7 +143,7 @@ Markji： [F#1#Art] helps me [F#2#recall] the \[scene\]. I [F#2#recall] the deta
 | 阶段 | 接口                                                       | 契约                                                                                                                          |
 |------|------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------|
 | M1   | `GET /api/health`                                          | 返回本地 API 与数据库状态。                                                                                                   |
-| M1   | `GET /api/auth/session` · `POST /api/auth/guest`           | 查看当前会话、登录方式和短文生成模式，或创建独立访客会话。                                                                    |
+| M1   | `GET /api/auth/session` · `POST /api/auth/guest`           | 查看当前会话和生成模式，或在同一浏览器恢复访客身份。 |
 | M1   | `GET /api/auth/maimemo/start`                              | 创建一次性授权事务并跳转官方授权页。正式地址待墨墨确认。                                                                      |
 | M1   | `GET /api/auth/maimemo/callback`                           | 校验授权结果，建立词境会话，重定向至选词页或登录页。                                                                          |
 | M1   | `POST /api/auth/maimemo/token`                             | 仅在本机联调模式接收用户从官方页面获取的 Token，验证读取权限后绑定本地配置。                                                  |
@@ -153,6 +153,7 @@ Markji： [F#1#Art] helps me [F#2#recall] the \[scene\]. I [F#2#recall] the deta
 | M1   | `POST /api/stories/import`                                 | 接收可选 `title`、`en_paragraphs[]`、可选 `zh_paragraphs[]` 和 `vocabulary[{word, meaning?}]`。校验后保存，返回 `id` 和短文。 |
 | M1   | `GET /api/generations?page=1`                              | 按创建时间和 ID 倒序返回当前用户的短文摘要，包含导入和生成记录。                                                              |
 | M1   | `GET /api/generations/:id`                                 | 返回当前用户的短文。                                                                                                          |
+| M1   | `POST /api/generations/:id/delete`                         | 删除当前用户的短文及相关练习成绩，可重试。 |
 | M1   | `POST /api/generations/:id/practice`                       | 接收 `attempt_id` 和按组填写的 `answers`，由服务端重新评分并保存。                                                            |
 | M1   | `GET /api/generations/:id/practice`                        | 查询当前用户该短文的练习记录和成绩。                                                                                          |
 | M2   | `POST /api/generate`                                       | 接收 `words` 及可选 `level`、`style`、`deep_thinking`。校验和保存成功后返回 `id` 和短文。 |

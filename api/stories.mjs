@@ -167,11 +167,13 @@ export async function generateStory(body, request = fetch) {
     throw new HttpError(502, 'model_invalid_story', '生成的短文格式不完整或缺少目标词，请重新生成。');
 }
 
+function storyId(id) {
+    if (!/^[0-9a-f]{24}$/i.test(id)) throw new HttpError(404, 'story_not_found', '找不到这篇短文。');
+    return new ObjectId(id);
+}
+
 export async function ownStory(db, userId, id) {
-    const result = /^[0-9a-f]{24}$/i.test(id) && await db.collection('generations').findOne({
-        _id: new ObjectId(id),
-        user_id: userId
-    });
+    const result = await db.collection('generations').findOne({_id: storyId(id), user_id: userId});
     if (!result) throw new HttpError(404, 'story_not_found', '找不到这篇短文。');
     return result;
 }
@@ -219,6 +221,14 @@ export function registerStories(app, db, authorize) {
         res.json({id: _id, story, source, created_at});
     });
 
+    app.post('/api/generations/:id/delete', authorize, async (req, res) => {
+        const generation_id = storyId(req.params.id);
+        const {user_id} = req.session;
+        await stories.deleteOne({_id: generation_id, user_id});
+        await attempts.deleteMany({generation_id, user_id});
+        res.json({ok: true});
+    });
+
     app.get('/api/generations/:id/practice', authorize, async (req, res) => {
         const user_id = req.session.user_id;
         const {_id: generation_id} = await ownStory(db, user_id, req.params.id);
@@ -254,6 +264,10 @@ export function registerStories(app, db, authorize) {
             upsert: true,
             returnDocument: 'after'
         });
+        if (!await stories.findOne({_id: generation_id, user_id}, {projection: {_id: 1}})) {
+            await attempts.deleteOne({_id});
+            throw new HttpError(404, 'story_not_found', '找不到这篇短文。');
+        }
         if (saved.answer_hash !== answer_hash) throw new HttpError(409, 'attempt_conflict', '该练习编号已用于另一组答案。');
         res.json({...score, attempt_id, checked_at: saved.checked_at});
     });

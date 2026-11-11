@@ -56,7 +56,7 @@ function Login({session}: { session: Session }) {
         setBusy(true);
         try {
             await api(mode === 'guest' ? '/auth/guest' : '/auth/maimemo/token', {body: token.trim() && mode === 'token' ? {token: token.trim()} : {}});
-            window.location.assign('/study/today');
+            window.location.assign(path === '/history' ? `/history${window.location.search}` : '/study/today');
         } catch (error) {
             setError(message(error));
             setBusy(false);
@@ -95,7 +95,8 @@ function Login({session}: { session: Session }) {
                 </form>
             </details>
             <button className="text-button" type="button" disabled={busy}
-                    onClick={() => void start('guest')}>{session.mode ? '返回选词页' : '以访客身份练习'}</button>
+                    onClick={() => void start('guest')}>{session.mode ? '返回选词页' :
+                session.can_resume_guest ? '继续访客练习' : '以访客身份练习'}</button>
             {error && <p className="error" role="alert">{error}</p>}
         </section>
     </div>;
@@ -116,6 +117,7 @@ function HistoryPage() {
     const page = Math.max(1, Number(query.get('page')) || 1);
     const [history, setHistory] = useState<History | null>(null);
     const [error, setError] = useState('');
+    const [deleting, setDeleting] = useState<string | null>(null);
     useEffect(() => {
         const controller = new AbortController();
         void api<History>(`/generations?page=${page}`, {signal: controller.signal}).then(setHistory).catch(error => {
@@ -124,6 +126,23 @@ function HistoryPage() {
         return () => controller.abort();
     }, [page]);
 
+    async function deleteStory(id: string, title: string) {
+        if (!window.confirm(`永久删除「${title}」及其练习成绩？`)) return;
+        setError('');
+        setDeleting(id);
+        try {
+            await api(`/generations/${id}/delete`, {body: {}});
+            if (history?.items.length === 1 && page > 1 && !history.has_more) {
+                window.location.assign(`/history?page=${page - 1}`);
+            } else {
+                window.location.reload();
+            }
+        } catch (error) {
+            setError(message(error));
+            setDeleting(null);
+        }
+    }
+
     return <>
         <header className="page-header"><p className="eyebrow">YOUR STORIES</p><h1>练习历史</h1>
             <p>重开已保存的短文，查看或继续练习。</p></header>
@@ -131,11 +150,16 @@ function HistoryPage() {
             {error && <p className="error" role="alert">{error}</p>}
             {!error && !history?.items.length &&
                 <p className="empty">{history ? '当前页暂无短文。' : '正在加载历史…'}</p>}
-            {!!history?.items.length && <ul className="history-list">{history.items.map(item => <li key={item.id}><a
-                href={`/stories/${item.id}`}>
-                <div><strong>{item.title}</strong><span className="muted small">{item.input_words.join(' · ')}</span>
-                </div>
-                <span className="muted small">{formatTime(item.created_at)}</span></a></li>)}</ul>}
+            {!!history?.items.length && <ul className="history-list">{history.items.map(item => <li key={item.id}>
+                <a href={`/stories/${item.id}`}>
+                    <div><strong>{item.title}</strong><span className="muted small">{item.input_words.join(' · ')}</span></div>
+                    <span className="muted small">{formatTime(item.created_at)}</span>
+                </a>
+                <button className="text-button history-delete" type="button" aria-label={`删除 ${item.title}`}
+                        disabled={deleting !== null} onClick={() => void deleteStory(item.id, item.title)}>
+                    {deleting === item.id ? '删除中…' : '删除'}
+                </button>
+            </li>)}</ul>}
             <div className="button-row">{page > 1 &&
                 <a className="button subtle" href={`/history?page=${page - 1}`}>上一页</a>}
                 {history?.has_more && <a className="button subtle" href={`/history?page=${page + 1}`}>下一页</a>}</div>

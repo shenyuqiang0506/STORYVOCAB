@@ -2,6 +2,7 @@ import type {Score, Story} from '../../shared/cloze.mjs';
 
 export type Session = {
     mode: 'guest' | 'fixture' | 'token' | 'oidc' | null;
+    can_resume_guest: boolean;
     auth_mode: 'fixture' | 'oidc';
     token_page: string;
     env_token: boolean;

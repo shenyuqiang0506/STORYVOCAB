@@ -584,6 +584,22 @@ summary {
     overflow-wrap: anywhere;
 }
 
+.history-list > li {
+    display: flex;
+    align-items: center;
+    gap: .65rem;
+}
+
+.history-list a {
+    flex: 1;
+    min-width: 0;
+}
+
+.history-delete {
+    flex-shrink: 0;
+    color: var(--red);
+}
+
 .admin-login {
     max-width: 28rem;
 }
