@@ -7,7 +7,7 @@ services:
       SESSION_COOKIE_PREFIX: sv_public
 
   web:
-    ports: !reset []
+    ports: !reset [ ]
     volumes:
       - ./deploy/public.nginx.conf:/etc/nginx/conf.d/default.conf:ro
 

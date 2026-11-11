@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { scoreAnswers, segmentText, toMarkji } from '../shared/cloze.mjs';
-import { importStory, generateStory } from '../api/stories.mjs';
+import { importStory, generateStory, generationAvailability } from '../api/stories.mjs';
 import { configureMaimemo, maimemoRequest, readToday } from '../api/maimemo.mjs';
 import { studyDate } from '../api/study.mjs';
 
@@ -83,4 +83,46 @@ test('model output retries once when invalid, truncated, or missing a target', a
       else process.env[key] = value;
     }
   }
+});
+
+test('exam reading can use the regular model or DeepSeek Pro with thinking', async t => {
+  const configuration = { AI_MODE: 'compatible', AI_MODEL: 'deepseek-flash', AI_API_KEY: 'fixture', AI_BASE_URL: 'https://api.deepseek.com/v1' };
+  const original = Object.fromEntries(Object.keys(configuration).map(key => [key, process.env[key]]));
+  Object.assign(process.env, configuration);
+  t.after(() => {
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  const result = { title: 'A sketch', paragraphs: [{ en: 'Art helps me recall the scene.', zh: '艺术帮我回想那一幕。' }],
+    vocabulary: [{ word: 'art', meaning: '艺术' }, { word: 'recall', meaning: '回想' }] };
+  const calls = [];
+  const request = async (url, { body }) => {
+    calls.push({ url, ...JSON.parse(body) });
+    return Response.json({ choices: [{ message: { content: JSON.stringify(result) } }] });
+  };
+  const exam = { words: ['art', 'recall'], level: '高级', style: '考研英语阅读' };
+  const regular = await generateStory(exam, request);
+  const deep = await generateStory({ ...exam, deep_thinking: true }, request);
+
+  assert.equal(generationAvailability().deep_thinking_model, 'deepseek-v4-pro');
+  assert.equal(regular.model, 'deepseek-flash');
+  assert.equal(calls[0].model, 'deepseek-flash');
+  assert.deepEqual(calls[0].thinking, { type: 'disabled' });
+  assert.equal(deep.model, 'deepseek-v4-pro');
+  assert.equal(deep.prompt_version, 'postgraduate-reading-v1');
+  assert.equal(deep.deep_thinking, true);
+  assert.equal(calls[1].url, 'https://api.deepseek.com/v1/chat/completions');
+  assert.equal(calls[1].model, 'deepseek-v4-pro');
+  assert.deepEqual(calls[1].thinking, { type: 'enabled' });
+  assert.match(calls[1].messages[0].content, /postgraduate English entrance exam/);
+  assert.match(calls[1].messages[0].content, /Translate each paragraph into Chinese/);
+
+  process.env.AI_BASE_URL = 'https://api.deepseek.com.example.invalid/v1';
+  assert.equal(generationAvailability().deep_thinking_model, null);
+  await assert.rejects(generateStory({ ...exam, deep_thinking: true }, request), { code: 'deep_thinking_unavailable' });
+  await assert.rejects(generateStory({ ...exam, deep_thinking: 'true' }, request), { code: 'invalid_input' });
+  assert.equal(calls.length, 2);
 });

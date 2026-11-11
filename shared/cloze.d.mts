@@ -3,9 +3,15 @@ export type Paragraph = { en: string; zh?: string };
 export type Story = { title: string; paragraphs: Paragraph[]; vocabulary: Vocabulary[]; extra_zh?: string[] };
 export type AnswerItem = { group_id: number; answer: string; correct: boolean };
 export type Score = { answer_items: AnswerItem[]; correct_count: number; total_count: number; ratio: number };
+
 export function normalizeWord(word: string): string;
+
 export function isTargetWord(word: string): boolean;
+
 export function segmentText(text: string, vocabulary: Vocabulary[]): { text: string; group_id?: number }[];
+
 export function missingWords(paragraphs: Paragraph[], vocabulary: Vocabulary[]): string[];
+
 export function scoreAnswers(vocabulary: Vocabulary[], answers: Record<number, string>): Score;
+
 export function toMarkji(story: Story): string;

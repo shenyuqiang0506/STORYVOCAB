@@ -1,21 +1,23 @@
-import { MongoClient } from 'mongodb';
+import {MongoClient} from 'mongodb';
 
 export async function connectDatabase() {
-  const uri = process.env.MONGODB_URI ?? 'mongodb://127.0.0.1:27017/storyvocab_dev';
-  const client = new MongoClient(uri, { serverSelectionTimeoutMS: 3000 });
-  await client.connect();
-  return { client, db: client.db() };
+    const uri = process.env.MONGODB_URI ?? 'mongodb://127.0.0.1:27017/storyvocab_dev';
+    const client = new MongoClient(uri, {serverSelectionTimeoutMS: 3000});
+    await client.connect();
+    return {client, db: client.db()};
 }
 
 export function createIndexes(db) {
-  return Promise.all([
-    db.collection('sessions').createIndex({ expires_at: 1 }, { expireAfterSeconds: 0 }),
-    db.collection('auth_transactions').createIndex({ expires_at: 1 }, { expireAfterSeconds: 0 }),
-    db.collection('upstream_rates').createIndex({ expires_at: 1 }, { expireAfterSeconds: 0 }),
-    db.collection('generations').createIndex({ user_id: 1, created_at: -1, _id: -1 }),
-    db.collection('practice_sessions').createIndex({ user_id: 1, generation_id: 1, checked_at: -1 }),
-    db.collection('study_snapshots').createIndex({ user_id: 1, study_date: 1 }, { unique: true }),
-    db.collection('jobs').createIndex({ status: 1, next_retry_at: 1 }),
-    db.collection('jobs').createIndex({ user_id: 1, generation_id: 1, created_at: -1 }),
-  ]);
+    return Promise.all([
+        db.collection('sessions').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
+        db.collection('admin_sessions').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
+        db.collection('users').createIndex({created_at: -1, _id: -1}),
+        db.collection('auth_transactions').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
+        db.collection('upstream_rates').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
+        db.collection('generations').createIndex({user_id: 1, created_at: -1, _id: -1}),
+        db.collection('practice_sessions').createIndex({user_id: 1, generation_id: 1, checked_at: -1}),
+        db.collection('study_snapshots').createIndex({user_id: 1, study_date: 1}, {unique: true}),
+        db.collection('jobs').createIndex({status: 1, next_retry_at: 1}),
+        db.collection('jobs').createIndex({user_id: 1, generation_id: 1, created_at: -1}),
+    ]);
 }

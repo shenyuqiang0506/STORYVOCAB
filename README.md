@@ -11,9 +11,18 @@ test -f .env || cp .env.example .env
 docker compose up -d --build --wait
 ```
 
-打开 [本地词境](http://127.0.0.1:5173)。选择「使用墨墨登录（模拟）」后，点击「选入样例词」即可开始样例练习。未配置真实模型时，连接墨墨后可直接用所选词粘贴短文。访客也可以手动添加目标词并粘贴原文。练习支持原文、中英对照、挖空、词义提示、评分和历史，并可导出 Markji 文本。
+打开 [本地词境](http://127.0.0.1:5173)
+。选择「使用墨墨登录（模拟）」后，点击「选入样例词」即可开始样例练习。未配置真实模型时，连接墨墨后可直接用所选词粘贴短文。访客也可以手动添加目标词并粘贴原文。练习支持原文、中英对照、挖空、词义提示、评分和历史，并可导出
+Markji 文本。
 
-真实墨墨 Token 已通过本机联调。配置好 `.env` 中的 `TOKEN_ENCRYPTION_KEY` 后，可在登录页提交从墨墨官方获取的 Token，读取真实的今日词汇。真实 OIDC 登录、模型生成和 Markji 写卡的配置及验收状态见 [开发文档](development.md)。
+真实墨墨 Token 已通过本机联调。配置好 `.env` 中的 `TOKEN_ENCRYPTION_KEY` 后，可在登录页提交从墨墨官方获取的
+Token，读取真实的今日词汇。真实 OIDC 登录、模型生成和 Markji 写卡的配置及验收状态见 [开发文档](development.md)。
+
+在「AI 生成」的「风格」中选「考研英语阅读」，可生成带逐段中译和目标词释义的阅读文章。使用 DeepSeek 官方 API 时，可开启「深度思考」切换至 `deepseek-v4-pro`。两个选项可以搭配使用。[DeepSeek 思考模式](https://api-docs.deepseek.com/guides/thinking_mode/)
+
+## 管理后台
+
+用 `openssl rand -hex 32` 生成密钥，将结果填入 `.env` 的 `ADMIN_ACCESS_KEY`，再运行 `docker compose up -d --build --wait`。打开 [管理后台](http://127.0.0.1:5173/admin) 并输入该密钥，可查看用户列表、当前 AI 模型和各模型已保存的短文数量。管理员会话独立于学习会话，8 小时后过期。留空时管理后台关闭。
 
 ## 调试与测试
 
@@ -30,4 +39,5 @@ docker compose exec api npm test
 docker compose exec web npm run build
 ```
 
-`docker compose down` 会停止服务并保留 MongoDB 命名卷。`.env` 存放本机配置和凭证，由 Git 忽略。新环境的配置项以 [.env.example](.env.example) 为准。
+`docker compose down` 会停止服务并保留 MongoDB 命名卷。`.env` 存放本机配置和凭证，由 Git
+忽略。新环境的配置项以 [.env.example](.env.example) 为准。
