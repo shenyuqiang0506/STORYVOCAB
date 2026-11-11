@@ -16,6 +16,8 @@ services:
     restart: unless-stopped
     environment:
       STORYVOCAB_SITE: ${STORYVOCAB_SITE:?Set the public hostname or IPv4 address}
+      STORYVOCAB_SITE_ADDRESSES: "${STORYVOCAB_SITE} ${STORYVOCAB_LEGACY_SITE:-}"
+      STORYVOCAB_DEFAULT_SNI: ${STORYVOCAB_LEGACY_SITE:-${STORYVOCAB_SITE}}
     ports:
       - "80:80"
       - "443:443"

@@ -284,6 +284,8 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:15173:127.0.0.1:15173 user@serve
 IP。宿主机的 TCP 80 和 443 由 Caddy 发布，API、MongoDB 和静态 Web 走容器网络。Caddy 自动签发和续订短期 HTTPS 证书。TLS
 证书和数据库分别使用持久卷。[Let's Encrypt IP 地址证书](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability)
 
+从公网 IP 切换到域名时，先添加指向服务器公网 IP 的 A 记录，再把新域名填入 `STORYVOCAB_SITE`。将旧 IP 填入 `STORYVOCAB_LEGACY_SITE` 后，访问旧 IP 会通过 HTTPS 跳转到新域名的同一路径。首次访问新域名时需要重新登录。
+
 ```sh
 docker compose -f compose.preview.yaml -f compose.public.yaml up -d --build --wait
 ```
