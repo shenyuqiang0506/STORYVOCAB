@@ -13,7 +13,11 @@ export function createIndexes(db) {
         db.collection('guest_browsers').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
         db.collection('admin_sessions').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
         db.collection('users').createIndex({created_at: -1, _id: -1}),
+        db.collection('users').createIndex({email: 1}, {
+            unique: true, partialFilterExpression: {email: {$type: 'string'}}
+        }),
         db.collection('auth_transactions').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
+        db.collection('email_auth_rates').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
         db.collection('upstream_rates').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
         db.collection('generations').createIndex({user_id: 1, created_at: -1, _id: -1}),
         db.collection('practice_sessions').createIndex({user_id: 1, generation_id: 1, checked_at: -1}),

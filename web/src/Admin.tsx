@@ -1,7 +1,7 @@
 import {useEffect, useState, type FormEvent} from 'react';
 import {api, message} from './api';
 
-const accountTypes = {guest: '访客', fixture: '模拟墨墨', token: '墨墨 Token', oidc: '墨墨登录', other: '未知'};
+const accountTypes = {guest: '访客', fixture: '模拟墨墨', token: '墨墨 Token', oidc: '墨墨登录', email: '邮箱账号', other: '未知'};
 const modelModes = {fixture: '样例模式', compatible: '已配置', unavailable: '不可用'};
 const dateFormat = new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'short',

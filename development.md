@@ -2,7 +2,7 @@
 
 日期 2026-11-10 · 状态 本地开发与联调
 
-词境的登录页提供「使用墨墨登录」。用户在墨墨官方页面授权后回到词境，系统使用墨墨发放的 Token
+词境使用邮箱和密码登录。用户可在账号页绑定墨墨凭证，系统使用墨墨发放的 Token
 读取今日词汇和当日首次反馈。用户按「忘记」「模糊」等状态选词，生成双语短文，完成挖空练习后可查看成绩和历史，也可以导出可粘贴到墨墨记忆卡的文本。先在本机完成登录、读取和练习流程，再验证记忆卡写入。服务端部署单独决策。
 
 本文以开发模板为产品需求，以 OpenAPI YAML 为墨墨接口依据。工作区已实现 `GET /api/health` 和 `POST /api/generate`
@@ -49,7 +49,7 @@ HTML 按原样显示。
 本机 Docker Desktop 的 Linux 内核为 `7.0.12-linuxkit`。MongoDB 8.0 在该内核上触发启动保护，因此本地使用官方兼容矩阵支持的
 MongoDB 7.0。[MongoDB 内核兼容性说明](https://jira.mongodb.org/browse/SERVER-125742)
 
-打开 `http://127.0.0.1:5173`，选择模拟授权后点击「选入样例词」，可用 `art` 和 `recall` 开始样例练习。访客可直接粘贴短文并练习。
+打开 `http://127.0.0.1:5173`，注册后在账号页选择「使用模拟墨墨词表」，回到选词页点击「选入样例词」，可用 `art` 和 `recall` 开始样例练习。访客可直接粘贴短文并练习。
 
 ### WebStorm 调试
 
@@ -67,16 +67,26 @@ docker compose -f compose.yaml -f compose.debug.yaml up -d --build --wait
 ，身份验证选择「无身份验证」。
 
 用 `docker compose exec api npm test` 运行核心测试，用 `docker compose exec web npm run build` 检查前端类型和构建。
+邮箱账号集成测试使用本机 MongoDB 中临时创建的数据库和模拟墨墨服务，测试完成后删除临时数据库。
 
-### 墨墨登录与回跳
+```sh
+docker compose run --rm --no-deps -T -e TEST_MONGODB_URI=mongodb://mongo:27017 api npm test
+```
 
-1. 用户点击「使用墨墨登录」。`GET /api/auth/maimemo/start` 创建短时、一次性的授权事务，将 `state`
+### 邮箱账号与旧历史
+
+邮箱去除首尾空白并统一为小写，密码用带随机盐的 scrypt 派生值保存。邮箱作为登录名，当前版本使用密码验证，尚未接入邮件验证或密码找回。
+
+从旧墨墨会话或已恢复的访客会话点击「绑定邮箱」，会给现有用户添加邮箱登录凭证。短文、成绩和快照沿用同一个用户 ID。绑定完成后，旧会话和旧的 Token 登录不能再访问已绑定的历史。没有有效旧会话时，需先用仍有效的原凭证进入旧账号，再绑定尚未注册的邮箱。目前不合并不同账号的历史。
+
+### 墨墨授权与回跳
+
+1. 用户在账号页点击「前往墨墨授权」。`GET /api/auth/maimemo/start` 创建短时、一次性的授权事务，将 `state`
    与当前浏览器会话绑定，再把浏览器重定向到墨墨官方授权页。
 2. 用户在墨墨页面完成登录和授权。词境向墨墨登记的本地回调候选为 `http://127.0.0.1:5173/api/auth/maimemo/callback`，通过
    Vite 转发到 API。正式使用前确认墨墨是否接受此地址及协议。
-3. 若墨墨确认采用授权码流程，回调校验并消费 `state`，由后端交换授权码并保存 Token。按确认的协议配置 PKCE。若为 OIDC，另外校验
-   ID Token 的签名、签发方、受众、有效期和 `nonce`，用 `issuer` 与 `sub` 映射词境用户。正式账号登录需要上游提供稳定、可验证的用户标识。
-4. 成功后签发词境会话 Cookie，跳转到 `/study/today` 并开始刷新今日反馈。用户取消、回调过期或换取凭证失败时，返回登录页并提供重试。会话
+3. 回调校验并消费 `state`，由后端交换授权码并保存 Token。OIDC 校验包括 PKCE，以及 ID Token 的签名、签发方、受众、有效期和 `nonce`。返回时须保持发起授权时的邮箱会话，凭证保存到该账号。
+4. 成功后跳转到 `/study/today` 并开始刷新今日反馈。用户取消、回调过期或换取凭证失败时，页面提供重试。会话
    Cookie 使用 `HttpOnly` 和 `SameSite=Lax`，HTTPS 环境启用 `Secure`。墨墨 Token 保存在后端，浏览器跳转和应用日志均排除
    Token。
 
@@ -88,8 +98,7 @@ docker compose -f compose.yaml -f compose.debug.yaml up -d --build --wait
 验证今日词汇读取权限。[墨墨 Token 获取页](https://open.maimemo.com/open/api/v1/tokens/openapi) · [墨墨 OIDC 发现文档](https://accounts.maimemo.com/oidc/.well-known/openid-configuration)
 
 真实 Token 通过 `TOKEN_ENCRYPTION_KEY` 在后端加密保存。联调前生成 32 字节随机密钥并以 64 位十六进制填入本机 `.env`，然后重建
-API 容器。Token 调试模式以 Token 指纹区分本地账号。更换 Token 会进入另一个本地数据范围。OIDC 模式按 `issuer` 和 `sub`
-识别账号，当前在访问凭证过期后提示重新登录。
+API 容器。账号页验证新 Token 的今日词汇读取权限后更新凭证，原邮箱账号及其历史继续可用。凭证过期时，从账号页重新连接墨墨。
 
 ```sh
 docker compose exec api node -p "require('node:crypto').randomBytes(32).toString('hex')"
@@ -144,9 +153,11 @@ Markji： [F#1#Art] helps me [F#2#recall] the \[scene\]. I [F#2#recall] the deta
 |------|------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------|
 | M1   | `GET /api/health`                                          | 返回本地 API 与数据库状态。                                                                                                   |
 | M1   | `GET /api/auth/session` · `POST /api/auth/guest`           | 查看当前会话和生成模式，或在同一浏览器恢复访客身份。 |
+| M1   | `POST /api/auth/email/register` · `POST /api/auth/email/login` | 用邮箱和密码建立会话。注册时可用 `keep_history: true` 保留当前有效旧会话的历史。 |
 | M1   | `GET /api/auth/maimemo/start`                              | 创建一次性授权事务并跳转官方授权页。正式地址待墨墨确认。                                                                      |
 | M1   | `GET /api/auth/maimemo/callback`                           | 校验授权结果，建立词境会话，重定向至选词页或登录页。                                                                          |
-| M1   | `POST /api/auth/maimemo/token`                             | 仅在本机联调模式接收用户从官方页面获取的 Token，验证读取权限后绑定本地配置。                                                  |
+| M1   | `POST /api/auth/maimemo/token`                             | 用仍有效的原 Token 进入尚未绑定邮箱的旧账号。 |
+| M1   | `POST /api/account/maimemo/token`                          | 验证并更新已登录邮箱账号的墨墨凭证。 |
 | M1   | `POST /api/auth/logout`                                    | 结束当前词境会话。                                                                                                            |
 | M1   | `GET /api/study/today`                                     | 读取北京时间当天的本地快照，返回日期、词汇及反馈、最近成功同步时间、同步状态和可能截断标记。                                  |
 | M1   | `POST /api/study/sync`                                     | 首次进入选词页或点击刷新时触发墨墨读取。同一用户的并发刷新合并为一次，2 秒内重复刷新复用刚保存的快照。                        |
@@ -169,7 +180,7 @@ ID。同一 ID 配不同答案时返回 409。
 
 | 集合                     | 字段与约束                                                                                                                                                                                |
 |--------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `users` · M1/M3          | 本地 `_id`、`settings`、`created_at`。墨墨背单词和记忆卡 Token 分开加密保存。正式接入后保存可验证的外部账号标识，并建立唯一映射。                                                         |
+| `users` · M1/M3          | 固定的本地 `_id`、`settings`、`created_at`，以及邮箱账号的唯一 `email`、`password_salt` 和 `password_hash`。墨墨背单词和记忆卡 Token 分开加密保存。 |
 | `generations` · M1/M2    | `user_id`、`source`（`import` 或 `ai`）、`input_words`、`story`、`created_at`。生成记录附 `model`、`prompt_version` 和可用的 `usage`。建立历史查询索引 `{user_id, created_at, _id}`。     |
 | `practice_sessions` · M1 | `user_id`、`generation_id`、`attempt_id`、`answer_items`、`correct_count`、`total_count`、`checked_at`。唯一键 `{user_id, generation_id, attempt_id}`。                                   |
 | `study_snapshots` · M1   | 按 `{user_id, study_date}` 唯一保存当天词汇、同步时间和截断标记。词项按 `voc_id` 去重，保留拼写、学习顺序、首次反馈及新学和完成状态。用一次写入替换快照，避免出现一半旧数据、一半新数据。 |

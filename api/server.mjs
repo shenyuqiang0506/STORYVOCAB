@@ -36,7 +36,7 @@ app.use('/api', (req, res, next) => {
 });
 app.use('/api', express.json({limit: '256kb'}));
 
-const authorize = registerAuth(app, db, study, origin);
+const authorize = registerAuth(app, db, origin);
 registerAdmin(app, db, origin);
 registerStories(app, db, authorize);
 registerCards(app, db, authorize);

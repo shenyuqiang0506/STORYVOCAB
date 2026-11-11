@@ -1,5 +1,6 @@
-import {useEffect, useState, type FormEvent, type ReactNode} from 'react';
+import {useEffect, useState, type ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
+import {Account, Login} from './Account';
 import {Admin} from './Admin';
 import {api, formatTime, message, type History, type Session} from './api';
 import {Practice} from './Practice';
@@ -9,7 +10,6 @@ import './styles.css';
 const path = window.location.pathname;
 const query = new URLSearchParams(window.location.search);
 const modeNames = {guest: '本地访客', fixture: '模拟墨墨', token: '已连接墨墨', oidc: '已连接墨墨'};
-const authErrors = new Map([['invalid', '授权请求已过期或已使用，请重新登录。'], ['cancelled', '已取消本次授权。'], ['exchange', '无法完成授权，请重新登录。']]);
 
 function Shell({session, children}: { session: Session | null; children: ReactNode }) {
     const [error, setError] = useState('');
@@ -35,7 +35,11 @@ function Shell({session, children}: { session: Session | null; children: ReactNo
                 {mode && <nav aria-label="主导航"><a href="/study/today"
                                                      aria-current={path === '/study/today' ? 'page' : undefined}>今日选词</a><a
                     href="/history" aria-current={path === '/history' ? 'page' : undefined}>练习历史</a></nav>}
-                {mode && <div className="account"><span className="status">{modeNames[mode]}</span>
+                {mode && <div className="account">
+                    <a href="/account" aria-current={path === '/account' ? 'page' : undefined}>
+                        {session.email ? '账号' : '绑定邮箱'}
+                    </a>
+                    <span className="status">{session.email && mode === 'guest' ? '邮箱账号' : modeNames[mode]}</span>
                     <button className="text-button" type="button" disabled={busy} onClick={() => void logout()}>退出
                     </button>
                 </div>}
@@ -44,62 +48,6 @@ function Shell({session, children}: { session: Session | null; children: ReactNo
         <main className="wrap">{error && <p className="error" role="alert">{error}</p>}{children}</main>
         <footer className="footer"><span>词境 · STORYVOCAB</span><span>从每日反馈开始复习</span><a href="/admin">管理后台</a></footer>
     </>;
-}
-
-function Login({session}: { session: Session }) {
-    const [token, setToken] = useState('');
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState(authErrors.get(query.get('auth') ?? '') ?? '');
-
-    async function start(mode: 'guest' | 'token') {
-        setError('');
-        setBusy(true);
-        try {
-            await api(mode === 'guest' ? '/auth/guest' : '/auth/maimemo/token', {body: token.trim() && mode === 'token' ? {token: token.trim()} : {}});
-            window.location.assign(path === '/history' ? `/history${window.location.search}` : '/study/today');
-        } catch (error) {
-            setError(message(error));
-            setBusy(false);
-        }
-    }
-
-    function submit(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
-        void start('token');
-    }
-
-    return <div className="login-layout">
-        <div className="login-intro">
-            <p className="eyebrow">STORYVOCAB / 学习工作台</p>
-            <h1>把今天的单词<br/>写进一篇短文</h1>
-            <p>从墨墨的「忘记」和「模糊」里挑选需要复习的词。读一遍，再试着填回去。</p>
-            <div className="login-example" aria-hidden><span className="eyebrow">一段挖空练习</span><p lang="en">Art
-                helps Mia <span>02</span> a quiet Saturday.</p></div>
-        </div>
-        <section className="surface login-card">
-            <p className="eyebrow">01 / 登录</p><h2>进入词境</h2>
-            <a className="button primary"
-               href="/api/auth/maimemo/start">{session.auth_mode === 'oidc' ? '使用墨墨登录' : '使用墨墨登录（模拟）'}</a>
-            <p className="muted small">{session.auth_mode === 'oidc' ? '在墨墨完成授权后，词境会打开今日选词页。' : '本机模拟授权回跳。用真实墨墨数据时，请从官方页面获取 Token。'}</p>
-            <a className="button subtle" href={session.token_page} target="_blank" rel="noreferrer">打开墨墨官方 Token
-                页面 ↗</a>
-            <details>
-                <summary>连接墨墨 Token</summary>
-                <form className="form-stack inset" onSubmit={submit}>
-                    <label>墨墨 Token<input type="password" autoComplete="off" value={token}
-                                            onChange={event => setToken(event.target.value)} maxLength={4096}
-                                            required={!session.env_token}/></label>
-                    {session.env_token && <p className="muted small">留空可使用本机已配置的 Token。</p>}
-                    <button className="button primary" type="submit"
-                            disabled={busy}>{busy ? '正在连接…' : '验证并进入'}</button>
-                </form>
-            </details>
-            <button className="text-button" type="button" disabled={busy}
-                    onClick={() => void start('guest')}>{session.mode ? '返回选词页' :
-                session.can_resume_guest ? '继续访客练习' : '以访客身份练习'}</button>
-            {error && <p className="error" role="alert">{error}</p>}
-        </section>
-    </div>;
 }
 
 function MockLogin() {
@@ -182,10 +130,16 @@ function App() {
     if (!session) return <Shell session={null}><p className={error ? 'error' : 'empty'}
                                                   role={error ? 'alert' : 'status'}>{error || '正在连接本机服务…'}</p>
     </Shell>;
-    if (path === '/' || !session.mode) return <Shell session={session}><Login session={session}/></Shell>;
     const story = path.match(/^\/stories\/([0-9a-f]{24})$/);
+    const next = path === '/history' || path === '/account' || story ? `${path}${window.location.search}` : '/study/today';
+    if (!session.mode || (path === '/login' && !session.email)) {
+        return <Shell session={session}><Login session={session} next={next}/></Shell>;
+    }
+    if (path === '/account' || path === '/login' || (path === '/' && query.has('auth'))) {
+        return <Shell session={session}><Account session={session}/></Shell>;
+    }
     return <Shell session={session}>
-        {path === '/study/today' ? <Study session={session}/> : path === '/history' ? <HistoryPage/> : story ?
+        {path === '/' || path === '/study/today' ? <Study session={session}/> : path === '/history' ? <HistoryPage/> : story ?
             <Practice id={story[1]} canBrowseCards={session.can_browse_cards} canWrite={session.can_write}/> :
             <p className="empty">找不到这个页面。<a href="/study/today">返回今日选词</a></p>}
     </Shell>;

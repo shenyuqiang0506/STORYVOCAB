@@ -1,5 +1,5 @@
 import {HttpError} from './errors.mjs';
-import {feedbackNames, readToday} from './maimemo.mjs';
+import {feedbackNames, hash, readToday} from './maimemo.mjs';
 
 const dateFormat = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Shanghai',
@@ -14,9 +14,9 @@ export function createStudyService(db) {
     const inFlight = new Map();
     const failures = new Map();
 
-    async function fetchSnapshot(userId, mode, token) {
+    async function fetchSnapshot(userId, mode, token, connectionKey) {
         const cached = await snapshots.findOne({
-            user_id: userId, study_date: studyDate(), source: mode,
+            user_id: userId, study_date: studyDate(), source: mode, connection_key: connectionKey,
             synced_at: {$gte: new Date(Date.now() - 2000)}
         });
         if (cached?.study_date === studyDate()) return cached;
@@ -25,7 +25,10 @@ export function createStudyService(db) {
             const snapshot = await readToday(token, mode);
             const now = new Date();
             if (studyDate(now) !== date) continue;
-            const record = {user_id: userId, study_date: date, ...snapshot, synced_at: now, source: mode};
+            const record = {
+                user_id: userId, study_date: date, ...snapshot, synced_at: now, source: mode,
+                connection_key: connectionKey
+            };
             await snapshots.replaceOne({user_id: userId, study_date: date}, record, {upsert: true});
             return record;
         }
@@ -34,20 +37,25 @@ export function createStudyService(db) {
 
     function sync(userId, mode, token) {
         if (mode === 'guest') throw new HttpError(401, 'maimemo_required', '请先连接墨墨，或手动添加目标词。');
-        if (!inFlight.has(userId)) {
-            const task = fetchSnapshot(userId, mode, token).then(record => {
-                failures.delete(userId);
-                return record;
-            }).catch(error => {
-                failures.set(userId, {
-                    date: studyDate(),
-                    message: error instanceof HttpError ? error.message : '暂时无法保存今日词汇。'
-                });
-                throw error;
-            }).finally(() => inFlight.delete(userId));
-            inFlight.set(userId, task);
-        }
-        return inFlight.get(userId);
+        const key = token ? `${mode}:${hash(token)}` : mode;
+        const previous = inFlight.get(userId);
+        if (previous?.key === key) return previous.task;
+        // Finish an older credential's sync before letting a new credential replace today's snapshot.
+        const ready = previous ? previous.task.catch(() => {}) : Promise.resolve();
+        const task = ready.then(() => fetchSnapshot(userId, mode, token, key)).then(record => {
+            failures.delete(userId);
+            return record;
+        }).catch(error => {
+            failures.set(userId, {
+                date: studyDate(),
+                message: error instanceof HttpError ? error.message : '暂时无法保存今日词汇。'
+            });
+            throw error;
+        }).finally(() => {
+            if (inFlight.get(userId)?.task === task) inFlight.delete(userId);
+        });
+        inFlight.set(userId, {key, task});
+        return task;
     }
 
     async function today(userId, mode) {
@@ -55,7 +63,8 @@ export function createStudyService(db) {
         const snapshot = await snapshots.findOne({user_id: userId, study_date: date}, {
             projection: {
                 _id: 0,
-                user_id: 0
+                user_id: 0,
+                connection_key: 0
             }
         });
         const failed = failures.get(userId);

@@ -121,14 +121,14 @@ nav, .account {
     gap: 1rem;
 }
 
-nav a {
+nav a, .account a {
     text-decoration: none;
     color: var(--muted);
     font-size: .9rem;
     white-space: nowrap;
 }
 
-nav [aria-current] {
+nav [aria-current], .account [aria-current] {
     text-decoration: underline;
     color: var(--green);
     font-weight: 700;
@@ -498,6 +498,10 @@ summary {
 
 .login-card .button {
     width: 100%;
+}
+
+.account-email {
+    overflow-wrap: anywhere;
 }
 
 .practice-columns {

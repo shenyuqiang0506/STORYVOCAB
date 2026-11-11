@@ -170,8 +170,8 @@ export function Study({session}: { session: Session }) {
                 </div>
                 {session.mode === 'fixture' && <p className="notice">当前显示模拟墨墨反馈。</p>}
                 {!connected &&
-                    <p className="empty">访客模式可在右侧手动添加词汇。<a href="/">连接墨墨</a>后可按每日反馈筛选。</p>}
-                {studyError && <p className="error" role="alert">{studyError}</p>}
+                    <p className="empty">可在右侧手动添加词汇。<a href="/account">{session.email ? '连接墨墨' : '绑定邮箱'}</a>后可同步每日反馈。</p>}
+                {studyError && <p className="error" role="alert">{studyError}{session.email && <> <a href="/account">管理墨墨连接</a></>}</p>}
                 {connected && <>
                     <p className="muted small">{snapshot?.study_date ?? '北京时间'}{snapshot?.synced_at && ` · 上次同步 ${formatTime(snapshot.synced_at)}`}</p>
                     {snapshot?.possibly_incomplete &&

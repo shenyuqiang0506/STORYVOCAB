@@ -1,0 +1,88 @@
+import {randomBytes, scrypt, timingSafeEqual} from 'node:crypto';
+import {promisify} from 'node:util';
+import {HttpError, badInput} from './errors.mjs';
+import {hash} from './maimemo.mjs';
+
+const deriveKey = promisify(scrypt);
+const scryptOptions = {N: 32768, r: 8, p: 3, maxmem: 48 * 1024 * 1024};
+const dummySalt = randomBytes(16);
+const dummyKey = Buffer.alloc(32);
+const rateWindow = 15 * 60 * 1000;
+const emailPattern = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
+
+function credentials(body, creating) {
+    const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+    if (email.length > 254 || !emailPattern.test(email)) throw badInput('请输入有效的邮箱地址。');
+    const password = body?.password;
+    if (typeof password !== 'string' || password.length < (creating ? 12 : 1) || password.length > 128) {
+        throw badInput(creating ? '密码须为 12–128 个字符。' : '请输入密码。');
+    }
+    return {email, password};
+}
+
+export function registerEmailAuth(app, db, origin, {current, setSession, newAccountId}) {
+    const users = db.collection('users');
+    const limits = db.collection('email_auth_rates');
+
+    async function reserve(key, max) {
+        const window = Math.floor(Date.now() / rateWindow);
+        const _id = hash(JSON.stringify([key, window]));
+        const {count} = await limits.findOneAndUpdate({_id}, {
+            $inc: {count: 1},
+            $setOnInsert: {expires_at: new Date((window + 1) * rateWindow)}
+        }, {upsert: true, returnDocument: 'after'});
+        if (count > max) throw new HttpError(429, 'email_auth_rate', '尝试次数过多，请稍后再试。');
+    }
+
+    async function limit(req, email, action) {
+        // The public gateway sets X-Real-IP and the API is private to Docker.
+        const source = (origin.protocol === 'https:' && req.get('X-Real-IP')) || req.ip;
+        await reserve([action, source], action === 'register' ? 12 : 60);
+        await reserve([action, source, email], action === 'register' ? 5 : 12);
+    }
+
+    app.post('/api/auth/email/register', async (req, res) => {
+        const {email, password} = credentials(req.body, true);
+        await limit(req, email, 'register');
+        const session = await current(req);
+        if (session?.email) throw new HttpError(409, 'email_session_active', '当前已登录邮箱账号。');
+        if (req.body.keep_history === true && !session) {
+            throw new HttpError(401, 'legacy_session_required', '旧会话已失效。请用原方式进入后再绑定邮箱。');
+        }
+
+        const salt = randomBytes(16);
+        const key = await deriveKey(password, salt, 32, scryptOptions);
+        const userId = req.body.keep_history === true ? session.user_id : newAccountId();
+        const account = {email, password_salt: salt.toString('hex'), password_hash: key.toString('hex')};
+        try {
+            if (req.body.keep_history === true) {
+                const claimed = await users.updateOne({_id: userId, email: {$exists: false}}, {
+                    $set: {...account, maimemo_mode: session.mode === 'guest' ? null : session.mode}
+                });
+                if (!claimed.modifiedCount) {
+                    throw new HttpError(409, 'history_already_linked', '此历史已绑定邮箱，请使用邮箱登录。');
+                }
+            } else {
+                await users.insertOne({_id: userId, ...account, created_at: new Date(), settings: {}});
+            }
+        } catch (error) {
+            if (error.code === 11000) throw new HttpError(409, 'email_in_use', '该邮箱已注册，请直接登录。');
+            throw error;
+        }
+        await setSession(req, res, userId, 'email');
+        res.status(201).json({ok: true});
+    });
+
+    app.post('/api/auth/email/login', async (req, res) => {
+        const {email, password} = credentials(req.body, false);
+        await limit(req, email, 'login');
+        const user = await users.findOne({email}, {projection: {password_hash: 1, password_salt: 1}});
+        const key = await deriveKey(password, user ? Buffer.from(user.password_salt, 'hex') : dummySalt, 32, scryptOptions);
+        const expected = user ? Buffer.from(user.password_hash, 'hex') : dummyKey;
+        if (!timingSafeEqual(key, expected) || !user) {
+            throw new HttpError(401, 'email_credentials', '邮箱或密码不正确。');
+        }
+        await setSession(req, res, user._id, 'email');
+        res.json({ok: true});
+    });
+}

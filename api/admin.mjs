@@ -7,7 +7,7 @@ import {generationAvailability} from './stories.mjs';
 const sessionAge = 8 * 60 * 60 * 1000;
 const pageSize = 25;
 const keyPattern = /^[0-9a-f]{64}$/i;
-const accountTypes = new Set(['guest', 'fixture', 'token', 'oidc']);
+const accountTypes = new Set(['guest', 'fixture', 'token', 'oidc', 'email']);
 
 export function registerAdmin(app, db, origin) {
     const accessKey = process.env.ADMIN_ACCESS_KEY ?? '';
@@ -65,7 +65,7 @@ export function registerAdmin(app, db, origin) {
         }
         const [total, records, models] = await Promise.all([
             users.countDocuments({}, {hint: '_id_'}),
-            users.find({}, {projection: {_id: 1, created_at: 1}})
+            users.find({}, {projection: {_id: 1, created_at: 1, email: 1}})
                 .sort({created_at: -1, _id: -1}).skip(offset).limit(pageSize + 1).toArray(),
             db.collection('generations').aggregate([
                 {$match: {source: 'ai', model: {$type: 'string', $ne: ''}}},
@@ -80,7 +80,7 @@ export function registerAdmin(app, db, origin) {
                 total, page, has_more: records.length > pageSize,
                 items: records.slice(0, pageSize).map(record => {
                     const id = String(record._id);
-                    const type = id.split(':', 1)[0];
+                    const type = record.email ? 'email' : id.split(':', 1)[0];
                     return {
                         id: hash(id),
                         type: accountTypes.has(type) ? type : 'other',

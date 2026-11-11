@@ -1,6 +1,7 @@
 import {createCipheriv, createDecipheriv, randomBytes} from 'node:crypto';
+import {registerEmailAuth} from './email-auth.mjs';
 import {HttpError, badInput} from './errors.mjs';
-import {hash, markjiGrammarVersion, tokenPage} from './maimemo.mjs';
+import {hash, markjiGrammarVersion, readToday, tokenPage} from './maimemo.mjs';
 import {beginOidc, finishOidc, oidcEnabled} from './oidc.mjs';
 import {generationAvailability} from './stories.mjs';
 
@@ -40,7 +41,7 @@ export async function getStoredToken(db, userId, {markji = false} = {}) {
     const encrypted = markjiCipher || user?.token_cipher;
     if (!encrypted) throw new HttpError(401, 'maimemo_required', '请先连接墨墨。');
     if (!markjiCipher && user.token_expires_at && user.token_expires_at <= new Date()) {
-        throw new HttpError(401, 'maimemo_credentials', '墨墨授权已过期，请重新登录。');
+        throw new HttpError(401, 'maimemo_credentials', '墨墨授权已过期，请在账号页重新连接墨墨。');
     }
     try {
         const data = Buffer.from(encrypted, 'base64');
@@ -52,7 +53,7 @@ export async function getStoredToken(db, userId, {markji = false} = {}) {
     }
 }
 
-export function registerAuth(app, db, study, origin) {
+export function registerAuth(app, db, origin) {
     const cookiePrefix = process.env.SESSION_COOKIE_PREFIX || 'sv';
     const sessionCookie = `${cookiePrefix}_session`;
     const browserCookie = `${cookiePrefix}_browser`;
@@ -62,17 +63,29 @@ export function registerAuth(app, db, study, origin) {
     const transactions = db.collection('auth_transactions');
     const users = db.collection('users');
     const options = {httpOnly: true, sameSite: 'lax', secure: origin.protocol === 'https:', path: '/'};
+    const localToken = origin.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(origin.hostname)
+        ? process.env.MAIMEMO_TOKEN || undefined : undefined;
 
     async function current(req) {
         const value = cookie(req, sessionCookie);
         if (!value) return null;
-        return sessions.findOne({_id: hash(value), expires_at: {$gt: new Date()}});
+        const session = await sessions.findOne({_id: hash(value), expires_at: {$gt: new Date()}});
+        if (!session) return null;
+        const user = await users.findOne({_id: session.user_id}, {projection: {email: 1, maimemo_mode: 1}});
+        const email = user?.email ?? null;
+        if (Boolean(email) !== (session.mode === 'email')) return null;
+        return {
+            ...session, email, login_mode: session.mode,
+            mode: email ? user.maimemo_mode ?? 'guest' : session.mode
+        };
     }
 
     async function rememberedGuest(req) {
         const value = cookie(req, guestCookie);
         const record = value && await guestBrowsers.findOne({_id: hash(value), expires_at: {$gt: new Date()}});
-        return record ? {value, userId: record.user_id} : null;
+        if (!record) return null;
+        const claimed = await users.findOne({_id: record.user_id, email: {$exists: true}}, {projection: {_id: 1}});
+        return claimed ? null : {value, userId: record.user_id};
     }
 
     async function rememberGuest(res, userId, previous) {
@@ -97,17 +110,27 @@ export function registerAuth(app, db, study, origin) {
         res.cookie(sessionCookie, sessionId, {...options, maxAge: sessionAge});
     }
 
+    async function authorize(req, _res, next) {
+        const session = await current(req);
+        if (!session) throw new HttpError(401, 'session_required', '请先登录或进入访客模式。');
+        req.session = session;
+        next();
+    }
+
+    registerEmailAuth(app, db, origin, {current, setSession, newAccountId: () => `email:${secret()}`});
+
     app.get('/api/auth/session', async (req, res) => {
         const session = await current(req);
-        const guest = !session || session.mode === 'guest' ? await rememberedGuest(req) : null;
-        if (session?.mode === 'guest') await rememberGuest(res, session.user_id, guest);
+        const guest = !session || session.login_mode === 'guest' ? await rememberedGuest(req) : null;
+        if (session?.login_mode === 'guest') await rememberGuest(res, session.user_id, guest);
         const canAuthorize = session?.mode === 'token' || session?.mode === 'oidc';
         res.json({
             mode: session?.mode ?? null,
+            email: session?.email ?? null,
             can_resume_guest: !session && Boolean(guest),
             auth_mode: oidcEnabled() ? 'oidc' : 'fixture',
             token_page: tokenPage,
-            env_token: Boolean(process.env.MAIMEMO_TOKEN),
+            env_token: Boolean(localToken),
             can_browse_cards: canAuthorize,
             can_write: canAuthorize && markjiGrammarVersion() !== null,
             generation: generationAvailability()
@@ -116,7 +139,7 @@ export function registerAuth(app, db, study, origin) {
 
     app.post('/api/auth/guest', async (req, res) => {
         const session = await current(req);
-        if (!session || session.mode === 'guest') {
+        if (!session || session.login_mode === 'guest') {
             const previous = await rememberedGuest(req);
             const userId = session?.user_id ?? previous?.userId ?? `guest:${secret()}`;
             if (!session) await setSession(req, res, userId, 'guest');
@@ -126,14 +149,19 @@ export function registerAuth(app, db, study, origin) {
     });
 
     app.get('/api/auth/maimemo/start', async (req, res) => {
+        const session = await current(req);
         const browser = cookie(req, browserCookie) ?? secret();
         const state = secret();
         const mode = oidcEnabled() ? 'oidc' : 'fixture';
+        if (mode === 'fixture' && session?.email && ['token', 'oidc'].includes(session.mode)) {
+            return res.redirect('/account');
+        }
         let redirect = `/login/mock?state=${state}`;
         const transaction = {
             _id: hash(state),
             browser: hash(browser),
             mode,
+            account_id: session?.email ? session.user_id : null,
             expires_at: new Date(Date.now() + stateAge)
         };
         if (mode === 'oidc') {
@@ -143,7 +171,7 @@ export function registerAuth(app, db, study, origin) {
                 redirect = result.redirect;
                 Object.assign(transaction, {nonce: result.nonce, verifier: result.verifier});
             } catch {
-                return res.redirect('/?auth=exchange');
+                return res.redirect(`${session?.email ? '/account' : '/login'}?auth=exchange`);
             }
         }
         await transactions.insertOne(transaction);
@@ -161,48 +189,78 @@ export function registerAuth(app, db, study, origin) {
             expires_at: {$gt: new Date()}
         });
         if (!transaction) return res.redirect('/?auth=invalid');
-        if (error === 'access_denied') return res.redirect('/?auth=cancelled');
+        const session = await current(req);
+        const accountId = session?.email ? session.user_id : null;
+        if ((transaction.account_id ?? null) !== accountId) return res.redirect('/?auth=invalid');
+        const returnTo = accountId ? '/account' : '/login';
+        if (error === 'access_denied') return res.redirect(`${returnTo}?auth=cancelled`);
         if (transaction.mode === 'oidc') {
             try {
                 const result = await finishOidc(new URL(req.originalUrl, origin), state, transaction);
-                const userId = `oidc:${hash(JSON.stringify([result.issuer, result.sub]))}`;
-                await users.updateOne({_id: userId}, {
+                const userId = accountId ?? `oidc:${hash(JSON.stringify([result.issuer, result.sub]))}`;
+                const updated = await users.updateOne({_id: userId, email: accountId ? session.email : {$exists: false}}, {
                     $set: {
                         issuer: result.issuer,
                         sub: result.sub,
+                        maimemo_mode: 'oidc',
                         token_cipher: encryptToken(result.token),
                         token_expires_at: result.expires_at,
                         token_scopes: result.scope ?? null
-                    },
-                    $setOnInsert: {created_at: new Date(), settings: {}}
-                }, {upsert: true});
-                await setSession(req, res, userId, 'oidc');
+                    }
+                });
+                if (!updated.matchedCount) return res.redirect(`${returnTo}?auth=email_required`);
+                if (!accountId) await setSession(req, res, userId, 'oidc');
             } catch {
-                return res.redirect('/?auth=exchange');
+                return res.redirect(`${returnTo}?auth=exchange`);
             }
         } else {
-            if (code !== 'fixture') return res.redirect('/?auth=exchange');
-            await setSession(req, res, `fixture:${hash(browser)}`, 'fixture');
+            if (code !== 'fixture') return res.redirect(`${returnTo}?auth=exchange`);
+            if (accountId) {
+                await users.updateOne({_id: accountId, maimemo_mode: {$nin: ['token', 'oidc']}}, {
+                    $set: {maimemo_mode: 'fixture'}
+                });
+            } else {
+                const userId = `fixture:${hash(browser)}`;
+                const claimed = await users.findOne({_id: userId, email: {$exists: true}}, {projection: {_id: 1}});
+                if (claimed) return res.redirect('/login?auth=email_required');
+                await setSession(req, res, userId, 'fixture');
+            }
         }
         res.redirect('/study/today');
     });
 
     app.post('/api/auth/maimemo/token', async (req, res) => {
-        const token = validateMaimemoToken(req.body?.token ?? process.env.MAIMEMO_TOKEN);
-        const encrypted = encryptToken(token);
+        if ((await current(req))?.email) {
+            throw new HttpError(409, 'email_session_active', '请在账号页更换墨墨 Token。');
+        }
+        const token = validateMaimemoToken(req.body?.token);
         const userId = `token:${hash(token)}`;
-        await study.sync(userId, 'token', token);
-        await users.updateOne({_id: userId}, {
-            $set: {token_cipher: encrypted},
-            $setOnInsert: {created_at: new Date(), settings: {}}
-        }, {upsert: true});
+        const legacy = {_id: userId, email: {$exists: false}};
+        const requireEmail = () => new HttpError(401, 'email_required', '此 Token 无可恢复的旧会话。请用邮箱登录后连接墨墨。');
+        if (!await users.findOne(legacy, {projection: {_id: 1}})) throw requireEmail();
+        const token_cipher = encryptToken(token);
+        await readToday(token, 'token');
+        if (!(await users.updateOne(legacy, {$set: {token_cipher}})).matchedCount) throw requireEmail();
         await setSession(req, res, userId, 'token');
+        res.json({ok: true});
+    });
+
+    app.post('/api/account/maimemo/token', authorize, async (req, res) => {
+        const {user_id, email} = req.session;
+        if (!email) throw new HttpError(401, 'email_required', '请先登录或绑定邮箱。');
+        const token = validateMaimemoToken(req.body?.token ?? localToken);
+        const token_cipher = encryptToken(token);
+        await readToday(token, 'token');
+        await users.updateOne({_id: user_id, email}, {
+            $set: {token_cipher, maimemo_mode: 'token'},
+            $unset: {token_expires_at: '', token_scopes: '', issuer: '', sub: ''}
+        });
         res.json({ok: true});
     });
 
     app.post('/api/auth/logout', async (req, res) => {
         const currentSession = await current(req);
-        if (currentSession?.mode === 'guest') {
+        if (currentSession?.login_mode === 'guest') {
             await rememberGuest(res, currentSession.user_id, await rememberedGuest(req));
         }
         const session = cookie(req, sessionCookie);
@@ -211,10 +269,5 @@ export function registerAuth(app, db, study, origin) {
         res.json({ok: true});
     });
 
-    return async (req, res, next) => {
-        const session = await current(req);
-        if (!session) throw new HttpError(401, 'session_required', '请先登录或进入访客模式。');
-        req.session = session;
-        next();
-    };
+    return authorize;
 }
