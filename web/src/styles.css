@@ -404,6 +404,16 @@ summary {
     list-style: none;
 }
 
+.study-list {
+    max-block-size: min(30rem, 55svh);
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    scrollbar-color: var(--muted) var(--tint);
+    padding-inline: .375rem;
+}
+
 .study-list > li, .simple-list > li, .history-list > li {
     border-top: 1px solid var(--line);
 }
