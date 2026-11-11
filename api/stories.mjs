@@ -57,6 +57,11 @@ const fixture = {
     vocabulary: [{word: 'art', meaning: '艺术'}, {word: 'recall', meaning: '回想起'}],
 };
 
+function plainModelParagraph({en, zh}) {
+    const stripBold = value => value?.replace(/(?<![\\*])\*\*([^\s*](?:[^*\r\n]*[^\s*])?)(?<!\\)\*\*(?!\*)/g, '$1');
+    return {en: stripBold(en), zh: stripBold(zh)};
+}
+
 export function validateModelStory(result, targets) {
     if (!Array.isArray(result?.paragraphs) || !result.paragraphs.length || result.paragraphs.length > 15 ||
         !Array.isArray(result.vocabulary) || result.vocabulary.length !== targets.length) throw badInput('模型输出结构有误。');
@@ -64,7 +69,7 @@ export function validateModelStory(result, targets) {
     const meanings = new Map(vocabulary.map(item => [normalizeWord(item.word), item.meaning]));
     return assertCoverage({
         title: text(result.title, 150, '标题'),
-        paragraphs: result.paragraphs.map(paragraph => ({
+        paragraphs: result.paragraphs.map(paragraph => plainModelParagraph({
             en: text(paragraph?.en, 5000, '英文段落'),
             zh: text(paragraph?.zh, 5000, '中文段落')
         })),
@@ -87,6 +92,7 @@ const examPrompt = [
 const outputPrompt = [
     'Use every supplied target word verbatim at least once in the English text.',
     'Translate each paragraph into Chinese and list only the target words, with concise Chinese meanings in context.',
+    'Use plain text in the JSON strings. Do not add Markdown or bold markers around words.',
     'Return only JSON in this shape: {"title":"...","paragraphs":[{"en":"...","zh":"..."}],"vocabulary":[{"word":"...","meaning":"..."}]}.',
 ].join(' ');
 
@@ -110,7 +116,7 @@ export async function generateStory(body, request = fetch) {
     if (typeof deep_thinking !== 'boolean') throw badInput('深度思考设置无效。');
     const generation = generationAvailability();
     const exam = style === examStyle;
-    const metadata = {prompt_version: exam ? 'postgraduate-reading-v1' : 'story-v2', level, style, deep_thinking};
+    const metadata = {prompt_version: exam ? 'postgraduate-reading-v2' : 'story-v3', level, style, deep_thinking};
     if (deep_thinking && !generation.deep_thinking_model) {
         throw new HttpError(503, 'deep_thinking_unavailable', '深度思考需要配置 DeepSeek 官方 API。');
     }
@@ -175,6 +181,10 @@ function storyId(id) {
 export async function ownStory(db, userId, id) {
     const result = await db.collection('generations').findOne({_id: storyId(id), user_id: userId});
     if (!result) throw new HttpError(404, 'story_not_found', '找不到这篇短文。');
+    if (result.source === 'ai') {
+        const {story} = result;
+        return {...result, story: {...story, paragraphs: story.paragraphs.map(plainModelParagraph)}};
+    }
     return result;
 }
 

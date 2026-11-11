@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { scoreAnswers, segmentText, toMarkji } from '../shared/cloze.mjs';
-import { importStory, generateStory, generationAvailability } from '../api/stories.mjs';
+import { importStory, generateStory, generationAvailability, ownStory } from '../api/stories.mjs';
 import { configureMaimemo, maimemoRequest, readToday } from '../api/maimemo.mjs';
 import { studyDate } from '../api/study.mjs';
 
@@ -24,6 +24,23 @@ test('import checks coverage and preserves unmatched Chinese paragraphs', () => 
   assert.equal(story.paragraphs[1].zh, undefined);
   assert.deepEqual(story.extra_zh, ['附注。']);
   assert.throws(() => importStory({ en_paragraphs: ['Partial; don’t.'], vocabulary }), /缺少目标词 art/);
+});
+
+test('saved AI exercises remove bold markers around blanks and ordinary words', async () => {
+  const en = 'The prevailing **Hypothesis** is debated when ease of access **collides** with deep processing.';
+  const zh = '当便利性与深度处理发生**冲突**时，这个假设就会受到质疑。';
+  const story = { paragraphs: [{ en, zh }], vocabulary: [{ word: 'hypothesis' }] };
+  const id = '507f1f77bcf86cd799439011';
+  const dbFor = source => ({ collection: () => ({ findOne: async () => ({ story, source }) }) });
+
+  const saved = await ownStory(dbFor('ai'), 'test-user', id);
+  const paragraph = saved.story.paragraphs[0];
+  const visibleCloze = segmentText(paragraph.en, story.vocabulary)
+    .map(({ text, group_id }) => group_id ? `[blank ${group_id}]` : text).join('');
+  assert.equal(visibleCloze, 'The prevailing [blank 1] is debated when ease of access collides with deep processing.');
+  assert.equal(paragraph.zh, '当便利性与深度处理发生冲突时，这个假设就会受到质疑。');
+  assert.match(toMarkji(saved.story), /prevailing \[F#1#Hypothesis\] is debated/);
+  assert.equal((await ownStory(dbFor('import'), 'test-user', id)).story.paragraphs[0].en, en);
 });
 
 test('Beijing midnight defines the snapshot day and absent feedback stays null', async () => {
@@ -63,13 +80,14 @@ test('model output retries once when invalid, truncated, or missing a target', a
   const configuration = { AI_MODE: 'compatible', AI_MODEL: 'local-test', AI_API_KEY: 'fixture', AI_BASE_URL: 'https://test.invalid/v1' };
   const original = Object.fromEntries(Object.keys(configuration).map(key => [key, process.env[key]]));
   Object.assign(process.env, configuration);
-  const result = { title: 'A sketch', paragraphs: [{ en: 'Art helps me recall the scene.', zh: '艺术帮我回想那一幕。' }],
+  const result = { title: 'A sketch', paragraphs: [{ en: '**Art** helps me **recall** the scene. A * stays.', zh: '**艺术**帮我回想那一幕。' }],
     vocabulary: [{ word: 'art', meaning: '艺术' }, { word: 'recall', meaning: '回想' }] };
   const asResponse = (content, finish_reason = 'stop') => Response.json({ choices: [{ message: { content }, finish_reason }] });
   try {
     const responses = [asResponse('{', 'length'), asResponse(JSON.stringify(result))];
     const story = await generateStory({ words: ['recall', 'art'] }, async () => responses.shift());
     assert.deepEqual(story.story.vocabulary.map(item => item.word), ['recall', 'art']);
+    assert.deepEqual(story.story.paragraphs, [{ en: 'Art helps me recall the scene. A * stays.', zh: '艺术帮我回想那一幕。' }]);
     assert.equal(responses.length, 0);
     let attempts = 0;
     await assert.rejects(generateStory({ words: ['art', 'recall'] }, async () => {
@@ -112,13 +130,14 @@ test('exam reading can use the regular model or DeepSeek Pro with thinking', asy
   assert.equal(calls[0].model, 'deepseek-flash');
   assert.deepEqual(calls[0].thinking, { type: 'disabled' });
   assert.equal(deep.model, 'deepseek-v4-pro');
-  assert.equal(deep.prompt_version, 'postgraduate-reading-v1');
+  assert.equal(deep.prompt_version, 'postgraduate-reading-v2');
   assert.equal(deep.deep_thinking, true);
   assert.equal(calls[1].url, 'https://api.deepseek.com/v1/chat/completions');
   assert.equal(calls[1].model, 'deepseek-v4-pro');
   assert.deepEqual(calls[1].thinking, { type: 'enabled' });
   assert.match(calls[1].messages[0].content, /postgraduate English entrance exam/);
   assert.match(calls[1].messages[0].content, /Translate each paragraph into Chinese/);
+  assert.match(calls[1].messages[0].content, /Do not add Markdown/);
 
   process.env.AI_BASE_URL = 'https://api.deepseek.com.example.invalid/v1';
   assert.equal(generationAvailability().deep_thinking_model, null);
