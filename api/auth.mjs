@@ -211,9 +211,22 @@ export function registerAuth(app, db, origin) {
             try {
                 const result = await finishOidc(new URL(req.originalUrl, origin), state, transaction);
                 const userId = accountId ?? `oidc:${hash(JSON.stringify([result.issuer, result.sub]))}`;
-                const updated = await users.updateOne(accountId ? {
+                const target = accountId ? {
                     _id: userId, email: session.email, maimemo_revision: transaction.maimemo_revision ?? null
-                } : {_id: userId, email: {$exists: false}}, {
+                } : {_id: userId, email: {$exists: false}};
+                if (!await users.findOne(target, {projection: {_id: 1}})) {
+                    return res.redirect(`${returnTo}?auth=${accountId ? 'invalid' : 'email_required'}`);
+                }
+                // Keep the previous connection unless the new grant can actually read study data.
+                try {
+                    await readToday(result.token, 'oidc');
+                } catch (error) {
+                    if (error instanceof HttpError && [401, 403].includes(error.status)) {
+                        return res.redirect(`${returnTo}?auth=study_scope`);
+                    }
+                    throw error;
+                }
+                const updated = await users.updateOne(target, {
                     $set: {
                         issuer: result.issuer,
                         sub: result.sub,
@@ -223,7 +236,7 @@ export function registerAuth(app, db, origin) {
                         token_scopes: result.scope ?? null
                     }
                 });
-                if (!updated.matchedCount) return res.redirect(`${returnTo}?auth=email_required`);
+                if (!updated.matchedCount) return res.redirect(`${returnTo}?auth=invalid`);
                 if (!accountId) await setSession(req, res, userId, 'oidc');
             } catch {
                 return res.redirect(`${returnTo}?auth=exchange`);

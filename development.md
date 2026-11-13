@@ -93,9 +93,11 @@ docker compose run --rm --no-deps -T -e TEST_MONGODB_URI=mongodb://mongo:27017 a
 官方 Token 获取页会跳到墨墨的 OIDC 授权服务，回调地址指向墨墨自己的 Token 页面。公开发现文档提供授权和换 Token
 端点。词境需要独立注册的客户端、获批的 scope 和已登记的回调地址。取得这些配置后，在 `.env` 填入 `MAIMEMO_OIDC_CLIENT_ID`
 、按注册要求配置 `MAIMEMO_OIDC_CLIENT_SECRET` 和 `MAIMEMO_OIDC_TOKEN_AUTH_METHOD`，并用 `MAIMEMO_OIDC_SCOPE`
-指定获批的产品权限。词境会请求 `openid` 用于账号识别。默认使用本机模拟授权。联调时也可打开官方 Token 页面，取得 Token
+指定获批的产品权限。词境会请求 `openid profile` 用于账号识别，并用新凭证试读今日词汇，成功后才更新账号的墨墨连接。未配置客户端时使用模拟授权。联调时也可打开官方 Token 页面，取得 Token
 后手动返回词境，提交 Token
 验证今日词汇读取权限。[墨墨 Token 获取页](https://open.maimemo.com/open/api/v1/tokens/openapi) · [墨墨 OIDC 发现文档](https://accounts.maimemo.com/oidc/.well-known/openid-configuration)
+
+公网接入在[墨墨开放平台](https://open.maimemo.com/app)创建「后端应用」，应用名填「词境」，主页填 `https://momo.nifawh.xyz/`，回调填 `https://momo.nifawh.xyz/api/auth/maimemo/callback`。申请学习数据权限 `open.memo.study`，以审核结果为准。审核通过后将客户端凭证填入服务器的 `.env`，重建公网 API 后从邮箱账号的「账号设置」发起授权。[墨墨开放平台接入说明](https://memodocs.maimemo.com/docs/open/)
 
 真实 Token 通过 `TOKEN_ENCRYPTION_KEY` 在后端加密保存。联调前生成 32 字节随机密钥并以 64 位十六进制填入本机 `.env`，然后重建
 API 容器。账号页验证新 Token 的今日词汇读取权限后更新凭证，原邮箱账号及其历史继续可用。凭证过期时，从账号页重新连接墨墨。

@@ -5,6 +5,7 @@ const authErrors = new Map([
     ['invalid', '墨墨授权已失效，请重新连接。'],
     ['cancelled', '已取消本次墨墨授权。'],
     ['exchange', '无法完成墨墨授权，请重试。'],
+    ['study_scope', '墨墨授权未获得今日词汇读取权限。请重新授权或手动连接 Token。'],
     ['email_required', '请用邮箱登录后，在账号页连接墨墨。']
 ]);
 

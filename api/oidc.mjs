@@ -29,7 +29,7 @@ export async function beginOidc(origin, state) {
     const config = await provider();
     const nonce = oidc.randomNonce();
     const verifier = oidc.randomPKCECodeVerifier();
-    const scopes = new Set(['openid', ...(process.env.MAIMEMO_OIDC_SCOPE || 'open.memo.study').trim().split(/\s+/)]);
+    const scopes = new Set(['openid', 'profile', ...(process.env.MAIMEMO_OIDC_SCOPE || 'open.memo.study').trim().split(/\s+/)]);
     const redirect = oidc.buildAuthorizationUrl(config, {
         redirect_uri: new URL('/api/auth/maimemo/callback', origin).href,
         response_type: 'code', scope: [...scopes].join(' '), state, nonce,
