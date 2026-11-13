@@ -61,7 +61,8 @@ test('email accounts keep legacy history and isolate it after replacing a Maimem
                 req.on('end', () => {
                     const payload = JSON.parse(body);
                     if (payload.deck !== 'mkjd_.test' || payload.chapter !== chapter ||
-                        payload.card?.grammar_version !== 3 || !payload.card.content.includes('[F#1#Art]')) {
+                        payload.card?.grammar_version !== 3 || Buffer.byteLength(payload.card.content) > 2000 ||
+                        !payload.card.content.includes('[F#1#Art]')) {
                         res.writeHead(400).end();
                         return;
                     }
@@ -220,13 +221,30 @@ test('email accounts keep legacy history and isolate it after replacing a Maimem
         });
     }
     configureMaimemo(db);
-    for (let i = 0; i < 8; i++) await reserveDailyQuota(db, legacyId, 'markji');
+    const longContent = 'An [F#1#Art] passage helps you [F#2#recall] the scene. '.repeat(55).trim();
+    const oldId = 'legacy-long-card';
+    await db.collection('jobs').insertOne({
+        _id: oldId, user_id: legacyId, generation_id: (await db.collection('generations').findOne({user_id: legacyId}))._id,
+        type: 'markji_create', status: 'failed', attempts: 3, next_retry_at: null,
+        baseline_ids: [], error: '墨墨暂未完成请求。请确认 App 已开启自动同步并在今天打开过。',
+        payload: {deck: card.deck_id, chapter: 'split-chapter', grammar_version: 3, content: longContent}
+    });
+    assert.match((await current.request(`/jobs/${oldId}`)).error, /拆成多张/);
+    const split = await current.request(`/jobs/${oldId}/retry`, {status: 202, body: {confirmed: true}});
+    assert.equal(split.id, oldId);
+    assert.deepEqual(split.items.map(item => item.part), [1, 2]);
+    await processCardJob(db);
+    await processCardJob(db);
+    for (const item of split.items) assert.equal((await current.request(`/jobs/${item.id}`)).status, 'succeeded');
+    assert.equal(createdCards.get('split-chapter').length, 2);
+    assert.equal(createdCards.get('split-chapter').map(card => card.content).join(' '), longContent);
+    for (let i = 0; i < 6; i++) await reserveDailyQuota(db, legacyId, 'markji');
     const quota = await current.request('/cards/create', {status: 202, body: {...card, chapter_id: 'quota-chapter'}});
     await processCardJob(db);
     const quotaJob = await current.request(`/jobs/${quota.id}`);
     assert.equal(quotaJob.status, 'failed');
     assert.match(quotaJob.error, /已达 10 次/);
-    assert.equal(cardWrites, 2);
+    assert.equal(cardWrites, 4);
     const pending = await current.request('/cards/create', {status: 202, body: {...card, chapter_id: 'pending-chapter'}});
     await current.request('/account/maimemo/token', {body: {token: replacementToken}});
     await current.request('/account/disconnect', {body: {service: 'markji'}});

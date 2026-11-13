@@ -33,11 +33,60 @@ function remoteId(value) {
     return value;
 }
 
-function visibleJob({_id, status, remote_card_id, attempts, next_retry_at, error, payload}) {
+const cardLimit = 2000;
+
+export function splitCardContent(content) {
+    if (Buffer.byteLength(content) <= cardLimit) return [content];
+    // Keep cloze tags, escaped brackets and Unicode characters intact at split points.
+    const pieces = content.match(/\[F#\d+#[^\]]+\]|\\[\[\]]|[^\s\[\\]+|\s+|./gsu);
+    const parts = [];
+    let part = '';
+    let bytes = 0;
+    for (const piece of pieces) {
+        const tokens = Buffer.byteLength(piece) <= cardLimit ? [piece] : [...piece];
+        for (const token of tokens) {
+            const size = Buffer.byteLength(token);
+            if (bytes + size > cardLimit) {
+                if (part.trim()) parts.push(part.trim());
+                part = '';
+                bytes = 0;
+            }
+            part += token;
+            bytes += size;
+        }
+    }
+    if (part.trim()) parts.push(part.trim());
+    return parts;
+}
+
+function visibleJob({_id, status, remote_card_id, attempts, next_retry_at, error, payload, part, part_count}) {
+    if (status === 'failed' && error?.includes('App 已开启自动同步')) {
+        error = Buffer.byteLength(payload.content) > cardLimit
+            ? '墨墨未完成建卡。这篇短文超过单卡长度，重试时会拆成多张。'
+            : '墨墨记忆卡未完成建卡，请检查目标章节。';
+    }
     return {
-        id: _id, status, remote_card_id, attempts, next_retry_at, error,
+        id: _id, status, remote_card_id, attempts, next_retry_at, error, part, part_count,
         deck_id: payload.deck, chapter_id: payload.chapter
     };
+}
+
+async function queueCardParts(db, rootId, record, content) {
+    const jobs = db.collection('jobs');
+    const parts = splitCardContent(content);
+    const queued = [];
+    for (const [index, card] of parts.entries()) {
+        const _id = index === 0 ? rootId : hash(JSON.stringify([rootId, index]));
+        const job = await jobs.findOneAndUpdate({_id}, {$setOnInsert: {
+            ...record, idempotency_key: _id, part: index + 1, part_count: parts.length,
+            payload: {...record.payload, content: card}, content_hash: hash(card)
+        }}, {upsert: true, returnDocument: 'after'});
+        await keepHistoryWrite(db, record.user_id, record.history_version, 'jobs', job._id);
+        queued.push(visibleJob(job));
+        // Existing jobs created before splitting retain their original semantics until confirmed retry.
+        if (queued[0].part_count === undefined) break;
+    }
+    return queued;
 }
 
 async function listTargets(token, deck) {
@@ -102,12 +151,8 @@ export function registerCards(app, db, authorize) {
             payload: {deck, chapter, content, grammar_version},
             content_hash: hash(content)
         };
-        const job = await jobs.findOneAndUpdate({_id: idempotency_key}, {$setOnInsert: record}, {
-            upsert: true,
-            returnDocument: 'after'
-        });
-        await keepHistoryWrite(db, user_id, history_version, 'jobs', job._id);
-        res.status(202).json(visibleJob(job));
+        const items = await queueCardParts(db, idempotency_key, record, content);
+        res.status(202).json({...items[0], items});
     });
 
     app.get('/api/jobs/:id', authorize, async (req, res) => {
@@ -127,16 +172,33 @@ export function registerCards(app, db, authorize) {
         requireWrite(req.session);
         if (req.body?.confirmed !== true) throw badInput('请先在墨墨确认卡片是否已创建。');
         const credential_hash = hash(await getStoredToken(db, req.session.user_id, {markji: true}));
-        const job = await jobs.findOneAndUpdate({
+        const filter = {
                 _id: req.params.id, user_id: req.session.user_id,
                 status: {$in: ['failed', 'needs_reconcile']}, next_retry_at: null, locked_until: null
-            },
+        };
+        const previous = await jobs.findOne(filter);
+        if (!previous) throw new HttpError(409, 'job_busy', '任务正在运行、已成功或无法重试。');
+        const {payload} = previous;
+        const parts = splitCardContent(payload.content);
+        const split = parts.length > 1;
+        const job = await jobs.findOneAndUpdate(filter,
             {
-                $set: {status: 'pending', next_retry_at: new Date(), reconcile_attempts: 0, credential_hash},
+                $set: {
+                    status: 'pending', next_retry_at: new Date(), reconcile_attempts: 0, credential_hash,
+                    ...(split && {
+                        part: 1, part_count: parts.length, payload: {...payload, content: parts[0]},
+                        content_hash: hash(parts[0])
+                    })
+                },
                 $unset: {baseline_ids: '', error: ''}
             }, {returnDocument: 'after'});
         if (!job) throw new HttpError(409, 'job_busy', '任务正在运行、已成功或无法重试。');
-        res.status(202).json(visibleJob(job));
+        const items = split ? await queueCardParts(db, job._id, {
+            user_id: job.user_id, history_version: req.session.history_version, credential_hash,
+            generation_id: job.generation_id, type: job.type, status: 'pending',
+            attempts: 0, next_retry_at: new Date(), created_at: new Date(), payload
+        }, payload.content) : [visibleJob(job)];
+        res.status(202).json({...items[0], items});
     });
 }
 
@@ -220,7 +282,7 @@ export async function processCardJob(db) {
         const message = error instanceof HttpError ? error.message : '写卡任务暂时无法完成。';
         // These responses explicitly reject the write. Transport and upstream server failures still need reconciliation.
         const rejected = error instanceof HttpError &&
-            ['maimemo_credentials', 'maimemo_rate_limit', 'maimemo_error'].includes(error.code);
+            ['maimemo_credentials', 'maimemo_rate_limit', 'markji_rejected'].includes(error.code);
         if (!mayHaveCreated || (job.status !== 'needs_reconcile' && rejected)) {
             await finish({status: 'failed', next_retry_at: null, error: message});
             return;

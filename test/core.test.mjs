@@ -5,6 +5,7 @@ import { importStory, generateStory, generationAvailability, ownStory } from '..
 import { configureMaimemo, maimemoRequest, readToday } from '../api/maimemo.mjs';
 import { studyDate } from '../api/study.mjs';
 import { findWord } from '../api/dictionary.mjs';
+import { splitCardContent } from '../api/cards.mjs';
 
 const vocabulary = [{ word: 'art' }, { word: "don't" }];
 
@@ -185,4 +186,13 @@ test('the bundled dictionary resolves the selected UK spelling without a provide
   assert.equal(entry.word, 'mobilise');
   assert.match(entry.meaning, /动员/);
   assert.equal(findWord('zzznotaword'), null);
+});
+
+test('long Markji cards split within the limit without cutting cloze tags', () => {
+  const content = ('英文 [F#1#Art] \\[scene\\] [F#2#recall] ').repeat(100).trim();
+  const parts = splitCardContent(content);
+  assert.ok(parts.length > 1 && parts.every(part => Buffer.byteLength(part) <= 2000));
+  assert.deepEqual(parts.flatMap(part => part.match(/\[F#\d+#[^\]]+\]/g) ?? []),
+    content.match(/\[F#\d+#[^\]]+\]/g));
+  assert.equal(parts.join(' ').replaceAll(/\s+/g, ''), content.replaceAll(/\s+/g, ''));
 });

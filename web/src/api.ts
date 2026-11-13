@@ -43,6 +43,8 @@ export type CardTarget = { id: string; name: string };
 export type Job = {
     id: string; status: 'pending' | 'running' | 'succeeded' | 'needs_reconcile' | 'failed';
     deck_id: string; chapter_id: string; remote_card_id?: string; next_retry_at?: string | null; error?: string | null
+    part?: number;
+    part_count?: number;
 };
 
 export async function api<T>(path: string, options: { body?: unknown; signal?: AbortSignal } = {}): Promise<T> {

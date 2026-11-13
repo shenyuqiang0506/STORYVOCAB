@@ -66,6 +66,12 @@ function MarkjiPanel({storyId, canWrite}: { storyId: string; canWrite: boolean }
         setJobs(previous => [value, ...previous.filter(item => item.id !== value.id)]);
     }
 
+    function showSubmittedJobs(value: Job & {items: Job[]}) {
+        setJob(value);
+        const ids = new Set(value.items.map(item => item.id));
+        setJobs(previous => [...value.items, ...previous.filter(item => !ids.has(item.id))]);
+    }
+
     async function run(action: () => Promise<void>) {
         setError('');
         setBusy(true);
@@ -108,7 +114,7 @@ function MarkjiPanel({storyId, canWrite}: { storyId: string; canWrite: boolean }
         event.preventDefault();
         if (!canWrite || busy || !chapter) return;
         setConfirmed(false);
-        void run(async () => showJob(await api<Job>('/cards/create', {
+        void run(async () => showSubmittedJobs(await api<Job & {items: Job[]}>('/cards/create', {
             body: {
                 generation_id: storyId,
                 deck_id: deck,
@@ -159,8 +165,10 @@ function MarkjiPanel({storyId, canWrite}: { storyId: string; canWrite: boolean }
                 setJob(jobs.find(item => item.id === event.target.value) ?? null);
                 setConfirmed(false);
             }}>{jobs.map(item => <option key={item.id}
-                                         value={item.id}>{item.chapter_id} · {jobLabels[item.status]}</option>)}</select></label>}
-            <p role="status">{jobLabels[job.status]}{job.remote_card_id && ` · ${job.remote_card_id}`}{job.error && ` · ${job.error}`}</p>
+                                         value={item.id}>{item.chapter_id} · {item.part_count && item.part_count > 1 ?
+                    `第 ${item.part}/${item.part_count} 张 · ` : ''}{jobLabels[item.status]}</option>)}</select></label>}
+            <p role="status">{job.part_count && job.part_count > 1 ? `第 ${job.part}/${job.part_count} 张 · ` : ''}
+                {jobLabels[job.status]}{job.remote_card_id && ` · ${job.remote_card_id}`}{job.error && ` · ${job.error}`}</p>
             <button className="button subtle" type="button" disabled={busy}
                     onClick={() => void run(async () => showJob(await api<Job>(`/jobs/${job.id}`)))}>刷新任务状态
             </button>
@@ -169,7 +177,7 @@ function MarkjiPanel({storyId, canWrite}: { storyId: string; canWrite: boolean }
                                                     onChange={event => setConfirmed(event.target.checked)}/>我已在墨墨检查目标章节，确认没有创建卡片</label>
                 <button className="button subtle" type="button" disabled={busy || !confirmed}
                         onClick={() => void run(async () => {
-                            showJob(await api<Job>(`/jobs/${job.id}/retry`, {body: {confirmed: true}}));
+                            showSubmittedJobs(await api<Job & {items: Job[]}>(`/jobs/${job.id}/retry`, {body: {confirmed: true}}));
                             setConfirmed(false);
                         })}>重试原任务
                 </button>

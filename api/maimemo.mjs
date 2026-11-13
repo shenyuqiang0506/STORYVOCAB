@@ -112,6 +112,12 @@ export async function maimemoRequest(token, path, {method = 'GET', body, write =
         }
         if (status === 429) throw new HttpError(429, 'maimemo_rate_limit', '墨墨请求达到频率上限，请稍后刷新。');
         const localStatus = status >= 500 ? 502 : 422;
+        if (path.startsWith('/api/v1/markji/')) {
+            const operation = write ? '建卡' : '读取记忆卡数据';
+            const uncertain = status >= 500 || (write && [408, 409].includes(status));
+            throw new HttpError(localStatus, uncertain ? 'markji_upstream' : 'markji_rejected',
+                `墨墨记忆卡${operation}失败（HTTP ${status}）。${uncertain ? '请稍后查看任务状态。' : '请检查目标章节、写入权限和卡片内容。'}`);
+        }
         throw new HttpError(localStatus, 'maimemo_error', '墨墨暂未完成请求。请确认 App 已开启自动同步并在今天打开过。');
     }
 }
