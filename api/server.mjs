@@ -1,4 +1,5 @@
 import express from 'express';
+import {registerAccountData} from './account-data.mjs';
 import {registerAdmin} from './admin.mjs';
 import {getStoredToken, registerAuth} from './auth.mjs';
 import {registerCards} from './cards.mjs';
@@ -37,6 +38,7 @@ app.use('/api', (req, res, next) => {
 app.use('/api', express.json({limit: '256kb'}));
 
 const authorize = registerAuth(app, db, origin);
+registerAccountData(app, db, authorize);
 registerAdmin(app, db, origin);
 registerStories(app, db, authorize);
 registerCards(app, db, authorize);
@@ -46,9 +48,9 @@ app.get('/api/study/today', authorize, async (req, res) => {
 });
 
 app.post('/api/study/sync', authorize, async (req, res) => {
-    const {user_id, mode} = req.session;
+    const {user_id, mode, history_version} = req.session;
     const token = mode === 'token' || mode === 'oidc' ? await getStoredToken(db, user_id) : undefined;
-    await study.sync(user_id, mode, token);
+    await study.sync(user_id, mode, token, history_version);
     res.json(await study.today(user_id, mode));
 });
 
@@ -60,6 +62,7 @@ app.get('/api/stats/forget', authorize, async (req, res) => {
 
 app.use('/api', (_req, _res, next) => next(new HttpError(404, 'not_found', '找不到这个接口。')));
 app.use((error, _req, res, _next) => {
+    if (error instanceof HttpError && error.status >= 500) console.error('Request failed:', error.code);
     if (error instanceof HttpError) return res.status(error.status).json({
         code: error.code,
         message: error.message,

@@ -2,6 +2,8 @@ import {ObjectId} from 'mongodb';
 import {isTargetWord, missingWords, normalizeWord, scoreAnswers} from '../shared/cloze.mjs';
 import {HttpError, badInput, text} from './errors.mjs';
 import {hash} from './maimemo.mjs';
+import {reserveDailyQuota} from './quotas.mjs';
+import {keepHistoryWrite} from './account-data.mjs';
 
 export function targetVocabulary(values) {
     if (!Array.isArray(values) || values.length > 50) throw badInput('请选择 2–15 个目标词。');
@@ -106,7 +108,7 @@ export function generationAvailability() {
     return {mode: 'unavailable'};
 }
 
-export async function generateStory(body, request = fetch) {
+export async function generateStory(body, request = fetch, reserve = async () => {}) {
     const values = Array.isArray(body?.words) ? body.words.map(word => ({word})) : null;
     const targets = targetVocabulary(values);
     const words = targets.map(({word}) => word);
@@ -125,12 +127,14 @@ export async function generateStory(body, request = fetch) {
         if (words.length !== generation.sample_words.length || !words.map(normalizeWord).every(word => generation.sample_words.includes(word))) {
             throw new HttpError(400, 'fixture_words', '样例模式支持 art 和 recall。其他词可粘贴短文练习，或配置真实模型。');
         }
+        await reserve();
         return {story: validateModelStory(fixture, targets), ...metadata, prompt_version: 'story-v1', model: 'fixture'};
     }
 
     if (generation.mode === 'unavailable') {
         throw new HttpError(503, 'model_not_configured', '请配置 AI_BASE_URL、AI_MODEL 和 AI_API_KEY。');
     }
+    await reserve();
     const {AI_MODEL, AI_API_KEY: key, AI_BASE_URL: base} = process.env;
     const model = deep_thinking ? generation.deep_thinking_model : AI_MODEL;
     const thinkingOptions = deep_thinking
@@ -192,19 +196,22 @@ export function registerStories(app, db, authorize) {
     const stories = db.collection('generations');
     const attempts = db.collection('practice_sessions');
 
-    async function save(res, userId, source, record) {
+    async function save(res, {user_id, history_version}, source, record) {
         const created_at = new Date();
         const input_words = record.story.vocabulary.map(({word}) => word);
-        const {insertedId} = await stories.insertOne({user_id: userId, source, input_words, ...record, created_at});
+        const {insertedId} = await stories.insertOne({user_id, history_version, source, input_words, ...record, created_at});
+        await keepHistoryWrite(db, user_id, history_version, 'generations', insertedId);
         res.status(201).json({id: insertedId, source, story: record.story, created_at});
     }
 
     app.post('/api/stories/import', authorize, async (req, res) => {
-        await save(res, req.session.user_id, 'import', {story: importStory(req.body)});
+        await save(res, req.session, 'import', {story: importStory(req.body)});
     });
 
     app.post('/api/generate', authorize, async (req, res) => {
-        await save(res, req.session.user_id, 'ai', await generateStory(req.body));
+        const userId = req.session.user_id;
+        const story = await generateStory(req.body, fetch, () => reserveDailyQuota(db, userId, 'generation'));
+        await save(res, req.session, 'ai', story);
     });
 
     app.get('/api/generations', authorize, async (req, res) => {
@@ -240,7 +247,7 @@ export function registerStories(app, db, authorize) {
     });
 
     app.get('/api/generations/:id/practice', authorize, async (req, res) => {
-        const user_id = req.session.user_id;
+        const {user_id} = req.session;
         const {_id: generation_id} = await ownStory(db, user_id, req.params.id);
         const items = await attempts.find({user_id, generation_id}, {
             projection: {
@@ -255,7 +262,7 @@ export function registerStories(app, db, authorize) {
     });
 
     app.post('/api/generations/:id/practice', authorize, async (req, res) => {
-        const user_id = req.session.user_id;
+        const {user_id, history_version} = req.session;
         const {_id: generation_id, story} = await ownStory(db, user_id, req.params.id);
         const {attempt_id, answers} = req.body ?? {};
         if (typeof attempt_id !== 'string' || !/^[a-z0-9-]{8,80}$/i.test(attempt_id) || !answers || typeof answers !== 'object' || Array.isArray(answers)) {
@@ -269,7 +276,7 @@ export function registerStories(app, db, authorize) {
         const score = scoreAnswers(story.vocabulary, answers);
         const answer_hash = hash(JSON.stringify(score.answer_items.map(item => item.answer)));
         const _id = hash(JSON.stringify([user_id, generation_id, attempt_id]));
-        const record = {user_id, generation_id, attempt_id, answer_hash, ...score, checked_at: new Date()};
+        const record = {user_id, history_version, generation_id, attempt_id, answer_hash, ...score, checked_at: new Date()};
         const saved = await attempts.findOneAndUpdate({_id}, {$setOnInsert: record}, {
             upsert: true,
             returnDocument: 'after'
@@ -278,6 +285,7 @@ export function registerStories(app, db, authorize) {
             await attempts.deleteOne({_id});
             throw new HttpError(404, 'story_not_found', '找不到这篇短文。');
         }
+        await keepHistoryWrite(db, user_id, history_version, 'practice_sessions', _id);
         if (saved.answer_hash !== answer_hash) throw new HttpError(409, 'attempt_conflict', '该练习编号已用于另一组答案。');
         res.json({...score, attempt_id, checked_at: saved.checked_at});
     });

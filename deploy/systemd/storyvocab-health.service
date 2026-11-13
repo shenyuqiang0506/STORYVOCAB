@@ -1,0 +1,10 @@
+[Unit]
+Description=Check StoryVocab health and report state changes
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+UMask=0077
+StateDirectory=storyvocab-health
+ExecStart=/bin/sh /opt/storyvocab-public/ops/check-health.sh https://momo.nifawh.xyz/api/health /var/lib/storyvocab-health storyvocab-public-api-1

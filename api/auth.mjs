@@ -37,6 +37,9 @@ export function encryptToken(token) {
 
 export async function getStoredToken(db, userId, {markji = false} = {}) {
     const user = await db.collection('users').findOne({_id: userId});
+    if (markji && user?.markji_disconnected) {
+        throw new HttpError(401, 'markji_required', '请重新连接墨墨记忆卡。');
+    }
     const markjiCipher = markji && user?.markji_token_cipher;
     const encrypted = markjiCipher || user?.token_cipher;
     if (!encrypted) throw new HttpError(401, 'maimemo_required', '请先连接墨墨。');
@@ -71,11 +74,19 @@ export function registerAuth(app, db, origin) {
         if (!value) return null;
         const session = await sessions.findOne({_id: hash(value), expires_at: {$gt: new Date()}});
         if (!session) return null;
-        const user = await users.findOne({_id: session.user_id}, {projection: {email: 1, maimemo_mode: 1}});
+        const user = await users.findOne({_id: session.user_id}, {projection: {
+            email: 1, maimemo_mode: 1, history_version: 1, maimemo_revision: 1, markji_revision: 1,
+            markji_token_cipher: 1, markji_disconnected: 1
+        }});
         const email = user?.email ?? null;
         if (Boolean(email) !== (session.mode === 'email')) return null;
         return {
             ...session, email, login_mode: session.mode,
+            history_version: user?.history_version ?? 0,
+            maimemo_revision: user?.maimemo_revision,
+            markji_revision: user?.markji_revision,
+            has_markji_token: Boolean(user?.markji_token_cipher),
+            markji_disconnected: Boolean(user?.markji_disconnected),
             mode: email ? user.maimemo_mode ?? 'guest' : session.mode
         };
     }
@@ -131,8 +142,9 @@ export function registerAuth(app, db, origin) {
             auth_mode: oidcEnabled() ? 'oidc' : 'fixture',
             token_page: tokenPage,
             env_token: Boolean(localToken),
-            can_browse_cards: canAuthorize,
-            can_write: canAuthorize && markjiGrammarVersion() !== null,
+            can_disconnect_markji: Boolean(session?.has_markji_token || (canAuthorize && !session?.markji_disconnected)),
+            can_browse_cards: canAuthorize || Boolean(session?.email),
+            can_write: (canAuthorize || Boolean(session?.has_markji_token)) && markjiGrammarVersion() !== null,
             generation: generationAvailability()
         });
     });
@@ -162,6 +174,7 @@ export function registerAuth(app, db, origin) {
             browser: hash(browser),
             mode,
             account_id: session?.email ? session.user_id : null,
+            maimemo_revision: session?.maimemo_revision ?? null,
             expires_at: new Date(Date.now() + stateAge)
         };
         if (mode === 'oidc') {
@@ -198,7 +211,9 @@ export function registerAuth(app, db, origin) {
             try {
                 const result = await finishOidc(new URL(req.originalUrl, origin), state, transaction);
                 const userId = accountId ?? `oidc:${hash(JSON.stringify([result.issuer, result.sub]))}`;
-                const updated = await users.updateOne({_id: userId, email: accountId ? session.email : {$exists: false}}, {
+                const updated = await users.updateOne(accountId ? {
+                    _id: userId, email: session.email, maimemo_revision: transaction.maimemo_revision ?? null
+                } : {_id: userId, email: {$exists: false}}, {
                     $set: {
                         issuer: result.issuer,
                         sub: result.sub,
@@ -216,7 +231,9 @@ export function registerAuth(app, db, origin) {
         } else {
             if (code !== 'fixture') return res.redirect(`${returnTo}?auth=exchange`);
             if (accountId) {
-                await users.updateOne({_id: accountId, maimemo_mode: {$nin: ['token', 'oidc']}}, {
+                await users.updateOne({
+                    _id: accountId, maimemo_mode: {$nin: ['token', 'oidc']}, maimemo_revision: transaction.maimemo_revision ?? null
+                }, {
                     $set: {maimemo_mode: 'fixture'}
                 });
             } else {
@@ -251,10 +268,11 @@ export function registerAuth(app, db, origin) {
         const token = validateMaimemoToken(req.body?.token ?? localToken);
         const token_cipher = encryptToken(token);
         await readToday(token, 'token');
-        await users.updateOne({_id: user_id, email}, {
+        const updated = await users.updateOne({_id: user_id, email, maimemo_revision: req.session.maimemo_revision ?? null}, {
             $set: {token_cipher, maimemo_mode: 'token'},
             $unset: {token_expires_at: '', token_scopes: '', issuer: '', sub: ''}
         });
+        if (!updated.matchedCount) throw new HttpError(409, 'connection_changed', '墨墨连接已变更，请重新提交。');
         res.json({ok: true});
     });
 

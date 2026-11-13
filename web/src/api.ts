@@ -7,6 +7,7 @@ export type Session = {
     auth_mode: 'fixture' | 'oidc';
     token_page: string;
     env_token: boolean;
+    can_disconnect_markji: boolean;
     can_browse_cards: boolean;
     can_write: boolean;
     generation: { mode: 'fixture'; sample_words: string[] } |

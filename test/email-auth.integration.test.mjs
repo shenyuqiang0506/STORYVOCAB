@@ -5,7 +5,9 @@ import {createServer} from 'node:http';
 import {setTimeout as delay} from 'node:timers/promises';
 import test from 'node:test';
 import {MongoClient} from 'mongodb';
-import {hash} from '../api/maimemo.mjs';
+import {configureMaimemo, hash} from '../api/maimemo.mjs';
+import {processCardJob} from '../api/cards.mjs';
+import {reserveDailyQuota} from '../api/quotas.mjs';
 
 const mongoUri = process.env.TEST_MONGODB_URI;
 const origin = 'http://127.0.0.1:3000';
@@ -44,7 +46,16 @@ test('email accounts keep legacy history and isolate it after replacing a Maimem
     const db = client.db();
     const apiLogs = [];
     let api;
+    let cardWrites = 0;
+    const encryptionKey = randomBytes(32).toString('hex');
     const upstream = createServer((req, res) => {
+        if (req.url.startsWith('/api/v1/markji/decks') && req.headers.authorization === 'Bearer integration-markji-token') {
+            let data = {decks: [{id: 'test-deck', name: 'Test deck'}]};
+            if (req.method === 'POST') data = {card: {id: `card-${++cardWrites}`}};
+            else if (req.url.includes('/chapters/')) data = {chapter: {id: req.url.split('/').at(-1), card_ids: []}};
+            res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({data}));
+            return;
+        }
         const word = new Map([
             [`Bearer ${originalToken}`, 'original'],
             [`Bearer ${replacementToken}`, 'replacement']
@@ -80,7 +91,9 @@ test('email accounts keep legacy history and isolate it after replacing a Maimem
             MONGODB_URI: uri.toString(),
             PUBLIC_ORIGIN: origin,
             SESSION_COOKIE_PREFIX: 'sv_email_test',
-            TOKEN_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
+            TOKEN_ENCRYPTION_KEY: encryptionKey,
+            MARKJI_WRITE_ENABLED: 'true',
+            MARKJI_GRAMMAR_VERSION: '1',
             MAIMEMO_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
             AI_MODE: 'fixture'
         },
@@ -138,6 +151,70 @@ test('email accounts keep legacy history and isolate it after replacing a Maimem
     assert.equal((await other.request('/auth/session')).mode, 'guest');
     assert.deepEqual((await other.request('/generations')).items, []);
     await other.request(practice, {status: 404});
+
+    await current.request('/cards/connect', {body: {token: 'integration-markji-token'}});
+    await current.request('/account/disconnect', {body: {service: 'maimemo'}});
+    assert.equal((await current.request('/auth/session')).email, email);
+    assert.equal((await current.request('/auth/session')).mode, 'guest');
+    assert.equal((await current.request('/cards/targets')).items[0].id, 'test-deck');
+    await current.request('/study/sync', {status: 401, body: {}});
+    const card = {generation_id: story.id, deck_id: 'test-deck', chapter_id: 'test-chapter'};
+    const job = await current.request('/cards/create', {status: 202, body: card});
+    assert.equal((await current.request('/cards/create', {status: 202, body: card})).id, job.id);
+    const workerEnv = {
+        TOKEN_ENCRYPTION_KEY: encryptionKey,
+        MARKJI_WRITE_ENABLED: 'true',
+        MARKJI_GRAMMAR_VERSION: '1',
+        MAIMEMO_BASE_URL: `http://127.0.0.1:${upstream.address().port}`
+    };
+    for (const [key, value] of Object.entries(workerEnv)) {
+        const previous = process.env[key];
+        process.env[key] = value;
+        t.after(() => {
+            if (previous === undefined) delete process.env[key];
+            else process.env[key] = previous;
+        });
+    }
+    configureMaimemo(db);
+    for (let i = 0; i < 10; i++) await reserveDailyQuota(db, legacyId, 'markji');
+    await processCardJob(db);
+    const quotaJob = await current.request(`/jobs/${job.id}`);
+    assert.equal(quotaJob.status, 'failed');
+    assert.match(quotaJob.error, /已达 10 次/);
+    assert.equal(cardWrites, 0);
+    const pending = await current.request('/cards/create', {status: 202, body: {...card, chapter_id: 'pending-chapter'}});
+    await current.request('/account/maimemo/token', {body: {token: replacementToken}});
+    await current.request('/account/disconnect', {body: {service: 'markji'}});
+    const stored = await db.collection('users').findOne({_id: legacyId});
+    assert.equal(stored.markji_token_cipher, undefined);
+    assert.ok(stored.token_cipher);
+    const disconnected = await current.request('/cards/targets', {status: 401});
+    assert.equal(disconnected.code, 'markji_required');
+    assert.equal((await current.request(`/jobs/${pending.id}`)).status, 'failed');
+    assert.equal((await current.request('/generations')).items[0].id, story.id);
+
+    await current.request('/account/history/clear', {status: 400, body: {}});
+    const dailyTime = new Date('2040-11-13T15:59:59.000Z');
+    const reservations = await Promise.allSettled(Array.from({length: 12}, () =>
+        reserveDailyQuota(db, legacyId, 'markji', dailyTime)));
+    assert.equal(reservations.filter(item => item.status === 'fulfilled').length, 10);
+    for (const item of reservations.filter(item => item.status === 'rejected')) assert.equal(item.reason.status, 429);
+    await reserveDailyQuota(db, legacyId, 'markji', new Date('2040-11-13T16:00:00.000Z'));
+    await reserveDailyQuota(db, 'other-user', 'markji', dailyTime);
+
+    for (let i = 0; i < 20; i++) {
+        await current.request('/generate', {status: 201, body: {words: ['art', 'recall']}});
+    }
+    await current.request('/generate', {status: 429, body: {words: ['art', 'recall']}});
+    await other.request('/generate', {status: 201, body: {words: ['art', 'recall']}});
+    await current.request('/account/history/clear', {body: {confirmed: true}});
+    await current.request('/account/history/clear', {body: {confirmed: true}});
+    assert.deepEqual((await current.request('/generations')).items, []);
+    assert.equal((await current.request('/stats/forget')).sample_count, 0);
+    assert.equal(await db.collection('practice_sessions').countDocuments({user_id: legacyId}), 0);
+    assert.equal((await other.request('/generations')).items.length, 1);
+    await current.request('/generate', {status: 429, body: {words: ['art', 'recall']}});
+    assert.equal((await current.request('/study/sync', {body: {}})).items[0].spelling, 'replacement');
 
     const guest = browser();
     await guest.request('/auth/guest', {body: {}});

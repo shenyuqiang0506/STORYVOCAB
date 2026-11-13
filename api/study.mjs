@@ -1,5 +1,6 @@
 import {HttpError} from './errors.mjs';
 import {feedbackNames, hash, readToday} from './maimemo.mjs';
+import {keepHistoryWrite} from './account-data.mjs';
 
 const dateFormat = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Shanghai',
@@ -14,7 +15,7 @@ export function createStudyService(db) {
     const inFlight = new Map();
     const failures = new Map();
 
-    async function fetchSnapshot(userId, mode, token, connectionKey) {
+    async function fetchSnapshot(userId, mode, token, connectionKey, historyVersion) {
         const cached = await snapshots.findOne({
             user_id: userId, study_date: studyDate(), source: mode, connection_key: connectionKey,
             synced_at: {$gte: new Date(Date.now() - 2000)}
@@ -27,22 +28,26 @@ export function createStudyService(db) {
             if (studyDate(now) !== date) continue;
             const record = {
                 user_id: userId, study_date: date, ...snapshot, synced_at: now, source: mode,
-                connection_key: connectionKey
+                connection_key: connectionKey, history_version: historyVersion
             };
-            await snapshots.replaceOne({user_id: userId, study_date: date}, record, {upsert: true});
+            const filter = {user_id: userId, study_date: date, $or: [
+                {history_version: {$exists: false}}, {history_version: {$lte: historyVersion}}
+            ]};
+            const saved = await snapshots.findOneAndReplace(filter, record, {upsert: true, returnDocument: 'after'});
+            await keepHistoryWrite(db, userId, historyVersion, 'study_snapshots', saved._id);
             return record;
         }
         throw new HttpError(503, 'study_date_changed', '同步时日期已切换，请刷新今日词汇。');
     }
 
-    function sync(userId, mode, token) {
+    function sync(userId, mode, token, historyVersion = 0) {
         if (mode === 'guest') throw new HttpError(401, 'maimemo_required', '请先连接墨墨，或手动添加目标词。');
-        const key = token ? `${mode}:${hash(token)}` : mode;
+        const key = JSON.stringify([mode, token ? hash(token) : null, historyVersion]);
         const previous = inFlight.get(userId);
         if (previous?.key === key) return previous.task;
         // Finish an older credential's sync before letting a new credential replace today's snapshot.
         const ready = previous ? previous.task.catch(() => {}) : Promise.resolve();
-        const task = ready.then(() => fetchSnapshot(userId, mode, token, key)).then(record => {
+        const task = ready.then(() => fetchSnapshot(userId, mode, token, key, historyVersion)).then(record => {
             failures.delete(userId);
             return record;
         }).catch(error => {
@@ -64,7 +69,8 @@ export function createStudyService(db) {
             projection: {
                 _id: 0,
                 user_id: 0,
-                connection_key: 0
+                connection_key: 0,
+                history_version: 0
             }
         });
         const failed = failures.get(userId);

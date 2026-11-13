@@ -311,3 +311,22 @@ OIDC 时，将回调地址登记为站点的 HTTPS 地址。
 | 凭证与流量 | HTTPS，生产凭证由服务端加密或密钥服务保管，日志脱敏。分别限制每用户生成和写入配额。                                                                                                           |
 | 数据与运维 | 开发和生产分库。完成备份恢复演练、健康和错误监控，以及发布回滚演练。                                                                                                                          |
 | 对外承诺   | 仅开放已联调的功能。若部署墨墨同步或写入，附上权限、真实响应、限流和远端核对的实测结果。                                                                                                      |
+
+### 账号自助管理与配额
+
+邮箱用户可在「账号设置 → 管理连接与学习数据」分别解绑墨墨背单词、移除记忆卡凭证，或清空词境里的短文、成绩、词汇快照和写卡任务。清空需要确认，之后仍可用原邮箱登录和开始新练习。备份中的记录随备份保留期轮换。
+
+AI 生成每账号每天 20 次，Markji 实际写卡尝试每账号每天 10 次。北京时间零点重置，生成失败的上游尝试计入当日额度。Markji 重复提交沿用原任务，核对远端卡片不计入写入额度。公网仍使用现有的 Markji 只读配置，真实写入需完成第 6 节的联调。
+
+### 公网备份、恢复与告警
+
+服务器使用 `storyvocab-backup.timer` 在北京时间每天 03:30 生成压缩 MongoDB 归档，保存在 `/opt/storyvocab-public/backups`，超过 14 天的归档随每日备份清理。归档含学习数据和加密凭证，目录仅供服务器管理员访问。恢复原账号的加密 Token 需要原来的 `TOKEN_ENCRYPTION_KEY`。
+
+恢复演练用隔离的 MongoDB 容器运行 `mongorestore --archive --gzip`，再比对集合数量、记录和索引。日常备份在应用运行中执行，跨集合写入期间的归档可能存在时间差。需要同一时点的归档时，先停止写入再备份。备份当前保存在同一服务器。[MongoDB 备份工具](https://www.mongodb.com/docs/database-tools/mongodump/) · [MongoDB 恢复工具](https://www.mongodb.com/docs/database-tools/mongorestore/)
+
+`storyvocab-health.timer` 每分钟检查公网健康接口和最近 5 分钟的 API 错误，状态变化写入服务器日志。可用以下命令查看运行和告警。
+
+```sh
+systemctl list-timers 'storyvocab-*'
+journalctl -u storyvocab-backup.service -u storyvocab-health.service -n 80 --no-pager
+```

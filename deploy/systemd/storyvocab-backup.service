@@ -1,0 +1,9 @@
+[Unit]
+Description=Back up StoryVocab MongoDB
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/bin/sh /opt/storyvocab-public/ops/mongo-backup.sh storyvocab-public-mongo-1 storyvocab /opt/storyvocab-public/backups

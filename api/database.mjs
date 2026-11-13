@@ -19,6 +19,7 @@ export function createIndexes(db) {
         db.collection('auth_transactions').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
         db.collection('email_auth_rates').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
         db.collection('upstream_rates').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
+        db.collection('daily_quotas').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
         db.collection('generations').createIndex({user_id: 1, created_at: -1, _id: -1}),
         db.collection('practice_sessions').createIndex({user_id: 1, generation_id: 1, checked_at: -1}),
         db.collection('study_snapshots').createIndex({user_id: 1, study_date: 1}, {unique: true}),

@@ -141,6 +141,38 @@ export function Login({session, next}: { session: Session; next: string }) {
 
 export function Account({session}: { session: Session }) {
     const connected = session.mode === 'token' || session.mode === 'oidc';
+    const [pending, setPending] = useState(false);
+    const [result, setResult] = useState('');
+    const [error, setError] = useState('');
+    const [removed, setRemoved] = useState<string[]>([]);
+
+    async function manage(action: 'maimemo' | 'markji' | 'history') {
+        const descriptions = {
+            maimemo: '解绑墨墨背单词并删除词境保存的 Token？',
+            markji: '移除记忆卡凭证并停止尚未写入的任务？',
+            history: '永久清空词境里的短文、答题记录、词汇快照和写卡任务？'
+        };
+        if (pending || !window.confirm(descriptions[action])) return;
+        setPending(true);
+        setResult('');
+        setError('');
+        try {
+            if (action === 'history') {
+                await api('/account/history/clear', {body: {confirmed: true}});
+                setResult('学习数据已清空。');
+            } else {
+                await api('/account/disconnect', {body: {service: action}});
+                setRemoved(previous => [...previous, action]);
+                setResult(action === 'maimemo' ? '墨墨背单词已解绑。' : '记忆卡凭证已移除。');
+            }
+        } catch (error) {
+            setError(message(error));
+        } finally {
+            setPending(false);
+        }
+    }
+
+    const maimemoConnected = connected && !removed.includes('maimemo');
 
     return <>
         <header className="page-header"><h1>账号设置</h1></header>
@@ -150,13 +182,28 @@ export function Account({session}: { session: Session }) {
                 <p className="account-email">{session.email}</p>
                 <p className="muted small">学习历史归这个账号，更换墨墨 Token 后仍可查看。</p>
                 <h2>墨墨连接</h2>
-                <p className="muted small">{connected ? '已连接墨墨。可在此验证并更换 Token。' : '连接后可同步墨墨的今日词汇。'}</p>
-                <TokenForm legacy={false} connected={connected} envToken={session.env_token} next="/study/today"/>
+                <p className="muted small">{maimemoConnected ? '已连接墨墨。可在此验证并更换 Token。' : '连接后可同步墨墨的今日词汇。'}</p>
+                <TokenForm legacy={false} connected={maimemoConnected} envToken={session.env_token} next="/study/today"/>
                 <a className="button subtle" href={session.token_page} target="_blank" rel="noreferrer">打开墨墨官方 Token 页面 ↗</a>
-                {(session.auth_mode === 'oidc' || (!connected && session.mode !== 'fixture')) &&
+                {(session.auth_mode === 'oidc' || (!maimemoConnected && session.mode !== 'fixture')) &&
                     <a className="button subtle" href="/api/auth/maimemo/start">
                         {session.auth_mode === 'oidc' ? '前往墨墨授权' : '使用模拟墨墨词表'}
                     </a>}
+                <details>
+                    <summary>管理连接与学习数据</summary>
+                    <div className="form-stack inset">
+                        {maimemoConnected && <button className="button subtle" type="button" disabled={pending}
+                                                   onClick={() => void manage('maimemo')}>解绑墨墨背单词</button>}
+                        {!removed.includes('markji') && session.can_disconnect_markji &&
+                            <button className="button subtle" type="button" disabled={pending}
+                                    onClick={() => void manage('markji')}>移除记忆卡凭证</button>}
+                        <button className="button subtle" type="button" disabled={pending}
+                                onClick={() => void manage('history')}>清空学习数据</button>
+                        <p className="muted small">清空只影响词境保存的学习记录。已写入墨墨的卡片可在墨墨管理。</p>
+                    </div>
+                </details>
+                {result && <p className="notice" role="status">{result}</p>}
+                {error && <p className="error" role="alert">{error}</p>}
             </> : <>
                 <h2>绑定邮箱</h2>
                 <p>为当前账号注册邮箱和密码，保留现有学习历史。</p>

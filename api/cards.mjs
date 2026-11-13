@@ -4,13 +4,15 @@ import {encryptToken, getStoredToken, validateMaimemoToken} from './auth.mjs';
 import {HttpError, badInput} from './errors.mjs';
 import {hash, maimemoRequest, markjiGrammarVersion} from './maimemo.mjs';
 import {ownStory} from './stories.mjs';
+import {reserveDailyQuota} from './quotas.mjs';
+import {keepHistoryWrite} from './account-data.mjs';
 
 const decksPath = '/api/v1/markji/decks';
 const deckPath = deck => `${decksPath}/${encodeURIComponent(deck)}`;
 const chapterPath = (deck, chapter) => `${deckPath(deck)}/chapters/${encodeURIComponent(chapter)}`;
 
 function requireCardAccount(session) {
-    if (!['token', 'oidc'].includes(session.mode)) {
+    if (!session.email && !['token', 'oidc'].includes(session.mode)) {
         throw new HttpError(403, 'markji_account_required', '请先登录墨墨账号。');
     }
 }
@@ -54,7 +56,12 @@ export function registerCards(app, db, authorize) {
         const token = validateMaimemoToken(req.body?.token);
         const markji_token_cipher = encryptToken(token);
         const items = await listTargets(token);
-        await db.collection('users').updateOne({_id: req.session.user_id}, {$set: {markji_token_cipher}});
+        const update = await db.collection('users').updateOne({
+            _id: req.session.user_id, markji_revision: req.session.markji_revision ?? null
+        }, {
+            $set: {markji_token_cipher}, $unset: {markji_disconnected: ''}
+        });
+        if (!update.matchedCount) throw new HttpError(409, 'connection_changed', '记忆卡连接已变更，请重新提交。');
         res.json({items});
     });
 
@@ -66,7 +73,7 @@ export function registerCards(app, db, authorize) {
 
     app.post('/api/cards/create', authorize, async (req, res) => {
         const grammar_version = requireWrite(req.session);
-        const {user_id} = req.session;
+        const {user_id, history_version} = req.session;
         const {generation_id, deck_id, chapter_id} = req.body ?? {};
         const deck = remoteId(deck_id);
         const chapter = remoteId(chapter_id);
@@ -78,8 +85,11 @@ export function registerCards(app, db, authorize) {
             throw badInput(error.message);
         }
         const idempotency_key = hash(JSON.stringify([user_id, _id, 'cloze', deck, chapter]));
+        const credential_hash = hash(await getStoredToken(db, user_id, {markji: true}));
         const record = {
             user_id,
+            history_version,
+            credential_hash,
             generation_id: _id,
             type: 'markji_create',
             idempotency_key,
@@ -94,6 +104,7 @@ export function registerCards(app, db, authorize) {
             upsert: true,
             returnDocument: 'after'
         });
+        await keepHistoryWrite(db, user_id, history_version, 'jobs', job._id);
         res.status(202).json(visibleJob(job));
     });
 
@@ -113,12 +124,13 @@ export function registerCards(app, db, authorize) {
     app.post('/api/jobs/:id/retry', authorize, async (req, res) => {
         requireWrite(req.session);
         if (req.body?.confirmed !== true) throw badInput('请先在墨墨确认卡片是否已创建。');
+        const credential_hash = hash(await getStoredToken(db, req.session.user_id, {markji: true}));
         const job = await jobs.findOneAndUpdate({
                 _id: req.params.id, user_id: req.session.user_id,
                 status: {$in: ['failed', 'needs_reconcile']}, next_retry_at: null, locked_until: null
             },
             {
-                $set: {status: 'pending', next_retry_at: new Date(), reconcile_attempts: 0},
+                $set: {status: 'pending', next_retry_at: new Date(), reconcile_attempts: 0, credential_hash},
                 $unset: {baseline_ids: '', error: ''}
             }, {returnDocument: 'after'});
         if (!job) throw new HttpError(409, 'job_busy', '任务正在运行、已成功或无法重试。');
@@ -158,6 +170,9 @@ export async function processCardJob(db) {
 
     try {
         const token = await getStoredToken(db, job.user_id, {markji: true});
+        if (job.credential_hash && hash(token) !== job.credential_hash) {
+            throw new HttpError(409, 'markji_credentials_changed', '记忆卡凭证已变更，请核对目标后重试。');
+        }
         const {payload} = job;
         if (mayHaveCreated) {
             const {chapter, cards} = await getChapter(token, payload, true);
@@ -181,8 +196,12 @@ export async function processCardJob(db) {
         }
 
         const {chapter} = await getChapter(token, payload);
+        await reserveDailyQuota(db, job.user_id, 'markji');
+        if (await getStoredToken(db, job.user_id, {markji: true}) !== token) {
+            throw new HttpError(409, 'markji_credentials_changed', '记忆卡凭证已变更，请核对目标后重试。');
+        }
         const updated = await jobs.updateOne(lock, {
-            $set: {status: 'running', baseline_ids: chapter.card_ids},
+            $set: {status: 'running', baseline_ids: chapter.card_ids, credential_hash: hash(token)},
             $inc: {attempts: 1}
         });
         if (!updated.matchedCount) return;

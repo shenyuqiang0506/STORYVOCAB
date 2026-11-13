@@ -1,0 +1,10 @@
+[Unit]
+Description=Check StoryVocab health each minute
+
+[Timer]
+OnBootSec=1min
+OnCalendar=*-*-* *:*:00
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
