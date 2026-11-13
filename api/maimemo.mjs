@@ -66,6 +66,30 @@ function retryDelay(value, fallback) {
     return Number.isFinite(milliseconds) ? Math.max(0, milliseconds) : fallback;
 }
 
+async function markjiErrorCode(response) {
+    const reader = response.body?.getReader();
+    if (!reader) return;
+    const decoder = new TextDecoder();
+    let json = '';
+    let bytes = 0;
+    try {
+        for (;;) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            bytes += value.byteLength;
+            if (bytes > 8192) return;
+            json += decoder.decode(value, {stream: true});
+        }
+        const code = JSON.parse(json + decoder.decode())?.errors?.[0]?.code;
+        // Do not surface upstream messages or metadata, which may contain user content.
+        if (typeof code === 'string' && /^[a-z][a-z0-9_]{1,63}$/.test(code)) return code;
+    } catch {
+        // The status still carries enough information if the response body is not usable.
+    } finally {
+        await reader.cancel().catch(() => {});
+    }
+}
+
 export async function maimemoRequest(token, path, {method = 'GET', body, write = false} = {}) {
     const base = (process.env.MAIMEMO_BASE_URL || 'https://open.maimemo.com/open').replace(/\/$/, '');
     for (let attempt = 0; attempt < (write ? 1 : 3); attempt++) {
@@ -101,8 +125,9 @@ export async function maimemoRequest(token, path, {method = 'GET', body, write =
         }
         const status = response.status;
         const wait = retryDelay(response.headers.get('retry-after'), 350 * (attempt + 1));
-        await response.body?.cancel().catch(() => {
-        });
+        const readMarkjiError = write && path.startsWith('/api/v1/markji/') && status >= 400 && status < 500;
+        const upstreamCode = readMarkjiError ? await markjiErrorCode(response) : undefined;
+        if (!readMarkjiError) await response.body?.cancel().catch(() => {});
         if (!write && attempt < 2 && (status === 429 || status >= 500) && wait <= 3000) {
             await delay(wait);
             continue;
@@ -116,7 +141,7 @@ export async function maimemoRequest(token, path, {method = 'GET', body, write =
             const operation = write ? '建卡' : '读取记忆卡数据';
             const uncertain = status >= 500 || (write && [408, 409].includes(status));
             throw new HttpError(localStatus, uncertain ? 'markji_upstream' : 'markji_rejected',
-                `墨墨记忆卡${operation}失败（HTTP ${status}）。${uncertain ? '请稍后查看任务状态。' : '请检查目标章节、写入权限和卡片内容。'}`);
+                `墨墨记忆卡${operation}失败（HTTP ${status}${upstreamCode ? `，${upstreamCode}` : ''}）。${uncertain ? '请稍后查看任务状态。' : '请检查目标章节、写入权限和卡片内容。'}`);
         }
         throw new HttpError(localStatus, 'maimemo_error', '墨墨暂未完成请求。请确认 App 已开启自动同步并在今天打开过。');
     }

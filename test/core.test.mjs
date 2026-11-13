@@ -78,6 +78,17 @@ test('Markji requests accept both documented fields and the data envelope', asyn
   }), card);
 });
 
+test('Markji write rejection keeps the provider code without exposing its message or info', async t => {
+  configureMaimemo({ collection: () => ({ updateOne: async () => ({ matchedCount: 1 }) }) });
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    errors: [{ code: 'common_invalid_res_id', msg: 'private message', info: { secret: 'private info' } }]
+  }, {status: 400}));
+  await assert.rejects(maimemoRequest('test-token', '/api/v1/markji/decks/deck/chapters/chapter/cards', {
+    method: 'POST', write: true, body: {}
+  }), error => error.code === 'markji_rejected' && error.message.includes('common_invalid_res_id') &&
+    !error.message.includes('private'));
+});
+
 test('model output retries once when invalid, truncated, or missing a target', async () => {
   const configuration = { AI_MODE: 'compatible', AI_MODEL: 'local-test', AI_API_KEY: 'fixture', AI_BASE_URL: 'https://test.invalid/v1' };
   const original = Object.fromEntries(Object.keys(configuration).map(key => [key, process.env[key]]));
