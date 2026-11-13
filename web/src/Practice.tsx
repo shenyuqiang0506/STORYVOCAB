@@ -21,6 +21,9 @@ function MarkjiPanel({storyId, canWrite}: { storyId: string; canWrite: boolean }
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
     const [confirmed, setConfirmed] = useState(false);
+    const jobId = job?.id;
+    const watching = job?.status === 'pending' || job?.status === 'running' ||
+        (job?.status === 'needs_reconcile' && Boolean(job.next_retry_at));
 
     useEffect(() => {
         const controller = new AbortController();
@@ -32,6 +35,30 @@ function MarkjiPanel({storyId, canWrite}: { storyId: string; canWrite: boolean }
         });
         return () => controller.abort();
     }, [storyId]);
+
+    useEffect(() => {
+        if (!jobId || !watching) return;
+        const controller = new AbortController();
+        let timer: number;
+
+        async function refresh() {
+            try {
+                const value = await api<Job>(`/jobs/${jobId}`, {signal: controller.signal});
+                if (controller.signal.aborted) return;
+                setJob(previous => previous?.id === value.id ? value : previous);
+                setJobs(previous => previous.map(item => item.id === value.id ? value : item));
+            } catch (error) {
+                if (!controller.signal.aborted) setError(message(error));
+            }
+            if (!controller.signal.aborted) timer = window.setTimeout(refresh, 2500);
+        }
+
+        timer = window.setTimeout(refresh, 2500);
+        return () => {
+            controller.abort();
+            window.clearTimeout(timer);
+        };
+    }, [jobId, watching]);
 
     function showJob(value: Job) {
         setJob(value);
@@ -91,6 +118,7 @@ function MarkjiPanel({storyId, canWrite}: { storyId: string; canWrite: boolean }
 
     return <details className="surface">
         <summary>墨墨记忆卡</summary>
+        {canWrite && <p className="muted small inset">连接记忆卡 Token，选择自建牌组和章节后提交写卡。</p>}
         <details className="inset">
             <summary>连接或更换记忆卡 Token</summary>
             <p className="muted small inset">在墨墨记忆卡网页端的「开放 API」获取 Token。<a href="https://www.markji.com/"

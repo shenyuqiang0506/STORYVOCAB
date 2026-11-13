@@ -144,7 +144,7 @@ export function registerAuth(app, db, origin) {
             env_token: Boolean(localToken),
             can_disconnect_markji: Boolean(session?.has_markji_token || (canAuthorize && !session?.markji_disconnected)),
             can_browse_cards: canAuthorize || Boolean(session?.email),
-            can_write: (canAuthorize || Boolean(session?.has_markji_token)) && markjiGrammarVersion() !== null,
+            can_write: (canAuthorize || Boolean(session?.email)) && markjiGrammarVersion() !== null,
             generation: generationAvailability()
         });
     });

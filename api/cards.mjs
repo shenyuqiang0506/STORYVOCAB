@@ -13,7 +13,7 @@ const chapterPath = (deck, chapter) => `${deckPath(deck)}/chapters/${encodeURICo
 
 function requireCardAccount(session) {
     if (!session.email && !['token', 'oidc'].includes(session.mode)) {
-        throw new HttpError(403, 'markji_account_required', '请先登录墨墨账号。');
+        throw new HttpError(403, 'markji_account_required', '请先登录词境账号。');
     }
 }
 
@@ -21,13 +21,15 @@ function requireWrite(session) {
     requireCardAccount(session);
     const grammarVersion = markjiGrammarVersion();
     if (grammarVersion === null) {
-        throw new HttpError(403, 'markji_disabled', '请先连接墨墨，并在本机确认写入权限和语法版本。');
+        throw new HttpError(403, 'markji_disabled', '当前站点尚未启用写卡。');
     }
     return grammarVersion;
 }
 
 function remoteId(value) {
-    if (typeof value !== 'string' || !/^[a-z0-9_-]{1,200}$/i.test(value)) throw badInput('牌组或章节 ID 无效。');
+    if (typeof value !== 'string' || !/^[a-z0-9_-][a-z0-9_.-]{0,199}$/i.test(value)) {
+        throw badInput('牌组或章节 ID 无效。');
+    }
     return value;
 }
 
@@ -216,7 +218,10 @@ export async function processCardJob(db) {
         await finish({status: 'succeeded', remote_card_id: response.card.id, next_retry_at: null, error: null});
     } catch (error) {
         const message = error instanceof HttpError ? error.message : '写卡任务暂时无法完成。';
-        if (!mayHaveCreated) {
+        // These responses explicitly reject the write. Transport and upstream server failures still need reconciliation.
+        const rejected = error instanceof HttpError &&
+            ['maimemo_credentials', 'maimemo_rate_limit', 'maimemo_error'].includes(error.code);
+        if (!mayHaveCreated || (job.status !== 'needs_reconcile' && rejected)) {
             await finish({status: 'failed', next_retry_at: null, error: message});
             return;
         }

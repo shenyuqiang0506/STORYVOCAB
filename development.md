@@ -218,15 +218,17 @@ upsert。若请求跨越北京时间午夜，重新取数以确认快照所属�
 
 文本导出在 M1 交付。M3 写入前需要授权凭证、可写的自建牌组与章节，以及验证过的语法版本。先用牌组列表和章节查询让用户选择目标。建卡使用
 `POST /api/v1/markji/decks/{deck}/chapters/{chapter}/cards`，请求体包含与路径一致的 `deck` 和 `chapter`、`card.content`
-和整数 `card.grammar_version`，可选 `order`。文档未给出适用的语法版本值，启用写入前需用已知可用的卡片或官方说明确认。成功后保存响应中的
-`card.id`。[建卡接口](/Users/shen/Desktop/document.yaml:1375)
+和整数 `card.grammar_version`，可选 `order`。公网默认使用语法版本 `3`，可通过 `MARKJI_GRAMMAR_VERSION` 覆盖。成功后保存响应中的
+`card.id`。[墨墨官方 OpenAPI](https://open.maimemo.com/api_bundle.yaml) · [版本 3 实测记录](https://markji.discourse.group/t/topic/1136/2)
 
 短文页的「墨墨记忆卡」面板可以连接记忆卡 Token 并浏览自建牌组与章节。只读验证通过后，后端将记忆卡 Token 与背单词 Token
 分开加密保存。当前背单词 Token 读取记忆卡牌组时返回 403，可在墨墨记忆卡网页版的「开放 API」获取相应
 Token。[墨墨记忆卡官方说明](https://memodocs.maimemo.com/docs/markji-help-261027)
 
 确认语法版本和写入权限后，在 `.env` 设置 `MARKJI_WRITE_ENABLED=true` 和 `MARKJI_GRAMMAR_VERSION`，再执行
-`docker compose --profile markji up -d --build --wait` 启动任务容器。写卡从短文页显式提交，默认配置允许浏览牌组和章节、导出文本。
+`docker compose --profile markji up -d --build --wait` 启动本地任务容器。公网 Compose 使用同一 API 镜像运行独立的 `worker` 服务，默认启用写卡。将公网 `.env` 中的 `MARKJI_WRITE_ENABLED` 设为 `false` 可关闭写卡。
+
+在短文页展开「墨墨记忆卡」，填写记忆卡 Token，选择自建牌组及章节，再点「提交写卡任务」。页面自动更新任务状态，成功后显示远端卡片 ID。真实端验收需用授权的测试章节提交一张短文卡，在墨墨确认挖空和卡片数量。
 
 对相同短文、卡片类型和目标章节使用同一幂等键。先原子登记本地任务，再由单一任务领取者写入。任务状态为 `pending`、`running`、
 `succeeded`、`needs_reconcile` 或 `failed`。重复提交返回同一任务。发出建卡请求前记录目标章节的卡片 ID
@@ -316,7 +318,7 @@ OIDC 时，将回调地址登记为站点的 HTTPS 地址。
 
 邮箱用户可在「账号设置 → 管理连接与学习数据」分别解绑墨墨背单词、移除记忆卡凭证，或清空词境里的短文、成绩、词汇快照和写卡任务。清空需要确认，之后仍可用原邮箱登录和开始新练习。备份中的记录随备份保留期轮换。
 
-AI 生成每账号每天 20 次，Markji 实际写卡尝试每账号每天 10 次。北京时间零点重置，生成失败的上游尝试计入当日额度。Markji 重复提交沿用原任务，核对远端卡片不计入写入额度。公网仍使用现有的 Markji 只读配置，真实写入需完成第 6 节的联调。
+AI 生成每账号每天 20 次，Markji 实际写卡尝试每账号每天 10 次。北京时间零点重置，生成失败的上游尝试计入当日额度。Markji 重复提交沿用原任务，核对远端卡片不计入写入额度。
 
 ### 公网备份、恢复与告警
 

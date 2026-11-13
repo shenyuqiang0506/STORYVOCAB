@@ -46,13 +46,35 @@ test('email accounts keep legacy history and isolate it after replacing a Maimem
     const db = client.db();
     const apiLogs = [];
     let api;
+    let worker;
     let cardWrites = 0;
+    const createdCards = new Map();
     const encryptionKey = randomBytes(32).toString('hex');
     const upstream = createServer((req, res) => {
         if (req.url.startsWith('/api/v1/markji/decks') && req.headers.authorization === 'Bearer integration-markji-token') {
-            let data = {decks: [{id: 'test-deck', name: 'Test deck'}]};
-            if (req.method === 'POST') data = {card: {id: `card-${++cardWrites}`}};
-            else if (req.url.includes('/chapters/')) data = {chapter: {id: req.url.split('/').at(-1), card_ids: []}};
+            const {pathname} = new URL(req.url, 'http://localhost');
+            const [, chapter] = pathname.match(/\/chapters\/([^/]+)/) ?? [];
+            const cards = createdCards.get(chapter) ?? [];
+            if (req.method === 'POST') {
+                let body = '';
+                req.on('data', chunk => { body += chunk; });
+                req.on('end', () => {
+                    const payload = JSON.parse(body);
+                    if (payload.deck !== 'mkjd_.test' || payload.chapter !== chapter ||
+                        payload.card?.grammar_version !== 3 || !payload.card.content.includes('[F#1#Art]')) {
+                        res.writeHead(400).end();
+                        return;
+                    }
+                    const card = {...payload.card, id: `card-${++cardWrites}`};
+                    createdCards.set(chapter, [...cards, card]);
+                    if (chapter === 'mkjh_.response-lost') res.destroy();
+                    else res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({data: {card}}));
+                });
+                return;
+            }
+            const data = chapter ? {chapter: {id: chapter, card_ids: cards.map(card => card.id)}, cards} :
+                pathname.endsWith('/chapters') ? {chapters: [{id: 'mkjh_.chapter', name: 'Test chapter'}]} :
+                    {decks: [{id: 'mkjd_.test', name: 'Test deck'}]};
             res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({data}));
             return;
         }
@@ -69,10 +91,12 @@ test('email accounts keep legacy history and isolate it after replacing a Maimem
         ]}}));
     });
     t.after(async () => {
-        if (api?.exitCode === null) {
-            const closed = new Promise(resolve => api.once('exit', resolve));
-            api.kill();
-            await closed;
+        for (const process of [worker, api]) {
+            if (process?.exitCode === null && !process.signalCode) {
+                const closed = new Promise(resolve => process.once('exit', resolve));
+                process.kill();
+                await closed;
+            }
         }
         upstream.close();
         try {
@@ -85,18 +109,19 @@ test('email accounts keep legacy history and isolate it after replacing a Maimem
     await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
     const legacyId = `token:${hash(originalToken)}`;
     await db.collection('users').insertOne({_id: legacyId, created_at: new Date(), settings: {}});
-    api = spawn(process.execPath, ['api/server.mjs'], {
-        env: {
+    const appEnv = {
             ...process.env,
             MONGODB_URI: uri.toString(),
             PUBLIC_ORIGIN: origin,
             SESSION_COOKIE_PREFIX: 'sv_email_test',
             TOKEN_ENCRYPTION_KEY: encryptionKey,
             MARKJI_WRITE_ENABLED: 'true',
-            MARKJI_GRAMMAR_VERSION: '1',
+            MARKJI_GRAMMAR_VERSION: '3',
             MAIMEMO_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
             AI_MODE: 'fixture'
-        },
+    };
+    api = spawn(process.execPath, ['api/server.mjs'], {
+        env: appEnv,
         stdio: ['ignore', 'pipe', 'pipe']
     });
     api.stderr.on('data', chunk => apiLogs.push(String(chunk)));
@@ -156,15 +181,34 @@ test('email accounts keep legacy history and isolate it after replacing a Maimem
     await current.request('/account/disconnect', {body: {service: 'maimemo'}});
     assert.equal((await current.request('/auth/session')).email, email);
     assert.equal((await current.request('/auth/session')).mode, 'guest');
-    assert.equal((await current.request('/cards/targets')).items[0].id, 'test-deck');
+    assert.equal((await current.request('/cards/targets')).items[0].id, 'mkjd_.test');
+    assert.equal((await current.request('/cards/targets?deck=mkjd_.test')).items[0].id, 'mkjh_.chapter');
     await current.request('/study/sync', {status: 401, body: {}});
-    const card = {generation_id: story.id, deck_id: 'test-deck', chapter_id: 'test-chapter'};
+    const card = {generation_id: story.id, deck_id: 'mkjd_.test', chapter_id: 'mkjh_.chapter'};
     const job = await current.request('/cards/create', {status: 202, body: card});
     assert.equal((await current.request('/cards/create', {status: 202, body: card})).id, job.id);
+    const lost = await current.request('/cards/create', {status: 202, body: {...card, chapter_id: 'mkjh_.response-lost'}});
+    worker = spawn(process.execPath, ['api/worker.mjs'], {env: appEnv, stdio: 'ignore'});
+    async function waitForCard(id) {
+        for (let i = 0; i < 60; i++) {
+            const state = await current.request(`/jobs/${id}`);
+            if (state.status === 'succeeded') return state;
+            assert.notEqual(state.status, 'failed', state.error);
+            await delay(200);
+        }
+        assert.fail('Worker did not complete the card job');
+    }
+    assert.equal((await waitForCard(job.id)).remote_card_id, 'card-1');
+    assert.equal((await waitForCard(lost.id)).remote_card_id, 'card-2');
+    assert.equal(cardWrites, 2);
+    await other.request(`/jobs/${job.id}`, {status: 404});
+    const stopped = new Promise(resolve => worker.once('exit', resolve));
+    worker.kill();
+    await stopped;
     const workerEnv = {
         TOKEN_ENCRYPTION_KEY: encryptionKey,
         MARKJI_WRITE_ENABLED: 'true',
-        MARKJI_GRAMMAR_VERSION: '1',
+        MARKJI_GRAMMAR_VERSION: '3',
         MAIMEMO_BASE_URL: `http://127.0.0.1:${upstream.address().port}`
     };
     for (const [key, value] of Object.entries(workerEnv)) {
@@ -176,12 +220,13 @@ test('email accounts keep legacy history and isolate it after replacing a Maimem
         });
     }
     configureMaimemo(db);
-    for (let i = 0; i < 10; i++) await reserveDailyQuota(db, legacyId, 'markji');
+    for (let i = 0; i < 8; i++) await reserveDailyQuota(db, legacyId, 'markji');
+    const quota = await current.request('/cards/create', {status: 202, body: {...card, chapter_id: 'quota-chapter'}});
     await processCardJob(db);
-    const quotaJob = await current.request(`/jobs/${job.id}`);
+    const quotaJob = await current.request(`/jobs/${quota.id}`);
     assert.equal(quotaJob.status, 'failed');
     assert.match(quotaJob.error, /已达 10 次/);
-    assert.equal(cardWrites, 0);
+    assert.equal(cardWrites, 2);
     const pending = await current.request('/cards/create', {status: 202, body: {...card, chapter_id: 'pending-chapter'}});
     await current.request('/account/maimemo/token', {body: {token: replacementToken}});
     await current.request('/account/disconnect', {body: {service: 'markji'}});

@@ -5,6 +5,23 @@ services:
     environment:
       PUBLIC_ORIGIN: https://${STORYVOCAB_SITE:?Set the public hostname or IPv4 address}
       SESSION_COOKIE_PREFIX: sv_public
+      MARKJI_WRITE_ENABLED: ${MARKJI_WRITE_ENABLED:-true}
+      MARKJI_GRAMMAR_VERSION: ${MARKJI_GRAMMAR_VERSION:-3}
+
+  worker:
+    image: storyvocab-public-api
+    command: ["node", "api/worker.mjs"]
+    user: node
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      MONGODB_URI: mongodb://storyvocab:${PREVIEW_MONGO_APP_PASSWORD:?Set the MongoDB application password}@mongo:27017/storyvocab
+      TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:?Set the token encryption key}
+      MARKJI_WRITE_ENABLED: ${MARKJI_WRITE_ENABLED:-true}
+      MARKJI_GRAMMAR_VERSION: ${MARKJI_GRAMMAR_VERSION:-3}
+    depends_on:
+      api:
+        condition: service_healthy
 
   web:
     ports: !reset [ ]
