@@ -1,5 +1,6 @@
 import {useEffect, useState, type FormEvent} from 'react';
 import {isTargetWord, missingWords, normalizeWord, type Vocabulary} from '../../shared/cloze.mjs';
+import {Dictionary} from './Dictionary';
 import {
     api,
     feedback,
@@ -29,6 +30,7 @@ export function Study({session}: { session: Session }) {
     const [filter, setFilter] = useState('focus');
     const [search, setSearch] = useState('');
     const [words, setWords] = useState<Vocabulary[]>([]);
+    const [lookup, setLookup] = useState<string | null>(null);
     const [manual, setManual] = useState('');
     const [title, setTitle] = useState('');
     const [en, setEn] = useState('');
@@ -184,16 +186,19 @@ export function Study({session}: { session: Session }) {
                                               value={search} onChange={event => setSearch(event.target.value)}/></label>
                     {visible.length ? <ul className="study-list">
                         {visible.map(item => <li key={item.voc_id}>
-                            <label className="study-row">
+                            <div className="study-row">
                                 <input type="checkbox" checked={selected.has(normalizeWord(item.spelling))}
+                                       aria-label={`选择 ${item.spelling}`}
                                        onChange={() => toggleWord(item.spelling)}/>
-                                <span className="study-word">{item.spelling}</span>
+                                {isTargetWord(item.spelling) ? <button type="button" className="study-word word-lookup"
+                                    onClick={() => setLookup(item.spelling)} aria-label={`查询 ${item.spelling}`}>{item.spelling}</button>
+                                    : <span className="study-word">{item.spelling}</span>}
                                 <span
                                     className="muted small">{item.is_new ? '新学' : '复习'} · {item.is_finished ? '已完成' : '未完成'}</span>
                                 <span
                                     className={`status ${item.first_response === 'FORGET' ? 'forget' : item.first_response === 'VAGUE' ? 'vague' : ''}`}>
                   {item.first_response ? (Object.hasOwn(feedback, item.first_response) ? feedback[item.first_response] : '未知反馈') : '未反馈'}</span>
-                            </label>
+                            </div>
                         </li>)}
                     </ul> : <p className="empty">{loading ? '正在读取今日词汇…' : '当前筛选下没有匹配的词汇。'}</p>}
                     <button className="text-button" type="button" onClick={() => void showStats()}>查看近 30 天反馈
@@ -221,10 +226,14 @@ export function Study({session}: { session: Session }) {
                 </form>
                 <div className="word-tray" aria-label="已选目标词">
                     {words.length === 0 && <span className="muted small">选择 2–15 个目标词</span>}
-                    {words.map(({word}) => <button key={word} type="button" className="word-chip"
-                                                   onClick={() => toggleWord(word)} aria-label={`移除 ${word}`}>{word}
-                        <span aria-hidden>×</span></button>)}
+                    {words.map(({word}) => <span key={word} className="word-chip">
+                        <button type="button" className="word-lookup" onClick={() => setLookup(word)}
+                                aria-label={`查询 ${word}`}>{word}</button>
+                        <button type="button" className="word-remove" onClick={() => toggleWord(word)}
+                                aria-label={`移除 ${word}`}>×</button>
+                    </span>)}
                 </div>
+                {lookup && <Dictionary key={lookup} word={lookup} close={() => setLookup(null)}/>}
                 <div className="switches" aria-label="短文来源">
                     <button type="button" aria-pressed={form === 'ai'}
                             disabled={generation.mode === 'unavailable' || busy}

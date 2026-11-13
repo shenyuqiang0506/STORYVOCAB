@@ -92,7 +92,7 @@ const examPrompt = [
     'Match the requested difficulty using appropriate vocabulary, transitions and complex sentences. Do not include exam questions or answers.',
 ].join(' ');
 const outputPrompt = [
-    'Use every supplied target word verbatim at least once in the English text.',
+    'Include each target spelling as a standalone word at least once in the English paragraphs, ignoring case only. Plurals, conjugations, spelling variants, and entries in the vocabulary list do not count. Check the English paragraphs against the full word list before returning.',
     'Translate each paragraph into Chinese and list only the target words, with concise Chinese meanings in context.',
     'Use plain text in the JSON strings. Do not add Markdown or bold markers around words.',
     'Return only JSON in this shape: {"title":"...","paragraphs":[{"en":"...","zh":"..."}],"vocabulary":[{"word":"...","meaning":"..."}]}.',
@@ -118,7 +118,7 @@ export async function generateStory(body, request = fetch, reserve = async () =>
     if (typeof deep_thinking !== 'boolean') throw badInput('深度思考设置无效。');
     const generation = generationAvailability();
     const exam = style === examStyle;
-    const metadata = {prompt_version: exam ? 'postgraduate-reading-v2' : 'story-v3', level, style, deep_thinking};
+    const metadata = {prompt_version: exam ? 'postgraduate-reading-v3' : 'story-v4', level, style, deep_thinking};
     if (deep_thinking && !generation.deep_thinking_model) {
         throw new HttpError(503, 'deep_thinking_unavailable', '深度思考需要配置 DeepSeek 官方 API。');
     }
@@ -137,10 +137,12 @@ export async function generateStory(body, request = fetch, reserve = async () =>
     await reserve();
     const {AI_MODEL, AI_API_KEY: key, AI_BASE_URL: base} = process.env;
     const model = deep_thinking ? generation.deep_thinking_model : AI_MODEL;
-    const thinkingOptions = deep_thinking
+    const modelOptions = deep_thinking
         ? {thinking: {type: 'enabled'}, reasoning_effort: 'high', max_tokens: 8192}
-        : generation.deep_thinking_model ? {thinking: {type: 'disabled'}} : {};
+        : {max_tokens: 4096, ...(generation.deep_thinking_model && {thinking: {type: 'disabled'}})};
     const articlePrompt = exam ? examPrompt : 'Write a short coherent English story in the requested style and difficulty.';
+    let correction;
+    let missing = [];
     for (let attempt = 0; attempt < 2; attempt++) {
         let response;
         try {
@@ -148,9 +150,9 @@ export async function generateStory(body, request = fetch, reserve = async () =>
                 method: 'POST', redirect: 'error', signal: AbortSignal.timeout(deep_thinking ? 50_000 : 45_000),
                 headers: {Authorization: `Bearer ${key}`, 'Content-Type': 'application/json'},
                 body: JSON.stringify({
-                    model, ...thinkingOptions, response_format: {type: 'json_object'}, messages: [
+                    model, ...modelOptions, response_format: {type: 'json_object'}, messages: [
                         {role: 'system', content: `${articlePrompt} ${outputPrompt}`},
-                        {role: 'user', content: JSON.stringify({words, level, style})},
+                        {role: 'user', content: JSON.stringify({words, level, style, correction})},
                     ]
                 }),
             });
@@ -162,19 +164,37 @@ export async function generateStory(body, request = fetch, reserve = async () =>
             });
             throw new HttpError(502, 'model_unavailable', '模型拒绝了本次请求，请检查模型配置或稍后重试。');
         }
+        let draft;
         try {
             const result = await response.json();
             const choice = result.choices?.[0];
-            if (choice?.finish_reason === 'length') continue;
-            const story = validateModelStory(JSON.parse(choice?.message?.content), targets);
+            if (choice?.finish_reason === 'length') {
+                missing = [];
+                correction = {instruction: 'The previous response was truncated. Return a complete JSON object with concise translations and meanings.'};
+                continue;
+            }
+            draft = JSON.parse(choice?.message?.content);
+            const story = validateModelStory(draft, targets);
             const usage = result.usage && Object.fromEntries(['prompt_tokens', 'completion_tokens', 'total_tokens']
                 .filter(key => Number.isInteger(result.usage[key])).map(key => [key, result.usage[key]]));
             return {story, ...metadata, model, usage};
-        } catch {
-            // Retry malformed, truncated, or incomplete output once.
+        } catch (error) {
+            missing = error.details?.missing ?? [];
+            correction = missing.length ? {
+                instruction: 'Revise the English paragraphs to include the missing exact spellings as standalone words while retaining all other target words. Update the corresponding Chinese translations and return the complete JSON object.',
+                missing,
+                draft: choiceDraft(draft)
+            } : {instruction: 'The previous output did not match the required structure. Return the complete JSON object with one Chinese meaning per target word.'};
         }
     }
-    throw new HttpError(502, 'model_invalid_story', '生成的短文格式不完整或缺少目标词，请重新生成。');
+    throw new HttpError(502, 'model_invalid_story', missing.length
+        ? `短文仍缺少目标词：${missing.join('、')}。请重试，或减少选词后再生成。`
+        : '模型未返回完整的双语短文，请重新生成。', missing.length ? {missing} : undefined);
+}
+
+function choiceDraft(draft) {
+    const json = JSON.stringify(draft);
+    return json && json.length <= 9000 ? draft : undefined;
 }
 
 function storyId(id) {

@@ -4,6 +4,7 @@ import { scoreAnswers, segmentText, toMarkji } from '../shared/cloze.mjs';
 import { importStory, generateStory, generationAvailability, ownStory } from '../api/stories.mjs';
 import { configureMaimemo, maimemoRequest, readToday } from '../api/maimemo.mjs';
 import { studyDate } from '../api/study.mjs';
+import { findWord } from '../api/dictionary.mjs';
 
 const vocabulary = [{ word: 'art' }, { word: "don't" }];
 
@@ -130,7 +131,7 @@ test('exam reading can use the regular model or DeepSeek Pro with thinking', asy
   assert.equal(calls[0].model, 'deepseek-flash');
   assert.deepEqual(calls[0].thinking, { type: 'disabled' });
   assert.equal(deep.model, 'deepseek-v4-pro');
-  assert.equal(deep.prompt_version, 'postgraduate-reading-v2');
+  assert.equal(deep.prompt_version, 'postgraduate-reading-v3');
   assert.equal(deep.deep_thinking, true);
   assert.equal(calls[1].url, 'https://api.deepseek.com/v1/chat/completions');
   assert.equal(calls[1].model, 'deepseek-v4-pro');
@@ -144,4 +145,44 @@ test('exam reading can use the regular model or DeepSeek Pro with thinking', asy
   await assert.rejects(generateStory({ ...exam, deep_thinking: true }, request), { code: 'deep_thinking_unavailable' });
   await assert.rejects(generateStory({ ...exam, deep_thinking: 'true' }, request), { code: 'invalid_input' });
   assert.equal(calls.length, 2);
+});
+
+test('exam generation names missing exact spellings and revises the first draft', async t => {
+  const env = {AI_MODE: 'compatible', AI_MODEL: 'test-model', AI_API_KEY: 'fixture', AI_BASE_URL: 'https://test.invalid/v1'};
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const words = 'opponent militant dignity vegetation clay albeit reliance swarm alleviate mobilise culprit eternal humble feather accompany'.split(' ');
+  const vocabulary = words.map(word => ({word, meaning: '测试释义'}));
+  const draft = {
+    title: 'A test passage', vocabulary,
+    paragraphs: [{en: `Opponents and swarms. ${words.filter(word => !['opponent', 'swarm'].includes(word)).join(', ')}.`, zh: '测试译文'}]
+  };
+  const requests = [];
+  const story = await generateStory({words, style: '考研英语阅读'}, async (_url, {body}) => {
+    const payload = JSON.parse(body);
+    requests.push(payload);
+    const answer = requests.length === 1 ? draft : {
+      ...draft, paragraphs: [{en: draft.paragraphs[0].en + ' An opponent could see a swarm.', zh: '修正后的测试译文'}]
+    };
+    return Response.json({choices: [{message: {content: JSON.stringify(answer)}, finish_reason: 'stop'}]});
+  });
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].max_tokens, 4096);
+  const correction = JSON.parse(requests[1].messages[1].content).correction;
+  assert.deepEqual(correction.missing, ['opponent', 'swarm']);
+  assert.deepEqual(correction.draft, draft);
+  assert.deepEqual(story.story.vocabulary.map(({word}) => word), words);
+});
+
+test('the bundled dictionary resolves the selected UK spelling without a provider', () => {
+  const entry = findWord('Mobilise');
+  assert.equal(entry.word, 'mobilise');
+  assert.match(entry.meaning, /动员/);
+  assert.equal(findWord('zzznotaword'), null);
 });

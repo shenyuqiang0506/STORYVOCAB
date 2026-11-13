@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState, type FormEvent} from 'react';
 import {segmentText, toMarkji} from '../../shared/cloze.mjs';
+import {Dictionary} from './Dictionary';
 import {api, formatTime, message, type CardTarget, type Job, type Practice as Result, type StoryRecord} from './api';
 
 const jobLabels = {
@@ -182,6 +183,7 @@ const modes = [['original', '原文'], ['cloze', '挖空'], ['bilingual', '中�
 type Mode = typeof modes[number][0];
 
 export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowseCards: boolean; canWrite: boolean }) {
+    const [lookup, setLookup] = useState<{word: string; meaning?: string} | null>(null);
     const [record, setRecord] = useState<StoryRecord | null>(null);
     const [past, setPast] = useState<Result[]>([]);
     const [mode, setMode] = useState<Mode>('cloze');
@@ -288,7 +290,10 @@ export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowse
                                                                                                      group_id: group
                                                                                                  }, index) => {
                             if (group === undefined) return <span key={index}>{text}</span>;
-                            if (mode !== 'cloze' || reveal) return <mark key={index}>{text}</mark>;
+                            if (mode !== 'cloze' || reveal) return <mark key={index}>
+                                <button type="button" className="word-lookup" aria-label={`查询 ${text}`}
+                                        onClick={() => setLookup({...story.vocabulary[group - 1], word: text})}>{text}</button>
+                            </mark>;
                             const grade = grades.get(group);
                             return <input
                                 className={`blank ${grade === true ? 'correct' : grade === false ? 'incorrect' : ''}`}
@@ -315,6 +320,8 @@ export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowse
                     </div>
                 </form>
                 {error && <p className="error" role="alert">{error}</p>}
+                {lookup && <Dictionary key={lookup.word} word={lookup.word} context={lookup.meaning}
+                                       close={() => setLookup(null)}/>}
                 {score && <p className="notice" role="status">答对 {score.correct_count} / {score.total_count} 题
                     · {Math.round(score.ratio * 100)}%</p>}
             </section>

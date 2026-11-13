@@ -4,6 +4,7 @@ import {registerAdmin} from './admin.mjs';
 import {getStoredToken, registerAuth} from './auth.mjs';
 import {registerCards} from './cards.mjs';
 import {connectDatabase, createIndexes} from './database.mjs';
+import {findWord} from './dictionary.mjs';
 import {HttpError, badInput} from './errors.mjs';
 import {configureMaimemo} from './maimemo.mjs';
 import {registerStories} from './stories.mjs';
@@ -42,6 +43,10 @@ registerAccountData(app, db, authorize);
 registerAdmin(app, db, origin);
 registerStories(app, db, authorize);
 registerCards(app, db, authorize);
+
+app.get('/api/dictionary', authorize, (req, res) => {
+    res.json({entry: findWord(req.query.word)});
+});
 
 app.get('/api/study/today', authorize, async (req, res) => {
     res.json(await study.today(req.session.user_id, req.session.mode));

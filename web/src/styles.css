@@ -356,6 +356,48 @@ summary {
     min-height: 32px;
 }
 
+.word-lookup, .word-remove {
+    border: 0;
+    padding: 0;
+    text-align: start;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+.word-lookup {
+    text-decoration: underline dotted;
+    text-underline-offset: .2em;
+    overflow-wrap: anywhere;
+}
+
+.word-remove {
+    padding-inline: .25rem;
+}
+
+.dictionary-dialog {
+    width: min(29rem, calc(100% - 2rem));
+    max-height: 80dvh;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 1.2rem;
+    background: #fcfbf5;
+    color: var(--ink);
+}
+
+.dictionary-dialog::backdrop {
+    background: rgb(28 44 37 / 40%);
+}
+
+.dictionary-dialog p {
+    margin-top: .65rem;
+}
+
+.dictionary-meaning {
+    white-space: pre-line;
+}
+
 .error, .notice, .empty {
     border-radius: 8px;
     padding: .7rem .85rem;
@@ -424,7 +466,6 @@ summary {
     gap: .55rem;
     align-items: center;
     padding-block: .65rem;
-    cursor: pointer;
 }
 
 .study-word {
