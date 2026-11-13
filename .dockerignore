@@ -1,5 +1,6 @@
 .git
 .idea
 .env
+.env.public-admin
 node_modules
 web/dist
