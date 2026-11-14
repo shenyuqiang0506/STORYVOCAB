@@ -271,8 +271,9 @@ export async function processCardJob(db) {
         if (!updated.matchedCount) return;
         mayHaveCreated = true;
         const {deck, chapter: chapterId, content, grammar_version} = payload;
+        // Markji validates IDs in the JSON body as internal ObjectIds. Public IDs belong in the URL.
         const response = await maimemoRequest(token, `${chapterPath(deck, chapterId)}/cards`, {
-            method: 'POST', write: true, body: {deck, chapter: chapterId, card: {content, grammar_version}},
+            method: 'POST', write: true, body: {card: {content, grammar_version}},
         });
         if (typeof response?.card?.id !== 'string' || !response.card.id) {
             throw new HttpError(502, 'markji_unconfirmed', '建卡结果未返回卡片 ID，正在核对。');

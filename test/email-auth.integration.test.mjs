@@ -60,7 +60,13 @@ test('email accounts keep legacy history and isolate it after replacing a Maimem
                 req.on('data', chunk => { body += chunk; });
                 req.on('end', () => {
                     const payload = JSON.parse(body);
-                    if (payload.deck !== 'mkjd_.test' || payload.chapter !== chapter ||
+                    if ('deck' in payload || 'chapter' in payload) {
+                        res.writeHead(400, {'Content-Type': 'application/json'}).end(JSON.stringify({
+                            success: false, errors: [{code: 'common_invalid_param'}]
+                        }));
+                        return;
+                    }
+                    if (pathname !== `/api/v1/markji/decks/mkjd_.test/chapters/${chapter}/cards` ||
                         payload.card?.grammar_version !== 3 || Buffer.byteLength(payload.card.content) > 2000 ||
                         !payload.card.content.includes('[F#1#Art]')) {
                         res.writeHead(400).end();
