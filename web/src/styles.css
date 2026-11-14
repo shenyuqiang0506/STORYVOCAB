@@ -572,6 +572,17 @@ summary {
     gap: 1rem;
 }
 
+.reading-text {
+    display: grid;
+    gap: 1rem;
+    max-block-size: min(42rem, 66svh);
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    scrollbar-color: var(--muted) var(--tint);
+    padding: .25rem .5rem .25rem .25rem;
+}
+
 .paragraph-pair {
     display: grid;
     gap: .55rem;
@@ -587,6 +598,15 @@ summary {
     background: #e4eddf;
     color: var(--green);
     padding-inline: .12em;
+    border-radius: .16em;
+}
+
+.english .word-lookup {
+    text-decoration: none;
+}
+
+.english .word-lookup:hover {
+    background: var(--tint);
     border-radius: .16em;
 }
 

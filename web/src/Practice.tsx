@@ -1,5 +1,5 @@
-import {useEffect, useRef, useState, type FormEvent} from 'react';
-import {segmentText, toMarkji} from '../../shared/cloze.mjs';
+import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
+import {isTargetWord, segmentText, toMarkji} from '../../shared/cloze.mjs';
 import {Dictionary} from './Dictionary';
 import {api, formatTime, message, type CardTarget, type Job, type Practice as Result, type StoryRecord} from './api';
 
@@ -212,6 +212,9 @@ export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowse
     const [copied, setCopied] = useState(false);
     const attempt = useRef<string | null>(null);
     const submitting = useRef(false);
+    const paragraphs = useMemo(() => record?.story.paragraphs.map(({en, zh}) => ({
+        segments: segmentText(en, record.story.vocabulary, {includeWords: true}), zh
+    })) ?? [], [record]);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -286,6 +289,7 @@ export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowse
                            role={error ? 'alert' : 'status'}>{error || '正在加载短文…'}</p>;
     const {story} = record;
     const grades = new Map(score?.answer_items.map(item => [item.group_id, item.correct]));
+    const filling = mode === 'cloze' && !reveal;
 
     return <>
         <header className="page-header">
@@ -299,33 +303,36 @@ export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowse
                     <button type="button" key={key} aria-pressed={mode === key}
                             onClick={() => setMode(key)}>{label}</button>)}</div>
                 <form onSubmit={check}>
-                    {story.paragraphs.map(({en, zh}, index) => <div key={index} className="paragraph-pair">
-                        <p className="english" lang="en">{segmentText(en, story.vocabulary).map(({
-                                                                                                     text,
-                                                                                                     group_id: group
-                                                                                                 }, index) => {
-                            if (group === undefined) return <span key={index}>{text}</span>;
-                            if (mode !== 'cloze' || reveal) return <mark key={index}>
-                                <button type="button" className="word-lookup" aria-label={`查询 ${text}`}
-                                        onClick={() => setLookup({...story.vocabulary[group - 1], word: text})}>{text}</button>
-                            </mark>;
-                            const grade = grades.get(group);
-                            return <input
-                                className={`blank ${grade === true ? 'correct' : grade === false ? 'incorrect' : ''}`}
-                                key={index} aria-label={`空格 ${group}`} aria-invalid={grade === false || undefined}
-                                placeholder={String(group)}
-                                autoComplete="off" spellCheck={false} maxLength={120} value={answers[group] ?? ''}
-                                disabled={busy}
-                                onChange={event => update(group, event.target.value)}/>;
-                        })}</p>
-                        {mode === 'bilingual' && <p className="translation">{zh || '暂无译文'}</p>}
-                    </div>)}
-                    {mode === 'bilingual' && story.extra_zh && story.extra_zh.length > 0 &&
-                        <aside className="translation">
-                            <strong>其余译文</strong>{story.extra_zh.map((paragraph, index) => <p
-                            key={index}>{paragraph}</p>)}</aside>}
+                    <div className="reading-text" role="region" aria-label="短文正文" tabIndex={0}>
+                        {paragraphs.map(({segments, zh}, index) => <div key={index} className="paragraph-pair">
+                            <p className="english" lang="en">{segments.map(({text, group_id: group}, index) => {
+                                if (group !== undefined && filling) {
+                                    const grade = grades.get(group);
+                                    return <input
+                                        className={`blank ${grade === true ? 'correct' : grade === false ? 'incorrect' : ''}`}
+                                        key={index} aria-label={`空格 ${group}`} aria-invalid={grade === false || undefined}
+                                        placeholder={String(group)}
+                                        autoComplete="off" spellCheck={false} maxLength={120} value={answers[group] ?? ''}
+                                        disabled={busy} onChange={event => update(group, event.target.value)}/>;
+                                }
+                                if (!isTargetWord(text) || text.length > 60) return <span key={index}>{text}</span>;
+                                const word = <button key={index} type="button" className="word-lookup"
+                                                     tabIndex={filling ? -1 : undefined} aria-label={`查询 ${text}`}
+                                                     onClick={() => setLookup({
+                                                         word: text,
+                                                         meaning: group === undefined ? undefined : story.vocabulary[group - 1]?.meaning
+                                                     })}>{text}</button>;
+                                return group === undefined ? word : <mark key={index}>{word}</mark>;
+                            })}</p>
+                            {mode === 'bilingual' && <p className="translation">{zh || '暂无译文'}</p>}
+                        </div>)}
+                        {mode === 'bilingual' && story.extra_zh && story.extra_zh.length > 0 &&
+                            <aside className="translation">
+                                <strong>其余译文</strong>{story.extra_zh.map((paragraph, index) => <p
+                                key={index}>{paragraph}</p>)}</aside>}
+                    </div>
                     <div className="button-row">
-                        {mode === 'cloze' && !reveal && <button className="button primary" type="submit"
+                        {filling && <button className="button primary" type="submit"
                                                                 disabled={busy}>{busy ? '检查中…' : '检查答案'}</button>}
                         <button className="button subtle" type="button" aria-pressed={hints}
                                 onClick={() => setHints(!hints)}>{hints ? '隐藏提示' : '显示提示'}</button>

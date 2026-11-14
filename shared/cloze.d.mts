@@ -8,7 +8,8 @@ export function normalizeWord(word: string): string;
 
 export function isTargetWord(word: string): boolean;
 
-export function segmentText(text: string, vocabulary: Vocabulary[]): { text: string; group_id?: number }[];
+export function segmentText(text: string, vocabulary: Vocabulary[], options?: {includeWords?: boolean}):
+    { text: string; group_id?: number }[];
 
 export function missingWords(paragraphs: Paragraph[], vocabulary: Vocabulary[]): string[];
 

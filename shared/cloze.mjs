@@ -9,13 +9,13 @@ export function isTargetWord(word) {
     return targetPattern.test(word);
 }
 
-export function segmentText(text, vocabulary) {
+export function segmentText(text, vocabulary, {includeWords = false} = {}) {
     const groups = new Map(vocabulary.map(({word}, index) => [normalizeWord(word), index + 1]));
     const segments = [];
     let cursor = 0;
     for (const {0: word, index} of text.matchAll(wordPattern)) {
         const groupId = groups.get(normalizeWord(word));
-        if (groupId === undefined) continue;
+        if (groupId === undefined && !(includeWords && isTargetWord(word))) continue;
         if (index > cursor) segments.push({text: text.slice(cursor, index)});
         segments.push({text: word, group_id: groupId});
         cursor = index + word.length;
