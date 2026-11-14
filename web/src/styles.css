@@ -601,7 +601,7 @@ summary {
     border-radius: .16em;
 }
 
-.english .word-lookup {
+.english > .word-lookup {
     text-decoration: none;
 }
 
