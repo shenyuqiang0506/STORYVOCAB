@@ -11,6 +11,11 @@ const jobLabels = {
     failed: '失败'
 };
 
+function jobStatus(job: Job) {
+    const part = job.part_count && job.part_count > 1 ? `第 ${job.part}/${job.part_count} 张 · ` : '';
+    return `${part}${jobLabels[job.status]}`;
+}
+
 function MarkjiPanel({storyId, canWrite}: { storyId: string; canWrite: boolean }) {
     const [decks, setDecks] = useState<CardTarget[] | null>(null);
     const [chapters, setChapters] = useState<CardTarget[] | null>(null);
@@ -123,7 +128,7 @@ function MarkjiPanel({storyId, canWrite}: { storyId: string; canWrite: boolean }
         })));
     }
 
-    return <details className="surface">
+    return <details className="surface markji-panel">
         <summary>墨墨记忆卡</summary>
         {canWrite && <p className="muted small inset">连接记忆卡 Token，选择自建牌组和章节后提交写卡。</p>}
         <details className="inset">
@@ -164,11 +169,13 @@ function MarkjiPanel({storyId, canWrite}: { storyId: string; canWrite: boolean }
             {jobs.length > 1 && <label>已提交任务<select value={job.id} onChange={event => {
                 setJob(jobs.find(item => item.id === event.target.value) ?? null);
                 setConfirmed(false);
-            }}>{jobs.map(item => <option key={item.id}
-                                         value={item.id}>{item.chapter_id} · {item.part_count && item.part_count > 1 ?
-                    `第 ${item.part}/${item.part_count} 张 · ` : ''}{jobLabels[item.status]}</option>)}</select></label>}
-            <p role="status">{job.part_count && job.part_count > 1 ? `第 ${job.part}/${job.part_count} 张 · ` : ''}
-                {jobLabels[job.status]}{job.remote_card_id && ` · ${job.remote_card_id}`}{job.error && ` · ${job.error}`}</p>
+            }}>{jobs.map(item => {
+                const target = item.deck_id === deck ? chapters?.find(chapter => chapter.id === item.chapter_id)?.name : undefined;
+                return <option key={item.id} value={item.id}>
+                    {jobStatus(item)} · {target ?? `章节 ${item.chapter_id.slice(-8)}`}
+                </option>;
+            })}</select></label>}
+            <p role="status">{jobStatus(job)}{job.error && ` · ${job.error}`}</p>
             <button className="button subtle" type="button" disabled={busy}
                     onClick={() => void run(async () => showJob(await api<Job>(`/jobs/${job.id}`)))}>刷新任务状态
             </button>

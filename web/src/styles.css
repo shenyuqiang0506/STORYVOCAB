@@ -555,6 +555,18 @@ summary {
     gap: 1rem;
 }
 
+.markji-panel, .markji-panel .form-stack, .markji-panel label:not(.check-row) {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.markji-panel {
+    overflow-wrap: anywhere;
+}
+
+.markji-panel select {
+    text-overflow: ellipsis;
+}
+
 .reading form {
     display: grid;
     gap: 1rem;
