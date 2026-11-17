@@ -5,7 +5,7 @@ import {hash} from './maimemo.mjs';
 import {reserveDailyQuota} from './quotas.mjs';
 import {keepHistoryWrite} from './account-data.mjs';
 
-export function targetVocabulary(values) {
+export function targetVocabulary(values, minimum = 2) {
     if (!Array.isArray(values) || values.length > 50) throw badInput(`请选择 2–${maxTargetWords} 个目标词。`);
     const vocabulary = new Map();
     for (const item of values) {
@@ -17,7 +17,7 @@ export function targetVocabulary(values) {
             meaning: text(item.meaning, 300, '释义', true) || undefined
         });
     }
-    if (vocabulary.size < 2 || vocabulary.size > maxTargetWords) {
+    if (vocabulary.size < minimum || vocabulary.size > maxTargetWords) {
         throw badInput(`去重后须有 2–${maxTargetWords} 个目标词。`);
     }
     return [...vocabulary.values()];
@@ -86,19 +86,29 @@ function modelParagraph(paragraph) {
     };
 }
 
-export function validateModelStory(result, targets) {
+function modelStory(result, targets) {
     if (!Array.isArray(result?.paragraphs) || !result.paragraphs.length || result.paragraphs.length > 15 ||
         !Array.isArray(result.vocabulary) || result.vocabulary.length !== targets.length) throw badInput('模型输出结构有误。');
-    const vocabulary = targetVocabulary(result.vocabulary);
+    const vocabulary = targetVocabulary(result.vocabulary, Math.min(targets.length, 2));
     const meanings = new Map(vocabulary.map(item => [normalizeWord(item.word), item.meaning]));
-    return assertCoverage({
+    return {
         title: text(result.title, 150, '标题'),
         paragraphs: result.paragraphs.map(modelParagraph),
         vocabulary: targets.map(({word}) => ({
             word,
             meaning: text(meanings.get(normalizeWord(word)), 300, '模型词义')
         })),
-    });
+    };
+}
+
+function mergeSupplement(story, supplement) {
+    const position = Math.max(1, story.paragraphs.length - 1);
+    const meanings = new Map(supplement.vocabulary.map(item => [normalizeWord(item.word), item]));
+    return {
+        ...story,
+        paragraphs: [...story.paragraphs.slice(0, position), ...supplement.paragraphs, ...story.paragraphs.slice(position)],
+        vocabulary: story.vocabulary.map(item => meanings.get(normalizeWord(item.word)) ?? item)
+    };
 }
 
 const deepSeekOrigin = 'https://api.deepseek.com';
@@ -116,6 +126,8 @@ const outputPrompt = [
     'Use plain text in the JSON strings. Do not add Markdown or bold markers around words.',
     'Return only JSON in this shape: {"title":"...","paragraphs":[{"sentences":[{"en":"...","zh":"..."}]}],"vocabulary":[{"word":"...","meaning":"..."}]}.',
 ].join(' ');
+const groupedPrompt = 'Write one paragraph per group in paragraph_targets, in that order. Before moving to the next paragraph, check that every exact spelling assigned to the current paragraph appears in its English sentences. Make the paragraphs connect naturally.';
+const supplementPrompt = 'Write one or two short paragraphs that fit into the supplied draft, before its conclusion if it has one. Return only the new paragraphs and the vocabulary for the supplied words. Do not rewrite the draft. Before returning, check that every supplied spelling occurs in the new English sentences.';
 
 export function generationAvailability() {
     const {AI_MODE: mode = 'fixture', AI_BASE_URL: base, AI_MODEL: model, AI_API_KEY: key} = process.env;
@@ -137,7 +149,7 @@ export async function generateStory(body, request = fetch, reserve = async () =>
     if (typeof deep_thinking !== 'boolean') throw badInput('深度思考设置无效。');
     const generation = generationAvailability();
     const exam = style === examStyle;
-    const metadata = {prompt_version: exam ? 'postgraduate-reading-v4' : 'story-v5', level, style, deep_thinking};
+    const metadata = {prompt_version: exam ? 'postgraduate-reading-v5' : 'story-v6', level, style, deep_thinking};
     if (deep_thinking && !generation.deep_thinking_model) {
         throw new HttpError(503, 'deep_thinking_unavailable', '深度思考需要配置 DeepSeek 官方 API。');
     }
@@ -147,7 +159,7 @@ export async function generateStory(body, request = fetch, reserve = async () =>
             throw new HttpError(400, 'fixture_words', '样例模式支持 art 和 recall。其他词可粘贴短文练习，或配置真实模型。');
         }
         await reserve();
-        return {story: validateModelStory(fixture, targets), ...metadata, prompt_version: 'fixture-v2', model: 'fixture'};
+        return {story: assertCoverage(modelStory(fixture, targets)), ...metadata, prompt_version: 'fixture-v2', model: 'fixture'};
     }
 
     if (generation.mode === 'unavailable') {
@@ -160,9 +172,15 @@ export async function generateStory(body, request = fetch, reserve = async () =>
         ? {thinking: {type: 'enabled'}, reasoning_effort: 'high', max_tokens: 8192}
         : {max_tokens: 4096, ...(generation.deep_thinking_model && {thinking: {type: 'disabled'}})};
     const articlePrompt = exam ? examPrompt : 'Write a short coherent English story in the requested style and difficulty.';
+    const paragraphTargets = words.length > 15
+        ? Array.from({length: 5}, (_, index) => words.slice(Math.floor(index * words.length / 5), Math.floor((index + 1) * words.length / 5)))
+        : undefined;
     let correction;
     let missing = [];
+    let incompleteStory;
     for (let attempt = 0; attempt < 2; attempt++) {
+        const requestedWords = incompleteStory ? missing : words;
+        const prompt = incompleteStory ? supplementPrompt : [articlePrompt, paragraphTargets && groupedPrompt].filter(Boolean).join(' ');
         let response;
         try {
             response = await request(`${base.replace(/\/$/, '')}/chat/completions`, {
@@ -170,8 +188,11 @@ export async function generateStory(body, request = fetch, reserve = async () =>
                 headers: {Authorization: `Bearer ${key}`, 'Content-Type': 'application/json'},
                 body: JSON.stringify({
                     model, ...modelOptions, response_format: {type: 'json_object'}, messages: [
-                        {role: 'system', content: `${articlePrompt} ${outputPrompt}`},
-                        {role: 'user', content: JSON.stringify({words, level, style, correction})},
+                        {role: 'system', content: `${prompt} ${outputPrompt}`},
+                        {role: 'user', content: JSON.stringify({
+                            words: requestedWords, level, style, correction,
+                            paragraph_targets: incompleteStory ? undefined : paragraphTargets
+                        })},
                     ]
                 }),
             });
@@ -184,21 +205,29 @@ export async function generateStory(body, request = fetch, reserve = async () =>
             throw new HttpError(502, 'model_unavailable', '模型拒绝了本次请求，请检查模型配置或稍后重试。');
         }
         let draft;
+        let parsedStory;
         try {
             const result = await response.json();
             const choice = result.choices?.[0];
             if (choice?.finish_reason === 'length') {
-                missing = [];
+                if (!incompleteStory) missing = [];
                 correction = {instruction: 'The previous response was truncated. Return a complete JSON object with concise translations and meanings.'};
                 continue;
             }
             draft = JSON.parse(choice?.message?.content);
-            const story = validateModelStory(draft, targets);
+            const requestedTargets = incompleteStory ? requestedWords.map(word => ({word})) : targets;
+            parsedStory = modelStory(draft, requestedTargets);
+            const story = assertCoverage(incompleteStory ? mergeSupplement(incompleteStory, parsedStory) : parsedStory);
             const usage = result.usage && Object.fromEntries(['prompt_tokens', 'completion_tokens', 'total_tokens']
                 .filter(key => Number.isInteger(result.usage[key])).map(key => [key, result.usage[key]]));
             return {story, ...metadata, model, usage};
         } catch (error) {
-            missing = error.details?.missing ?? [];
+            missing = error.details?.missing ?? (incompleteStory ? missing : []);
+            if (attempt === 0 && paragraphTargets && parsedStory && missing.length) {
+                incompleteStory = parsedStory;
+                correction = {missing, draft: choiceDraft(draft)};
+                continue;
+            }
             correction = missing.length ? {
                 instruction: 'Revise the English sentences to include the missing exact spellings as standalone words while retaining all other target words. Update each corresponding Chinese sentence translation and return the complete JSON object.',
                 missing,

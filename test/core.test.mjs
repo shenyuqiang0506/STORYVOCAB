@@ -153,7 +153,7 @@ test('exam reading can use the regular model or DeepSeek Pro with thinking', asy
   assert.equal(calls[0].model, 'deepseek-flash');
   assert.deepEqual(calls[0].thinking, { type: 'disabled' });
   assert.equal(deep.model, 'deepseek-v4-pro');
-  assert.equal(deep.prompt_version, 'postgraduate-reading-v4');
+  assert.equal(deep.prompt_version, 'postgraduate-reading-v5');
   assert.equal(deep.deep_thinking, true);
   assert.equal(calls[1].url, 'https://api.deepseek.com/v1/chat/completions');
   assert.equal(calls[1].model, 'deepseek-v4-pro');
@@ -194,26 +194,31 @@ test('exam generation names missing exact spellings and revises the first draft'
     const payload = JSON.parse(body);
     requests.push(payload);
     const answer = requests.length === 1 ? draft : {
-      ...draft, paragraphs: [{sentences: [
-        ...draft.paragraphs[0].sentences,
-        {en: 'An opponent could see a swarm.', zh: '修正后的测试译文。'}
-      ]}]
+      title: 'A supporting example',
+      vocabulary: vocabulary.filter(({word}) => ['opponent', 'swarm'].includes(word)),
+      paragraphs: [{sentences: [{en: 'An opponent could see a swarm.', zh: '修正后的测试译文。'}]}]
     };
     return Response.json({choices: [{message: {content: JSON.stringify(answer)}, finish_reason: 'stop'}]});
   });
   assert.equal(requests.length, 2);
   assert.equal(requests[0].max_tokens, 4096);
-  const correction = JSON.parse(requests[1].messages[1].content).correction;
+  const first = JSON.parse(requests[0].messages[1].content);
+  const second = JSON.parse(requests[1].messages[1].content);
+  assert.deepEqual(first.paragraph_targets.flat(), words);
+  assert.deepEqual(second.words, ['opponent', 'swarm']);
+  const {correction} = second;
   assert.deepEqual(correction.missing, ['opponent', 'swarm']);
   assert.deepEqual(correction.draft, draft);
   assert.deepEqual(story.story.vocabulary.map(({word}) => word), words);
   const {paragraphs} = story.story;
-  const imported = importStory({en_paragraphs: [paragraphs[0].en], vocabulary});
+  assert.deepEqual(paragraphs[0].sentences, draft.paragraphs[0].sentences);
+  const en_paragraphs = paragraphs.map(({en}) => en);
+  const imported = importStory({en_paragraphs, vocabulary});
   assert.equal(imported.vocabulary.length, 30);
   assert.equal(scoreAnswers(imported.vocabulary, {30: 'initiative'}).correct_count, 1);
   assert.match(toMarkji(imported), /\[F#30#initiative\]/);
   assert.throws(() => importStory({
-    en_paragraphs: [paragraphs[0].en + ' Another.'], vocabulary: [...vocabulary, {word: 'another'}]
+    en_paragraphs: [...en_paragraphs, 'Another.'], vocabulary: [...vocabulary, {word: 'another'}]
   }), /2–30/);
 });
 
