@@ -1,5 +1,5 @@
 import {useEffect, useState, type FormEvent} from 'react';
-import {isTargetWord, missingWords, normalizeWord, type Vocabulary} from '../../shared/cloze.mjs';
+import {isTargetWord, maxTargetWords, missingWords, normalizeWord, type Vocabulary} from '../../shared/cloze.mjs';
 import {Dictionary} from './Dictionary';
 import {
     api,
@@ -103,8 +103,8 @@ export function Study({session}: { session: Session }) {
         }
         const next = new Map(words.map(item => [normalizeWord(item.word), item]));
         for (const word of values) if (!next.has(normalizeWord(word))) next.set(normalizeWord(word), {word});
-        if (next.size > 15) {
-            setError('最多选择 15 个目标词。');
+        if (next.size > maxTargetWords) {
+            setError(`最多选择 ${maxTargetWords} 个目标词。`);
             return false;
         }
         setWords([...next.values()]);
@@ -218,14 +218,14 @@ export function Study({session}: { session: Session }) {
             <section className="surface" aria-labelledby="create-heading">
                 <div className="section-head">
                     <div><p className="eyebrow">02 / 短文</p><h2 id="create-heading">准备练习</h2></div>
-                    <span className="count">{words.length} / 15</span></div>
+                    <span className="count">{words.length} / {maxTargetWords}</span></div>
                 <form className="inline-form" onSubmit={addManual}>
                     <label><span>手动补词</span><input placeholder="例如 art, recall" value={manual}
                                                        onChange={event => setManual(event.target.value)}/></label>
                     <button className="button subtle" type="submit">添加</button>
                 </form>
                 <div className="word-tray" aria-label="已选目标词">
-                    {words.length === 0 && <span className="muted small">选择 2–15 个目标词</span>}
+                    {words.length === 0 && <span className="muted small">选择 2–{maxTargetWords} 个目标词</span>}
                     {words.map(({word}) => <span key={word} className="word-chip">
                         <button type="button" className="word-lookup" onClick={() => setLookup(word)}
                                 aria-label={`查询 ${word}`}>{word}</button>
@@ -299,7 +299,7 @@ export function Study({session}: { session: Session }) {
                                                        placeholder="按英文的段落顺序粘贴译文"/></label>
                         {englishParagraphs.length > 0 && chineseParagraphs.length > 0 && translationDifference !== 0 &&
                             <p className="notice" role="status">
-                                {translationDifference < 0 ? `后 ${-translationDifference} 段英文在中英对照中会显示「暂无译文」。`
+                                {translationDifference < 0 ? `后 ${-translationDifference} 段英文没有对应译文。`
                                     : `多出的 ${translationDifference} 段译文会显示在正文之后。`}
                             </p>}
                         {words.length > 0 && <details>

@@ -1,8 +1,11 @@
 export type Vocabulary = { word: string; meaning?: string };
-export type Paragraph = { en: string; zh?: string };
+export type Sentence = { en: string; zh: string };
+export type Paragraph = { en: string; zh?: string; sentences?: Sentence[] };
 export type Story = { title: string; paragraphs: Paragraph[]; vocabulary: Vocabulary[]; extra_zh?: string[] };
 export type AnswerItem = { group_id: number; answer: string; correct: boolean };
 export type Score = { answer_items: AnswerItem[]; correct_count: number; total_count: number; ratio: number };
+
+export const maxTargetWords: number;
 
 export function normalizeWord(word: string): string;
 

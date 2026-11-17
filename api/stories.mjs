@@ -1,12 +1,12 @@
 import {ObjectId} from 'mongodb';
-import {isTargetWord, missingWords, normalizeWord, scoreAnswers} from '../shared/cloze.mjs';
+import {isTargetWord, maxTargetWords, missingWords, normalizeWord, scoreAnswers} from '../shared/cloze.mjs';
 import {HttpError, badInput, text} from './errors.mjs';
 import {hash} from './maimemo.mjs';
 import {reserveDailyQuota} from './quotas.mjs';
 import {keepHistoryWrite} from './account-data.mjs';
 
 export function targetVocabulary(values) {
-    if (!Array.isArray(values) || values.length > 50) throw badInput('请选择 2–15 个目标词。');
+    if (!Array.isArray(values) || values.length > 50) throw badInput(`请选择 2–${maxTargetWords} 个目标词。`);
     const vocabulary = new Map();
     for (const item of values) {
         const word = text(item?.word, 60, '目标词');
@@ -17,7 +17,9 @@ export function targetVocabulary(values) {
             meaning: text(item.meaning, 300, '释义', true) || undefined
         });
     }
-    if (vocabulary.size < 2 || vocabulary.size > 15) throw badInput('去重后须有 2–15 个目标词。');
+    if (vocabulary.size < 2 || vocabulary.size > maxTargetWords) {
+        throw badInput(`去重后须有 2–${maxTargetWords} 个目标词。`);
+    }
     return [...vocabulary.values()];
 }
 
@@ -48,20 +50,40 @@ const fixture = {
     title: 'The Saturday Sketch',
     paragraphs: [
         {
-            en: 'Art helps Mia recall a quiet Saturday. At the market, she stopped to draw the [scene] by a flower stall.',
-            zh: '艺术帮米娅回想起一个安静的周六。在集市上，她停下来画花摊边的景象。'
+            sentences: [
+                {en: 'Art helps Mia recall a quiet Saturday.', zh: '艺术帮米娅回想起一个安静的周六。'},
+                {en: 'At the market, she stopped to draw the [scene] by a flower stall.', zh: '在集市上，她停下来画花摊边的景象。'}
+            ]
         },
         {
-            en: 'When Mia found the drawing again, she could recall the sound of rain on the awning.',
-            zh: '米娅再次找到那张画时，还能回想起雨落在遮阳篷上的声音。'
+            sentences: [
+                {en: 'When Mia found the drawing again, she could recall the sound of rain on the awning.',
+                    zh: '米娅再次找到那张画时，还能回想起雨落在遮阳篷上的声音。'}
+            ]
         },
     ],
     vocabulary: [{word: 'art', meaning: '艺术'}, {word: 'recall', meaning: '回想起'}],
 };
 
-function plainModelParagraph({en, zh}) {
+function plainModelParagraph(paragraph) {
+    const {en, zh} = paragraph;
     const stripBold = value => value?.replace(/(?<![\\*])\*\*([^\s*](?:[^*\r\n]*[^\s*])?)(?<!\\)\*\*(?!\*)/g, '$1');
-    return {en: stripBold(en), zh: stripBold(zh)};
+    return {...paragraph, en: stripBold(en), zh: stripBold(zh)};
+}
+
+function modelParagraph(paragraph) {
+    if (!Array.isArray(paragraph?.sentences) || !paragraph.sentences.length || paragraph.sentences.length > 50) {
+        throw badInput('模型未返回完整的逐句译文。');
+    }
+    const sentences = paragraph.sentences.map(sentence => plainModelParagraph({
+        en: text(sentence?.en, 5000, '英文句子'),
+        zh: text(sentence?.zh, 5000, '中文译文')
+    }));
+    return {
+        en: text(sentences.map(({en}) => en).join(' '), 5000, '英文段落'),
+        zh: text(sentences.map(({zh}) => zh).join(''), 5000, '中文段落'),
+        sentences
+    };
 }
 
 export function validateModelStory(result, targets) {
@@ -71,10 +93,7 @@ export function validateModelStory(result, targets) {
     const meanings = new Map(vocabulary.map(item => [normalizeWord(item.word), item.meaning]));
     return assertCoverage({
         title: text(result.title, 150, '标题'),
-        paragraphs: result.paragraphs.map(paragraph => plainModelParagraph({
-            en: text(paragraph?.en, 5000, '英文段落'),
-            zh: text(paragraph?.zh, 5000, '中文段落')
-        })),
+        paragraphs: result.paragraphs.map(modelParagraph),
         vocabulary: targets.map(({word}) => ({
             word,
             meaning: text(meanings.get(normalizeWord(word)), 300, '模型词义')
@@ -93,9 +112,9 @@ const examPrompt = [
 ].join(' ');
 const outputPrompt = [
     'Include each target spelling as a standalone word at least once in the English paragraphs, ignoring case only. Plurals, conjugations, spelling variants, and entries in the vocabulary list do not count. Check the English paragraphs against the full word list before returning.',
-    'Translate each paragraph into Chinese and list only the target words, with concise Chinese meanings in context.',
+    'Within each paragraph, separate the English into complete sentences in reading order. Pair each English sentence with its own Chinese translation in the same object. List only the target words, with concise Chinese meanings in context.',
     'Use plain text in the JSON strings. Do not add Markdown or bold markers around words.',
-    'Return only JSON in this shape: {"title":"...","paragraphs":[{"en":"...","zh":"..."}],"vocabulary":[{"word":"...","meaning":"..."}]}.',
+    'Return only JSON in this shape: {"title":"...","paragraphs":[{"sentences":[{"en":"...","zh":"..."}]}],"vocabulary":[{"word":"...","meaning":"..."}]}.',
 ].join(' ');
 
 export function generationAvailability() {
@@ -118,7 +137,7 @@ export async function generateStory(body, request = fetch, reserve = async () =>
     if (typeof deep_thinking !== 'boolean') throw badInput('深度思考设置无效。');
     const generation = generationAvailability();
     const exam = style === examStyle;
-    const metadata = {prompt_version: exam ? 'postgraduate-reading-v3' : 'story-v4', level, style, deep_thinking};
+    const metadata = {prompt_version: exam ? 'postgraduate-reading-v4' : 'story-v5', level, style, deep_thinking};
     if (deep_thinking && !generation.deep_thinking_model) {
         throw new HttpError(503, 'deep_thinking_unavailable', '深度思考需要配置 DeepSeek 官方 API。');
     }
@@ -128,7 +147,7 @@ export async function generateStory(body, request = fetch, reserve = async () =>
             throw new HttpError(400, 'fixture_words', '样例模式支持 art 和 recall。其他词可粘贴短文练习，或配置真实模型。');
         }
         await reserve();
-        return {story: validateModelStory(fixture, targets), ...metadata, prompt_version: 'story-v1', model: 'fixture'};
+        return {story: validateModelStory(fixture, targets), ...metadata, prompt_version: 'fixture-v2', model: 'fixture'};
     }
 
     if (generation.mode === 'unavailable') {
@@ -181,10 +200,10 @@ export async function generateStory(body, request = fetch, reserve = async () =>
         } catch (error) {
             missing = error.details?.missing ?? [];
             correction = missing.length ? {
-                instruction: 'Revise the English paragraphs to include the missing exact spellings as standalone words while retaining all other target words. Update the corresponding Chinese translations and return the complete JSON object.',
+                instruction: 'Revise the English sentences to include the missing exact spellings as standalone words while retaining all other target words. Update each corresponding Chinese sentence translation and return the complete JSON object.',
                 missing,
                 draft: choiceDraft(draft)
-            } : {instruction: 'The previous output did not match the required structure. Return the complete JSON object with one Chinese meaning per target word.'};
+            } : {instruction: 'Return the complete JSON object with a Chinese translation for each English sentence and one Chinese meaning per target word.'};
         }
     }
     throw new HttpError(502, 'model_invalid_story', missing.length

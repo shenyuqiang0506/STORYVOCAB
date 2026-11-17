@@ -1,6 +1,8 @@
 const wordPattern = /[\p{L}\p{M}\p{N}]+(?:[-'’][\p{L}\p{M}\p{N}]+)*/gu;
 const targetPattern = /^[A-Za-z]+(?:[-'’][A-Za-z]+)*$/;
 
+export const maxTargetWords = 30;
+
 export function normalizeWord(word) {
     return word.trim().toLowerCase().replaceAll('’', "'");
 }

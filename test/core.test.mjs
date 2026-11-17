@@ -93,19 +93,29 @@ test('model output retries once when invalid, truncated, or missing a target', a
   const configuration = { AI_MODE: 'compatible', AI_MODEL: 'local-test', AI_API_KEY: 'fixture', AI_BASE_URL: 'https://test.invalid/v1' };
   const original = Object.fromEntries(Object.keys(configuration).map(key => [key, process.env[key]]));
   Object.assign(process.env, configuration);
-  const result = { title: 'A sketch', paragraphs: [{ en: '**Art** helps me **recall** the scene. A * stays.', zh: '**艺术**帮我回想那一幕。' }],
+  const result = { title: 'A sketch', paragraphs: [{sentences: [
+    {en: '**Art** helps me **recall** the scene.', zh: '**艺术**帮我回想那一幕。'},
+    {en: 'A * stays.', zh: '保留星号。'}
+  ]}],
     vocabulary: [{ word: 'art', meaning: '艺术' }, { word: 'recall', meaning: '回想' }] };
   const asResponse = (content, finish_reason = 'stop') => Response.json({ choices: [{ message: { content }, finish_reason }] });
   try {
     const responses = [asResponse('{', 'length'), asResponse(JSON.stringify(result))];
     const story = await generateStory({ words: ['recall', 'art'] }, async () => responses.shift());
     assert.deepEqual(story.story.vocabulary.map(item => item.word), ['recall', 'art']);
-    assert.deepEqual(story.story.paragraphs, [{ en: 'Art helps me recall the scene. A * stays.', zh: '艺术帮我回想那一幕。' }]);
+    assert.deepEqual(story.story.paragraphs, [{
+      en: 'Art helps me recall the scene. A * stays.', zh: '艺术帮我回想那一幕。保留星号。',
+      sentences: [
+        {en: 'Art helps me recall the scene.', zh: '艺术帮我回想那一幕。'},
+        {en: 'A * stays.', zh: '保留星号。'}
+      ]
+    }]);
     assert.equal(responses.length, 0);
     let attempts = 0;
     await assert.rejects(generateStory({ words: ['art', 'recall'] }, async () => {
       attempts++;
-      return asResponse(attempts === 1 ? 'not json' : JSON.stringify({ ...result, paragraphs: [{ en: 'Art.', zh: '艺术。' }] }));
+      return asResponse(attempts === 1 ? 'not json' :
+        JSON.stringify({...result, paragraphs: [{sentences: [{en: 'Art.', zh: '艺术。'}]}]}));
     }), { code: 'model_invalid_story' });
     assert.equal(attempts, 2);
   } finally {
@@ -127,7 +137,7 @@ test('exam reading can use the regular model or DeepSeek Pro with thinking', asy
     }
   });
 
-  const result = { title: 'A sketch', paragraphs: [{ en: 'Art helps me recall the scene.', zh: '艺术帮我回想那一幕。' }],
+  const result = { title: 'A sketch', paragraphs: [{sentences: [{en: 'Art helps me recall the scene.', zh: '艺术帮我回想那一幕。'}]}],
     vocabulary: [{ word: 'art', meaning: '艺术' }, { word: 'recall', meaning: '回想' }] };
   const calls = [];
   const request = async (url, { body }) => {
@@ -143,13 +153,13 @@ test('exam reading can use the regular model or DeepSeek Pro with thinking', asy
   assert.equal(calls[0].model, 'deepseek-flash');
   assert.deepEqual(calls[0].thinking, { type: 'disabled' });
   assert.equal(deep.model, 'deepseek-v4-pro');
-  assert.equal(deep.prompt_version, 'postgraduate-reading-v3');
+  assert.equal(deep.prompt_version, 'postgraduate-reading-v4');
   assert.equal(deep.deep_thinking, true);
   assert.equal(calls[1].url, 'https://api.deepseek.com/v1/chat/completions');
   assert.equal(calls[1].model, 'deepseek-v4-pro');
   assert.deepEqual(calls[1].thinking, { type: 'enabled' });
   assert.match(calls[1].messages[0].content, /postgraduate English entrance exam/);
-  assert.match(calls[1].messages[0].content, /Translate each paragraph into Chinese/);
+  assert.match(calls[1].messages[0].content, /Pair each English sentence with its own Chinese translation/);
   assert.match(calls[1].messages[0].content, /Do not add Markdown/);
 
   process.env.AI_BASE_URL = 'https://api.deepseek.com.example.invalid/v1';
@@ -169,18 +179,25 @@ test('exam generation names missing exact spellings and revises the first draft'
       else process.env[key] = value;
     }
   });
-  const words = 'opponent militant dignity vegetation clay albeit reliance swarm alleviate mobilise culprit eternal humble feather accompany'.split(' ');
+  const words = ('opponent militant dignity vegetation clay albeit reliance swarm alleviate mobilise culprit eternal humble feather accompany ' +
+    'constraint nuance threshold adaptive emerge sustain insight deliberate infer preserve assess coherent subtle conscience initiative').split(' ');
   const vocabulary = words.map(word => ({word, meaning: '测试释义'}));
   const draft = {
     title: 'A test passage', vocabulary,
-    paragraphs: [{en: `Opponents and swarms. ${words.filter(word => !['opponent', 'swarm'].includes(word)).join(', ')}.`, zh: '测试译文'}]
+    paragraphs: [{sentences: [
+      {en: 'Opponents and swarms.', zh: '测试译文。'},
+      {en: words.filter(word => !['opponent', 'swarm'].includes(word)).join(', ') + '.', zh: '词表译文。'}
+    ]}]
   };
   const requests = [];
   const story = await generateStory({words, style: '考研英语阅读'}, async (_url, {body}) => {
     const payload = JSON.parse(body);
     requests.push(payload);
     const answer = requests.length === 1 ? draft : {
-      ...draft, paragraphs: [{en: draft.paragraphs[0].en + ' An opponent could see a swarm.', zh: '修正后的测试译文'}]
+      ...draft, paragraphs: [{sentences: [
+        ...draft.paragraphs[0].sentences,
+        {en: 'An opponent could see a swarm.', zh: '修正后的测试译文。'}
+      ]}]
     };
     return Response.json({choices: [{message: {content: JSON.stringify(answer)}, finish_reason: 'stop'}]});
   });
@@ -190,6 +207,14 @@ test('exam generation names missing exact spellings and revises the first draft'
   assert.deepEqual(correction.missing, ['opponent', 'swarm']);
   assert.deepEqual(correction.draft, draft);
   assert.deepEqual(story.story.vocabulary.map(({word}) => word), words);
+  const {paragraphs} = story.story;
+  const imported = importStory({en_paragraphs: [paragraphs[0].en], vocabulary});
+  assert.equal(imported.vocabulary.length, 30);
+  assert.equal(scoreAnswers(imported.vocabulary, {30: 'initiative'}).correct_count, 1);
+  assert.match(toMarkji(imported), /\[F#30#initiative\]/);
+  assert.throws(() => importStory({
+    en_paragraphs: [paragraphs[0].en + ' Another.'], vocabulary: [...vocabulary, {word: 'another'}]
+  }), /2–30/);
 });
 
 test('the bundled dictionary resolves the selected UK spelling without a provider', () => {

@@ -194,14 +194,39 @@ function MarkjiPanel({storyId, canWrite}: { storyId: string; canWrite: boolean }
     </details>;
 }
 
-const modes = [['original', '原文'], ['cloze', '挖空'], ['bilingual', '中英对照']] as const;
+const modes = [['reading', '精读'], ['cloze', '做题']] as const;
 type Mode = typeof modes[number][0];
+
+const englishSentences = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('en', {granularity: 'sentence'}) : null;
+
+function splitEnglishParagraph(en: string) {
+    const lines: string[] = [];
+    let pending = '';
+    for (const {segment} of englishSentences?.segment(en) ?? [{segment: en}]) {
+        pending += segment;
+        if (/\b(?:Mr|Mrs|Ms|Dr|Prof|St)\.\s*$/i.test(pending)) continue;
+        lines.push(pending.trim());
+        pending = '';
+    }
+    if (pending.trim()) lines.push(pending.trim());
+    return lines;
+}
+
+function Translation({text, paragraph = false}: {text: string; paragraph?: boolean}) {
+    return <details className="translation-mask">
+        <summary>
+            <span>点击查看{paragraph ? '段落' : ''}翻译</span>
+            <span>收起{paragraph ? '段落' : ''}翻译</span>
+        </summary>
+        <p className="translation">{text}</p>
+    </details>;
+}
 
 export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowseCards: boolean; canWrite: boolean }) {
     const [lookup, setLookup] = useState<{word: string; meaning?: string} | null>(null);
     const [record, setRecord] = useState<StoryRecord | null>(null);
     const [past, setPast] = useState<Result[]>([]);
-    const [mode, setMode] = useState<Mode>('cloze');
+    const [mode, setMode] = useState<Mode>('reading');
     const [answers, setAnswers] = useState<Record<number, string>>({});
     const [score, setScore] = useState<Result | null>(null);
     const [hints, setHints] = useState(false);
@@ -212,9 +237,19 @@ export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowse
     const [copied, setCopied] = useState(false);
     const attempt = useRef<string | null>(null);
     const submitting = useRef(false);
-    const paragraphs = useMemo(() => record?.story.paragraphs.map(({en, zh}) => ({
-        segments: segmentText(en, record.story.vocabulary, {includeWords: true}), zh
-    })) ?? [], [record]);
+    const paragraphs = useMemo(() => {
+        if (!record) return [];
+        const {story} = record;
+        const segment = (text: string) => segmentText(text, story.vocabulary, {includeWords: true});
+        return story.paragraphs.map(({en, zh, sentences}) => {
+            const lines = sentences ?? splitEnglishParagraph(en).map(en => ({en, zh: undefined}));
+            return {
+                segments: segment(en),
+                lines: lines.map(line => ({segments: segment(line.en), zh: line.zh})),
+                zh: sentences ? undefined : zh
+            };
+        });
+    }, [record]);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -291,45 +326,60 @@ export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowse
     const grades = new Map(score?.answer_items.map(item => [item.group_id, item.correct]));
     const filling = mode === 'cloze' && !reveal;
 
+    function renderWords(segments: ReturnType<typeof segmentText>) {
+        return segments.map(({text, group_id: group}, index) => {
+            if (group !== undefined && filling) {
+                const grade = grades.get(group);
+                return <input
+                    className={`blank ${grade === true ? 'correct' : grade === false ? 'incorrect' : ''}`}
+                    key={index} aria-label={`空格 ${group}`} aria-invalid={grade === false || undefined}
+                    placeholder={String(group)}
+                    autoComplete="off" spellCheck={false} maxLength={120} value={answers[group] ?? ''}
+                    disabled={busy} onChange={event => update(group, event.target.value)}/>;
+            }
+            if (!isTargetWord(text) || text.length > 60) return <span key={index}>{text}</span>;
+            const word = <button key={index} type="button" className="word-lookup"
+                                 tabIndex={filling ? -1 : undefined} aria-label={`查询 ${text}`}
+                                 onClick={() => setLookup({
+                                     word: text,
+                                     meaning: group === undefined ? undefined : story.vocabulary[group - 1]?.meaning
+                                 })}>{text}</button>;
+            return group === undefined ? word : <mark key={index}>{word}</mark>;
+        });
+    }
+
     return <>
-        <header className="page-header">
-            <p className="eyebrow">READ & RECALL · {record.source === 'ai' ? 'AI 生成' : '手动导入'}</p>
-            <h1>{story.title}</h1>
-            <p>{story.vocabulary.length} 个目标词 · {story.paragraphs.length} 段 · {formatTime(record.created_at)}</p>
-        </header>
-        <div className="columns practice-columns">
+        <div className="practice-layout">
             <section className="surface reading" aria-label="短文练习">
-                <div className="switches" aria-label="阅读模式">{modes.map(([key, label]) =>
-                    <button type="button" key={key} aria-pressed={mode === key}
-                            onClick={() => setMode(key)}>{label}</button>)}</div>
+                <header className="reading-header">
+                    <div className="reading-heading">
+                        <a className="reading-back" href="/history" aria-label="返回练习历史">‹</a>
+                        <div>
+                            <h1>{story.title}</h1>
+                            <p className="muted small">{story.vocabulary.length} 个目标词 · {paragraphs.length} 段</p>
+                        </div>
+                    </div>
+                    <div className="switches" role="group" aria-label="阅读模式">{modes.map(([key, label]) =>
+                        <button type="button" key={key} aria-pressed={mode === key}
+                                onClick={() => setMode(key)}>{label}</button>)}</div>
+                </header>
                 <form onSubmit={check}>
-                    <div className="reading-text" role="region" aria-label="短文正文" tabIndex={0}>
-                        {paragraphs.map(({segments, zh}, index) => <div key={index} className="paragraph-pair">
-                            <p className="english" lang="en">{segments.map(({text, group_id: group}, index) => {
-                                if (group !== undefined && filling) {
-                                    const grade = grades.get(group);
-                                    return <input
-                                        className={`blank ${grade === true ? 'correct' : grade === false ? 'incorrect' : ''}`}
-                                        key={index} aria-label={`空格 ${group}`} aria-invalid={grade === false || undefined}
-                                        placeholder={String(group)}
-                                        autoComplete="off" spellCheck={false} maxLength={120} value={answers[group] ?? ''}
-                                        disabled={busy} onChange={event => update(group, event.target.value)}/>;
-                                }
-                                if (!isTargetWord(text) || text.length > 60) return <span key={index}>{text}</span>;
-                                const word = <button key={index} type="button" className="word-lookup"
-                                                     tabIndex={filling ? -1 : undefined} aria-label={`查询 ${text}`}
-                                                     onClick={() => setLookup({
-                                                         word: text,
-                                                         meaning: group === undefined ? undefined : story.vocabulary[group - 1]?.meaning
-                                                     })}>{text}</button>;
-                                return group === undefined ? word : <mark key={index}>{word}</mark>;
-                            })}</p>
-                            {mode === 'bilingual' && <p className="translation">{zh || '暂无译文'}</p>}
-                        </div>)}
-                        {mode === 'bilingual' && story.extra_zh && story.extra_zh.length > 0 &&
-                            <aside className="translation">
-                                <strong>其余译文</strong>{story.extra_zh.map((paragraph, index) => <p
-                                key={index}>{paragraph}</p>)}</aside>}
+                    <div key={mode} className="reading-text" role="region" aria-label="短文正文" tabIndex={0}>
+                        {paragraphs.map(({segments, lines, zh}, index) => <section key={index} className="reading-paragraph">
+                            <h2 className="paragraph-number" aria-label={`第 ${index + 1} 段`}>P{index + 1}</h2>
+                            {mode === 'reading' ? <>
+                                {lines.map((line, index) => <div className="reading-sentence" key={index}>
+                                    <p className="english" lang="en">{renderWords(line.segments)}</p>
+                                    {line.zh && <Translation text={line.zh}/>}
+                                </div>)}
+                                {zh && <Translation text={zh} paragraph/>}
+                            </> : <p className="english" lang="en">{renderWords(segments)}</p>}
+                        </section>)}
+                        {mode === 'reading' && story.extra_zh && story.extra_zh.length > 0 &&
+                            <details className="translation-mask">
+                                <summary>其余译文</summary>
+                                {story.extra_zh.map((paragraph, index) => <p className="translation" key={index}>{paragraph}</p>)}
+                            </details>}
                     </div>
                     <div className="button-row">
                         {filling && <button className="button primary" type="submit"
@@ -338,7 +388,7 @@ export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowse
                                 onClick={() => setHints(!hints)}>{hints ? '隐藏提示' : '显示提示'}</button>
                         {mode === 'cloze' && <button className="button subtle" type="button" disabled={busy}
                                                      onClick={() => setReveal(!reveal)}>{reveal ? '隐藏答案' : '查看答案'}</button>}
-                        <button className="text-button" type="button" disabled={busy} onClick={reset}>重新作答</button>
+                        {mode === 'cloze' && <button className="text-button" type="button" disabled={busy} onClick={reset}>重新作答</button>}
                     </div>
                 </form>
                 {error && <p className="error" role="alert">{error}</p>}
@@ -347,15 +397,15 @@ export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowse
                 {score && <p className="notice" role="status">答对 {score.correct_count} / {score.total_count} 题
                     · {Math.round(score.ratio * 100)}%</p>}
             </section>
-            <aside className="side-stack">
+            <aside className="practice-tools">
                 <section className="surface">
-                    <p className="eyebrow">WORD NOTES</p><h2>词义提示</h2>
+                    <h2>词义提示</h2>
                     {hints ? <ol className="notes">{story.vocabulary.map(({word, meaning}) => <li
                             key={word}>{meaning || '暂无释义'}</li>)}</ol> :
                         <p className="muted">点击「显示提示」查看每组的中文释义。</p>}
                 </section>
                 <section className="surface">
-                    <p className="eyebrow">MARKJI</p><h2>导出到记忆卡</h2>
+                    <h2>导出到记忆卡</h2>
                     <button type="button" className="button subtle" onClick={() => {
                         setError('');
                         setCopied(false);
@@ -377,7 +427,7 @@ export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowse
                 </section>
                 {canBrowseCards && <MarkjiPanel storyId={id} canWrite={canWrite}/>}
                 <section className="surface">
-                    <p className="eyebrow">PRACTICE LOG</p><h2>练习记录</h2>
+                    <h2>练习记录</h2>
                     {past.length ? <ul className="simple-list">{past.map(item => <li
                             key={item.attempt_id}>{formatTime(item.checked_at)}
                             <strong>{item.correct_count} / {item.total_count}</strong></li>)}</ul> :
