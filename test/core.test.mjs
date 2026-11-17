@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { scoreAnswers, segmentText, toMarkji } from '../shared/cloze.mjs';
-import { importStory, generateStory, generationAvailability, ownStory } from '../api/stories.mjs';
+import { importStory, generateStory, generationAvailability, ownStory, translateReadingParagraph } from '../api/stories.mjs';
 import { configureMaimemo, maimemoRequest, readToday } from '../api/maimemo.mjs';
 import { studyDate } from '../api/study.mjs';
 import { findWord } from '../api/dictionary.mjs';
@@ -220,6 +220,48 @@ test('exam generation names missing exact spellings and revises the first draft'
   assert.throws(() => importStory({
     en_paragraphs: [...en_paragraphs, 'Another.'], vocabulary: [...vocabulary, {word: 'another'}]
   }), /2–30/);
+});
+
+test('legacy reading fills missing sentences by index and keeps existing sentence translations', async t => {
+  const configuration = {AI_MODE: 'compatible', AI_MODEL: 'local-test', AI_API_KEY: 'fixture', AI_BASE_URL: 'https://test.invalid/v1'};
+  for (const [key, value] of Object.entries(configuration)) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  const paragraph = {
+    en: 'Dr. Liu saw art. He remembered it. Next he painted.',
+    zh: '刘博士看到了艺术，回想起来后开始画画。',
+    sentences: [
+      {en: 'Dr. Liu saw art. He remembered it.', zh: '刘博士看到了艺术，也记得它。'},
+      {en: 'Next he painted.', zh: '接着他作画了。'}
+    ]
+  };
+  const modelResponse = translations => Response.json({
+    choices: [{message: {content: JSON.stringify({translations})}, finish_reason: 'stop'}]
+  });
+  let reservations = 0;
+  const reserve = () => { reservations++; };
+  const sentences = await translateReadingParagraph(paragraph, reserve, async (_url, {body}) => {
+    const {messages} = JSON.parse(body);
+    assert.deepEqual(JSON.parse(messages[1].content), {
+      context: paragraph.en, reference: paragraph.zh,
+      sentences: [{index: 0, en: 'Dr. Liu saw art.'}, {index: 1, en: 'He remembered it.'}]
+    });
+    return modelResponse([{index: 1, zh: '他记得它。'}, {index: 0, zh: '刘博士看到了艺术。'}]);
+  });
+  assert.deepEqual(sentences, [
+    {en: 'Dr. Liu saw art.', zh: '刘博士看到了艺术。'},
+    {en: 'He remembered it.', zh: '他记得它。'},
+    {en: 'Next he painted.', zh: '接着他作画了。'}
+  ]);
+  assert.deepEqual(await translateReadingParagraph({...paragraph, sentences}, reserve, () => assert.fail('Already translated')), sentences);
+  assert.equal(reservations, 1);
+  await assert.rejects(translateReadingParagraph(paragraph, reserve, async () =>
+    modelResponse([{index: 0, zh: '刘博士看到了艺术。'}, {index: 0, zh: '重复项。'}])), {code: 'model_invalid_translation'});
 });
 
 test('the bundled dictionary resolves the selected UK spelling without a provider', () => {

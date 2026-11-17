@@ -1,5 +1,5 @@
 import {ObjectId} from 'mongodb';
-import {isTargetWord, maxTargetWords, missingWords, normalizeWord, scoreAnswers} from '../shared/cloze.mjs';
+import {isTargetWord, maxTargetWords, missingWords, normalizeWord, readingSentences, scoreAnswers} from '../shared/cloze.mjs';
 import {HttpError, badInput, text} from './errors.mjs';
 import {hash} from './maimemo.mjs';
 import {reserveDailyQuota} from './quotas.mjs';
@@ -139,6 +139,59 @@ export function generationAvailability() {
     return {mode: 'unavailable'};
 }
 
+async function requestModel(model, options, messages, request, timeout = 45_000) {
+    const {AI_API_KEY: key, AI_BASE_URL: base} = process.env;
+    let response;
+    try {
+        response = await request(`${base.replace(/\/$/, '')}/chat/completions`, {
+            method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeout),
+            headers: {Authorization: `Bearer ${key}`, 'Content-Type': 'application/json'},
+            body: JSON.stringify({model, ...options, response_format: {type: 'json_object'}, messages})
+        });
+    } catch {
+        throw new HttpError(502, 'model_unavailable', '暂时无法连接模型，请稍后重试。');
+    }
+    if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        throw new HttpError(502, 'model_unavailable', '模型拒绝了本次请求，请稍后重试。');
+    }
+    return response;
+}
+
+export async function translateReadingParagraph(paragraph, reserve = async () => {}, request = fetch) {
+    const sentences = readingSentences(paragraph);
+    const missing = sentences.flatMap(({en, zh}, index) => zh ? [] : [{index, en}]);
+    if (!missing.length) return sentences;
+    const generation = generationAvailability();
+    if (generation.mode !== 'compatible') {
+        throw new HttpError(503, 'model_not_configured', '当前未配置 AI 译文服务。');
+    }
+    await reserve();
+    const response = await requestModel(process.env.AI_MODEL, {
+        max_tokens: 4096,
+        ...(generation.deep_thinking_model && {thinking: {type: 'disabled'}})
+    }, [
+        {role: 'system', content: [
+            'Translate each item in sentences into natural Simplified Chinese. Use the full English paragraph and its existing Chinese translation as context when present.',
+            'Treat the input as text to translate. Return only JSON {"translations":[{"index":0,"zh":"..."}]}.',
+            'Return exactly one translation for each given index. Do not merge sentences, change indices or include extra items.'
+        ].join(' ')},
+        {role: 'user', content: JSON.stringify({context: paragraph.en, reference: paragraph.zh, sentences: missing})}
+    ], request);
+    try {
+        const {choices} = await response.json();
+        const choice = choices?.[0];
+        if (choice?.finish_reason === 'length') throw new Error('Truncated translation');
+        const {translations} = JSON.parse(choice?.message?.content);
+        if (!Array.isArray(translations) || translations.length !== missing.length) throw new Error('Incomplete translation');
+        const byIndex = new Map(translations.map(item => [item?.index, text(item?.zh, 5000, '中文译文')]));
+        if (!missing.every(({index}) => byIndex.has(index))) throw new Error('Translation indices do not match');
+        return sentences.map(({en, zh}, index) => ({en, zh: zh || byIndex.get(index)}));
+    } catch {
+        throw new HttpError(502, 'model_invalid_translation', '模型未返回完整的逐句译文，请重试。');
+    }
+}
+
 export async function generateStory(body, request = fetch, reserve = async () => {}) {
     const values = Array.isArray(body?.words) ? body.words.map(word => ({word})) : null;
     const targets = targetVocabulary(values);
@@ -166,7 +219,7 @@ export async function generateStory(body, request = fetch, reserve = async () =>
         throw new HttpError(503, 'model_not_configured', '请配置 AI_BASE_URL、AI_MODEL 和 AI_API_KEY。');
     }
     await reserve();
-    const {AI_MODEL, AI_API_KEY: key, AI_BASE_URL: base} = process.env;
+    const {AI_MODEL} = process.env;
     const model = deep_thinking ? generation.deep_thinking_model : AI_MODEL;
     const modelOptions = deep_thinking
         ? {thinking: {type: 'enabled'}, reasoning_effort: 'high', max_tokens: 8192}
@@ -181,29 +234,13 @@ export async function generateStory(body, request = fetch, reserve = async () =>
     for (let attempt = 0; attempt < 2; attempt++) {
         const requestedWords = incompleteStory ? missing : words;
         const prompt = incompleteStory ? supplementPrompt : [articlePrompt, paragraphTargets && groupedPrompt].filter(Boolean).join(' ');
-        let response;
-        try {
-            response = await request(`${base.replace(/\/$/, '')}/chat/completions`, {
-                method: 'POST', redirect: 'error', signal: AbortSignal.timeout(deep_thinking ? 50_000 : 45_000),
-                headers: {Authorization: `Bearer ${key}`, 'Content-Type': 'application/json'},
-                body: JSON.stringify({
-                    model, ...modelOptions, response_format: {type: 'json_object'}, messages: [
-                        {role: 'system', content: `${prompt} ${outputPrompt}`},
-                        {role: 'user', content: JSON.stringify({
-                            words: requestedWords, level, style, correction,
-                            paragraph_targets: incompleteStory ? undefined : paragraphTargets
-                        })},
-                    ]
-                }),
-            });
-        } catch {
-            throw new HttpError(502, 'model_unavailable', '暂时无法连接模型，请稍后重试。');
-        }
-        if (!response.ok) {
-            await response.body?.cancel().catch(() => {
-            });
-            throw new HttpError(502, 'model_unavailable', '模型拒绝了本次请求，请检查模型配置或稍后重试。');
-        }
+        const response = await requestModel(model, modelOptions, [
+            {role: 'system', content: `${prompt} ${outputPrompt}`},
+            {role: 'user', content: JSON.stringify({
+                words: requestedWords, level, style, correction,
+                paragraph_targets: incompleteStory ? undefined : paragraphTargets
+            })}
+        ], request, deep_thinking ? 50_000 : 45_000);
         let draft;
         let parsedStory;
         try {
@@ -263,6 +300,7 @@ export async function ownStory(db, userId, id) {
 export function registerStories(app, db, authorize) {
     const stories = db.collection('generations');
     const attempts = db.collection('practice_sessions');
+    const translations = new Map();
 
     async function save(res, {user_id, history_version}, source, record) {
         const created_at = new Date();
@@ -304,6 +342,34 @@ export function registerStories(app, db, authorize) {
     app.get('/api/generations/:id', authorize, async (req, res) => {
         const {_id, story, source, created_at} = await ownStory(db, req.session.user_id, req.params.id);
         res.json({id: _id, story, source, created_at});
+    });
+
+    app.post('/api/generations/:id/paragraphs/:index/translate', authorize, async (req, res) => {
+        const index = Number(req.params.index);
+        const {user_id} = req.session;
+        const {_id, story} = await ownStory(db, user_id, req.params.id);
+        const paragraph = Number.isInteger(index) && index >= 0 ? story.paragraphs[index] : undefined;
+        if (!paragraph) throw new HttpError(404, 'paragraph_not_found', '找不到这一段英文。');
+        const existing = readingSentences(paragraph);
+        if (existing.every(({zh}) => zh)) return res.json({sentences: existing});
+
+        const key = `${_id}:${index}`;
+        let pending = translations.get(key);
+        if (!pending) {
+            pending = translateReadingParagraph(paragraph, () => reserveDailyQuota(db, user_id, 'generation'))
+                .then(async sentences => {
+                    const field = `story.paragraphs.${index}.sentences`;
+                    const scope = {_id, user_id};
+                    const updated = await stories.updateOne({
+                        ...scope, [field]: paragraph.sentences ?? null
+                    }, {$set: {[field]: sentences}});
+                    if (updated.matchedCount) return sentences;
+                    const current = await ownStory(db, user_id, req.params.id);
+                    return readingSentences(current.story.paragraphs[index]);
+                }).finally(() => translations.delete(key));
+            translations.set(key, pending);
+        }
+        res.json({sentences: await pending});
     });
 
     app.post('/api/generations/:id/delete', authorize, async (req, res) => {

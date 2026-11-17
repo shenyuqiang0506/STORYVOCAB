@@ -3,6 +3,29 @@ const targetPattern = /^[A-Za-z]+(?:[-'’][A-Za-z]+)*$/;
 
 export const maxTargetWords = 30;
 
+const englishSentences = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('en', {granularity: 'sentence'}) : null;
+
+function splitEnglishSentences(en) {
+    const sentences = [];
+    let pending = '';
+    for (const {segment} of englishSentences?.segment(en) ?? [{segment: en}]) {
+        pending += segment;
+        if (/\b(?:Mr|Mrs|Ms|Dr|Prof|St)\.\s*$/i.test(pending)) continue;
+        if (pending.trim()) sentences.push(pending.trim());
+        pending = '';
+    }
+    if (pending.trim()) sentences.push(pending.trim());
+    return sentences;
+}
+
+export function readingSentences(paragraph) {
+    const pairs = paragraph.sentences?.length ? paragraph.sentences : [paragraph];
+    return pairs.flatMap(({en, zh}) => {
+        const lines = splitEnglishSentences(en);
+        return lines.map(en => ({en, zh: lines.length === 1 ? zh : undefined}));
+    });
+}
+
 export function normalizeWord(word) {
     return word.trim().toLowerCase().replaceAll('’', "'");
 }

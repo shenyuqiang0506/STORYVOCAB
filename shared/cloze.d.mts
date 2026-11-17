@@ -7,6 +7,8 @@ export type Score = { answer_items: AnswerItem[]; correct_count: number; total_c
 
 export const maxTargetWords: number;
 
+export function readingSentences(paragraph: Paragraph): Array<{en: string; zh?: string}>;
+
 export function normalizeWord(word: string): string;
 
 export function isTargetWord(word: string): boolean;

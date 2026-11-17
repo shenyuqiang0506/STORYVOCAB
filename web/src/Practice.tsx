@@ -1,5 +1,5 @@
 import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
-import {isTargetWord, segmentText, toMarkji} from '../../shared/cloze.mjs';
+import {isTargetWord, readingSentences, segmentText, toMarkji, type Sentence} from '../../shared/cloze.mjs';
 import {Dictionary} from './Dictionary';
 import {api, formatTime, message, type CardTarget, type Job, type Practice as Result, type StoryRecord} from './api';
 
@@ -197,28 +197,18 @@ function MarkjiPanel({storyId, canWrite}: { storyId: string; canWrite: boolean }
 const modes = [['reading', '精读'], ['cloze', '做题']] as const;
 type Mode = typeof modes[number][0];
 
-const englishSentences = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('en', {granularity: 'sentence'}) : null;
-
-function splitEnglishParagraph(en: string) {
-    const lines: string[] = [];
-    let pending = '';
-    for (const {segment} of englishSentences?.segment(en) ?? [{segment: en}]) {
-        pending += segment;
-        if (/\b(?:Mr|Mrs|Ms|Dr|Prof|St)\.\s*$/i.test(pending)) continue;
-        lines.push(pending.trim());
-        pending = '';
-    }
-    if (pending.trim()) lines.push(pending.trim());
-    return lines;
-}
-
-function Translation({text, paragraph = false}: {text: string; paragraph?: boolean}) {
-    return <details className="translation-mask">
+function Translation({text, error, load}: {text?: string; error?: string; load: () => void}) {
+    return <details className="translation-mask" onToggle={event => {
+        if (event.currentTarget.open && !text && !error) load();
+    }}>
         <summary>
-            <span>点击查看{paragraph ? '段落' : ''}翻译</span>
-            <span>收起{paragraph ? '段落' : ''}翻译</span>
+            <span>点击查看翻译</span>
+            <span>收起翻译</span>
         </summary>
-        <p className="translation">{text}</p>
+        {text ? <p className="translation">{text}</p> : error ? <div className="translation">
+            <p role="alert">{error}</p>
+            <button className="text-button" type="button" onClick={load}>重试翻译</button>
+        </div> : <p className="translation" role="status">正在补齐本段的逐句译文…</p>}
     </details>;
 }
 
@@ -235,20 +225,18 @@ export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowse
     const [error, setError] = useState('');
     const [exportText, setExportText] = useState('');
     const [copied, setCopied] = useState(false);
+    const [translationErrors, setTranslationErrors] = useState<Record<number, string>>({});
+    const translating = useRef(new Set<number>());
     const attempt = useRef<string | null>(null);
     const submitting = useRef(false);
     const paragraphs = useMemo(() => {
         if (!record) return [];
         const {story} = record;
         const segment = (text: string) => segmentText(text, story.vocabulary, {includeWords: true});
-        return story.paragraphs.map(({en, zh, sentences}) => {
-            const lines = sentences ?? splitEnglishParagraph(en).map(en => ({en, zh: undefined}));
-            return {
-                segments: segment(en),
-                lines: lines.map(line => ({segments: segment(line.en), zh: line.zh})),
-                zh: sentences ? undefined : zh
-            };
-        });
+        return story.paragraphs.map(paragraph => ({
+            segments: segment(paragraph.en),
+            lines: readingSentences(paragraph).map(({en, zh}) => ({segments: segment(en), zh}))
+        }));
     }, [record]);
 
     useEffect(() => {
@@ -263,6 +251,26 @@ export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowse
         });
         return () => controller.abort();
     }, [id]);
+
+    async function translate(index: number) {
+        if (translating.current.has(index)) return;
+        translating.current.add(index);
+        setTranslationErrors(previous => ({...previous, [index]: ''}));
+        try {
+            const {sentences} = await api<{sentences: Sentence[]}>(`/generations/${id}/paragraphs/${index}/translate`, {body: {}});
+            setRecord(previous => previous?.id === id ? {
+                ...previous,
+                story: {
+                    ...previous.story,
+                    paragraphs: previous.story.paragraphs.map((paragraph, i) => i === index ? {...paragraph, sentences} : paragraph)
+                }
+            } : previous);
+        } catch (error) {
+            setTranslationErrors(previous => ({...previous, [index]: message(error)}));
+        } finally {
+            translating.current.delete(index);
+        }
+    }
 
     async function check(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
@@ -365,14 +373,17 @@ export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowse
                 </header>
                 <form onSubmit={check}>
                     <div key={mode} className="reading-text" role="region" aria-label="短文正文" tabIndex={0}>
-                        {paragraphs.map(({segments, lines, zh}, index) => <section key={index} className="reading-paragraph">
+                        {paragraphs.map(({segments, lines}, index) => <section key={index} className="reading-paragraph">
                             <h2 className="paragraph-number" aria-label={`第 ${index + 1} 段`}>P{index + 1}</h2>
                             {mode === 'reading' ? <>
-                                {lines.map((line, index) => <div className="reading-sentence" key={index}>
+                                {lines.map((line, sentenceIndex) => <div className="reading-sentence" key={sentenceIndex}>
                                     <p className="english" lang="en">{renderWords(line.segments)}</p>
-                                    {line.zh && <Translation text={line.zh}/>}
+                                    <Translation text={line.zh} error={translationErrors[index]} load={() => void translate(index)}/>
                                 </div>)}
-                                {zh && <Translation text={zh} paragraph/>}
+                                {translationErrors[index] && story.paragraphs[index].zh && <details className="translation-mask">
+                                    <summary>查看原有段落译文</summary>
+                                    <p className="translation">{story.paragraphs[index].zh}</p>
+                                </details>}
                             </> : <p className="english" lang="en">{renderWords(segments)}</p>}
                         </section>)}
                         {mode === 'reading' && story.extra_zh && story.extra_zh.length > 0 &&
