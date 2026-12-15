@@ -1,0 +1,65 @@
+import {HttpError} from './errors.mjs';
+import {reserveModelTokens} from './quotas.mjs';
+
+const usageKeys = ['prompt_tokens', 'completion_tokens', 'total_tokens'];
+
+function reportedUsage(raw) {
+    const usage = {};
+    for (const key of usageKeys) {
+        if (Number.isSafeInteger(raw?.[key]) && raw[key] >= 0) usage[key] = raw[key];
+    }
+    if (usage.total_tokens === undefined) {
+        if (usage.prompt_tokens === undefined || usage.completion_tokens === undefined) return;
+        usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
+    }
+    return usage;
+}
+
+export function addUsage(total, usage) {
+    if (!usage) return total;
+    const sum = {...total};
+    for (const [key, value] of Object.entries(usage)) sum[key] = (sum[key] ?? 0) + value;
+    return sum;
+}
+
+export function checkGeneration(signal) {
+    if (!signal?.aborted) return;
+    if (signal.reason?.name === 'TimeoutError') {
+        throw new HttpError(504, 'model_timeout', '生成超时，请稍后重试或减少目标词。');
+    }
+    throw new HttpError(409, 'generation_cancelled', '已取消本次生成。');
+}
+
+export async function requestModel(model, options, messages, request, {db, signal} = {}, timeout = 45_000) {
+    const {AI_API_KEY: key, AI_BASE_URL: base} = process.env;
+    checkGeneration(signal);
+    const settle = db && await reserveModelTokens(db, model, messages, options.max_tokens);
+    const single = AbortSignal.timeout(timeout);
+    const combined = signal ? AbortSignal.any([signal, single]) : single;
+    let usage;
+    let dispatched = false;
+    try {
+        checkGeneration(combined);
+        dispatched = true;
+        const response = await request(`${base.replace(/\/$/, '')}/chat/completions`, {
+            method: 'POST', redirect: 'error', signal: combined,
+            headers: {Authorization: `Bearer ${key}`, 'Content-Type': 'application/json'},
+            body: JSON.stringify({model, ...options, response_format: {type: 'json_object'}, messages})
+        });
+        // Read the body while the same deadline is active. Even invalid completions can report usage.
+        const result = await response.json().catch(error => {
+            if (error instanceof SyntaxError) return null;
+            throw error;
+        });
+        usage = reportedUsage(result?.usage);
+        checkGeneration(combined);
+        if (!response.ok) throw new HttpError(502, 'model_unavailable', '模型拒绝了本次请求，请稍后重试。');
+        return {choices: result?.choices, usage};
+    } catch (error) {
+        checkGeneration(combined);
+        if (error instanceof HttpError) throw error;
+        throw new HttpError(502, 'model_unavailable', '暂时无法连接模型，请稍后重试。');
+    } finally {
+        await settle?.(usage, dispatched);
+    }
+}

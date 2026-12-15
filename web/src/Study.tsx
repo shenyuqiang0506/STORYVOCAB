@@ -3,6 +3,7 @@ import {isTargetWord, maxTargetWords, missingWords, normalizeWord, type Vocabula
 import {Dictionary} from './Dictionary';
 import {
     api,
+    ApiError,
     feedback,
     formatTime,
     message,
@@ -31,6 +32,7 @@ type StudyDraft = {
     zh?: string;
     level?: string;
     style?: string;
+    deepThinking?: boolean;
     form?: 'ai' | 'import';
 };
 
@@ -108,7 +110,7 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
     const [zh, setZh] = useState(() => initialDraft.zh ?? '');
     const [level, setLevel] = useState(() => initialDraft.level ?? '中级');
     const [style, setStyle] = useState(() => initialDraft.style ?? '生活故事');
-    const [deepThinking, setDeepThinking] = useState(false);
+    const [deepThinking, setDeepThinking] = useState(() => !!deepThinkingModel && initialDraft.deepThinking === true);
     const [form, setForm] = useState<'ai' | 'import'>(() =>
         generation.mode === 'unavailable' ? 'import' : (initialDraft.form ?? defaultForm));
     const [busy, setBusy] = useState(false);
@@ -117,7 +119,10 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
     const [error, setError] = useState('');
     const [stats, setStats] = useState<Statistics | null>(null);
     const [statsError, setStatsError] = useState('');
-    const generateAbort = useRef<AbortController | null>(null);
+    const active = useRef<{id: string; controller: AbortController} | null>(null);
+    const [cancelling, setCancelling] = useState(false);
+    const retryKey = draftKey + ':generation';
+    const retry = useRef<{id: string; payload: string} | null>(null);
 
     useEffect(() => {
         if (review) prepare.current?.scrollIntoView({block: 'start'});
@@ -125,9 +130,9 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
 
     useEffect(() => {
         try {
-            sessionStorage.setItem(draftKey, JSON.stringify({words, title, en, zh, level, style, form}));
+            sessionStorage.setItem(draftKey, JSON.stringify({words, title, en, zh, level, style, form, deepThinking}));
         } catch {}
-    }, [draftKey, words, title, en, zh, level, style, form]);
+    }, [draftKey, words, title, en, zh, level, style, form, deepThinking]);
 
     useEffect(() => {
         if (!busy || form !== 'ai') {
@@ -240,19 +245,33 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
         else addWords([word]);
     }
 
+    function requestId(payload: string) {
+        // Keep the same ID after a lost response or reload. Editing generation inputs starts a new request.
+        try {
+            retry.current ??= JSON.parse(sessionStorage.getItem(retryKey) ?? 'null');
+        } catch {}
+        if (retry.current?.payload === payload && typeof retry.current.id === 'string') return retry.current.id;
+        retry.current = {payload, id: crypto.randomUUID()};
+        try {
+            sessionStorage.setItem(retryKey, JSON.stringify(retry.current));
+        } catch {}
+        return retry.current.id;
+    }
+
     async function create(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        if (!canSubmit) return;
+        if (!canSubmit || active.current) return;
+        const body = {words: words.map(item => item.word), level, style, deep_thinking: deepThinking};
+        const id = form === 'ai' ? requestId(JSON.stringify(body)) : '';
+        const controller = new AbortController();
+        active.current = {id, controller};
         setError('');
         setNotice('');
         setBusy(true);
-        const controller = new AbortController();
-        generateAbort.current = controller;
         try {
             const record = form === 'ai'
                 ? await api<StoryRecord>('/generate', {
-                    body: {words: words.map(item => item.word), level, style, deep_thinking: deepThinking},
-                    signal: controller.signal,
+                    body: {...body, request_id: id}, signal: controller.signal,
                 })
                 : await api<StoryRecord>('/stories/import', {
                     body: {
@@ -265,22 +284,40 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
                 });
             try {
                 sessionStorage.removeItem(draftKey);
+                sessionStorage.removeItem(retryKey);
             } catch {}
             window.location.assign(`/stories/${record.id}`);
         } catch (error) {
-            if (controller.signal.aborted) {
-                setNotice('已取消本次生成，已选目标词仍保留。');
+            if (error instanceof ApiError && error.code === 'generation_cancelled') {
+                setNotice('已取消生成，选词已保留，本次不占生成次数。');
+            } else if (controller.signal.aborted) {
+                setNotice('已停止等待，未能确认服务器是否取消。可直接重试相同选词和设置。');
             } else {
+                setNotice('');
                 setError(message(error));
             }
             setBusy(false);
         } finally {
-            if (generateAbort.current === controller) generateAbort.current = null;
+            active.current = null;
+            setCancelling(false);
         }
     }
 
-    function cancelCreate() {
-        generateAbort.current?.abort();
+    async function cancelCreate() {
+        const current = active.current;
+        if (!current?.id || cancelling) return;
+        setCancelling(true);
+        try {
+            const {cancelled} = await api<{cancelled: boolean}>(`/generate/${current.id}/cancel`, {
+                body: {}, signal: AbortSignal.timeout(5000),
+            });
+            if (active.current === current && !cancelled) {
+                setNotice('未能取消，正在确认保存结果。');
+                setCancelling(false);
+            }
+        } catch {
+            current.controller.abort();
+        }
     }
 
     async function showStats() {
@@ -451,12 +488,12 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
                     </>}
                     {form === 'ai' && !sample && <>
                         <div className="field-grid">
-                            <label>难度<select value={level} onChange={event => setLevel(event.target.value)}>
+                            <label>难度<select value={level} disabled={busy} onChange={event => setLevel(event.target.value)}>
                                 <option>初级</option>
                                 <option>中级</option>
                                 <option>高级</option>
                             </select></label>
-                            <label>风格<select value={style} onChange={event => setStyle(event.target.value)}>
+                            <label>风格<select value={style} disabled={busy} onChange={event => setStyle(event.target.value)}>
                                 <option>生活故事</option>
                                 <option>旅行见闻</option>
                                 <option>校园故事</option>
@@ -518,7 +555,9 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
                                 : form === 'import' ? '导入并开始练习' : sample ? '开始样例练习' : '生成并开始练习'}
                         </button>
                         {busy && form === 'ai' &&
-                            <button className="button subtle" type="button" onClick={cancelCreate}>取消生成</button>}
+                            <button className="button subtle" type="button" disabled={cancelling} onClick={() => void cancelCreate()}>
+                                {cancelling ? '正在取消…' : '取消生成'}
+                            </button>}
                     </div>
                 </form>
             </section>

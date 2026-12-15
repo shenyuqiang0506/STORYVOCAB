@@ -81,6 +81,7 @@ type AdminOverview = {
         by_model: Array<{
             model: string;
             generations: number;
+            calls: number;
             with_usage: number;
             prompt_tokens: number;
             completion_tokens: number;
@@ -374,7 +375,7 @@ function OverviewTab() {
             <div className="admin-flex-between">
                 <h2 id="admin-tokens-heading">Token 消耗监控</h2>
                 {tokens.missing_usage_count > 0 &&
-                    <span className="admin-subnote">{tokens.missing_usage_count} 篇旧记录无 usage 字段</span>}
+                    <span className="admin-subnote">{tokens.missing_usage_count} 次调用未返回用量</span>}
             </div>
             <div className="admin-stat-cards">
                 <div className="admin-stat-card">
@@ -393,24 +394,25 @@ function OverviewTab() {
                     <small>输入 {number.format(tokens.total.prompt_tokens)} · 输出 {number.format(tokens.total.completion_tokens)}</small>
                 </div>
             </div>
+            <p className="admin-subnote">统计模型返回的用量，含补译和重试。升级前的用量按已保存短文统计。</p>
             {tokens.by_model.length > 0 && <div className="admin-table-scroll">
                 <table className="admin-data-table">
                     <thead>
                     <tr>
                         <th>模型</th>
                         <th>总篇数</th>
-                        <th>含统计篇数</th>
+                        <th>已统计 / 调用</th>
                         <th>输入 Token</th>
                         <th>输出 Token</th>
                         <th>总 Token</th>
-                        <th>单篇均值</th>
+                        <th>每次均值</th>
                     </tr>
                     </thead>
                     <tbody>
                     {tokens.by_model.map(row => <tr key={row.model}>
                         <td><code>{row.model}</code></td>
                         <td>{number.format(row.generations)}</td>
-                        <td>{number.format(row.with_usage)}</td>
+                        <td>{number.format(row.with_usage)} / {number.format(row.calls)}</td>
                         <td>{number.format(row.prompt_tokens)}</td>
                         <td>{number.format(row.completion_tokens)}</td>
                         <td><strong>{number.format(row.total_tokens)}</strong></td>
@@ -889,7 +891,7 @@ function SettingsTab() {
     return <>
         <div className="admin-heading">
             <h1>站点设置</h1>
-            <span>{payload ? `今日全站 AI 调用 ${payload.today_usage.global_ai_calls} 次 · Token ${number.format(payload.today_usage.global_tokens)}` : ''}</span>
+            <span>{payload ? `今日全站生成 ${payload.today_usage.global_ai_calls} 次 · Token ${number.format(payload.today_usage.global_tokens)}` : ''}</span>
             <button type="button" disabled={loading} onClick={() => setReloadTick(v => v + 1)}>
                 <Icon name="refresh"/>{loading ? '刷新中' : '刷新'}
             </button>
@@ -912,7 +914,7 @@ function SettingsTab() {
                         <input type="number" min={1} max={500} required value={userLimit}
                                onChange={e => setUserLimit(Number(e.target.value))}/>
                     </label>
-                    <label>全站每日 AI 总次数上限（0=不限）
+                    <label>全站每日生成次数上限（0=不限）
                         <input type="number" min={0} max={100000} required value={globalLimit}
                                onChange={e => setGlobalLimit(Number(e.target.value))}/>
                     </label>
@@ -920,6 +922,7 @@ function SettingsTab() {
                 <label>全站每日总 Token 上限（0=不限）
                     <input type="number" min={0} max={100000000} required value={globalTokenLimit}
                            onChange={e => setGlobalTokenLimit(Number(e.target.value))}/>
+                    <small>每次调用会预留输入估算量和最大输出量，余额不足时暂停新请求，结束后按模型上报用量结算。</small>
                 </label>
                 <label className="admin-check">
                     <input type="checkbox" checked={aiPaused} onChange={e => setAiPaused(e.target.checked)}/>

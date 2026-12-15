@@ -1,26 +1,12 @@
+import {randomUUID} from 'node:crypto';
 import {HttpError} from './errors.mjs';
 import {hash} from './maimemo.mjs';
 import {getSiteSettings} from './site-settings.mjs';
 import {studyDate} from './study.mjs';
 
-const defaultLimits = {generation: 20, translation: 60};
-const labels = {generation: 'AI 生成', translation: '逐句补译'};
 const day = 86_400_000;
-
-async function reserveBucket(quotas, _id, max, expiresAt) {
-    try {
-        const update = await quotas.updateOne({_id, used: {$lt: max}}, {
-            $inc: {used: 1},
-            $setOnInsert: {expires_at: expiresAt}
-        }, {upsert: true});
-        if (update.matchedCount || update.upsertedCount) return true;
-    } catch (error) {
-        if (error.code !== 11000) throw error;
-        const update = await quotas.updateOne({_id, used: {$lt: max}}, {$inc: {used: 1}});
-        if (update.matchedCount) return true;
-    }
-    return false;
-}
+const retryWindow = 5 * 60_000;
+const paused = () => new HttpError(503, 'ai_paused', '当前站点已临时暂停 AI 服务，仍可粘贴短文导入并继续练习。');
 
 export function quotaBucketId(userId, action, bucket) {
     return hash(JSON.stringify([userId, action, bucket]));
@@ -37,28 +23,15 @@ export async function resetUserDailyQuota(db, userId, action = 'generation', now
     await db.collection('daily_quotas').deleteOne({_id: quotaBucketId(userId, action, bucket)});
 }
 
-export async function recordGlobalTokens(db, tokens, now = new Date()) {
-    if (!Number.isSafeInteger(tokens) || tokens <= 0) return;
-    const bucket = studyDate(now);
-    const expiresAt = new Date(Date.parse(bucket + 'T16:00:00Z') + day);
-    const _id = quotaBucketId('__site_global_tokens__', 'tokens', bucket);
-    await db.collection('daily_quotas').updateOne({_id}, {
-        $inc: {used: tokens},
-        $setOnInsert: {expires_at: expiresAt}
-    }, {upsert: true});
-}
-
+// Only the owner of a reservation can settle it, even after a quota reset or midnight.
 export async function reserveDailyQuota(db, userId, action, now = new Date()) {
     const bucket = studyDate(now);
     const expiresAt = new Date(Date.parse(bucket + 'T16:00:00Z') + day);
     const quotas = db.collection('daily_quotas');
     const settings = await getSiteSettings(db);
+    if (settings.ai_paused) throw paused();
 
-    if (settings.ai_paused) {
-        throw new HttpError(503, 'ai_paused', '当前站点已临时暂停 AI 服务，仍可粘贴短文导入并继续练习。');
-    }
-
-    let userMax = defaultLimits[action] ?? 20;
+    let userMax = 60;
     if (action === 'generation') {
         userMax = settings.daily_user_ai_limit;
         const user = await db.collection('users').findOne({_id: userId}, {projection: {daily_generation_limit: 1}});
@@ -67,28 +40,108 @@ export async function reserveDailyQuota(db, userId, action, now = new Date()) {
         }
     }
 
-    if (userMax <= 0) {
-        throw new HttpError(429, 'daily_quota_reached', `当前账号的${labels[action] ?? 'AI'}额度为 0 次。`);
+    const ticket = 'pending.' + randomUUID();
+    const held = [];
+    async function reserve(_id, max, error) {
+        if (max <= 0) throw error;
+        const filter = {_id, used: {$lt: max}};
+        const update = {$inc: {used: 1}, $set: {[ticket]: true}, $setOnInsert: {expires_at: expiresAt}};
+        try {
+            await quotas.updateOne(filter, update, {upsert: true});
+        } catch (e) {
+            if (e.code !== 11000) throw e;
+            if (!(await quotas.updateOne(filter, update)).matchedCount) throw error;
+        }
+        held.push(_id);
     }
 
-    if (action === 'generation' && settings.daily_global_token_limit > 0) {
-        const tokenDoc = await quotas.findOne({_id: quotaBucketId('__site_global_tokens__', 'tokens', bucket)});
-        if ((tokenDoc?.used ?? 0) >= settings.daily_global_token_limit) {
-            throw new HttpError(429, 'global_quota_reached', '今日全站 AI Token 额度已达上限，请明日再试或粘贴短文练习。');
+    // Successful requests and unrelated concurrent reservations do not consume retries.
+    const window = Math.floor(now.getTime() / retryWindow);
+    const rateId = quotaBucketId(userId, 'ai-retries', window);
+    if (await quotas.findOne({_id: rateId, used: {$gte: 12}}, {projection: {_id: 1}})) {
+        throw new HttpError(429, 'ai_retry_limit', '短时间内失败或取消的 AI 请求过多，请 5 分钟后再试。');
+    }
+    async function settle(success, attempted) {
+        const [user] = await Promise.all(held.map(_id => quotas.updateOne({_id, [ticket]: true}, {
+            $unset: {[ticket]: ''}, ...(!success && {$inc: {used: -1}})
+        })));
+        if (!success && attempted && user?.modifiedCount) {
+            await quotas.updateOne({_id: rateId}, {
+                $inc: {used: 1}, $setOnInsert: {expires_at: new Date((window + 1) * retryWindow)}
+            }, {upsert: true});
         }
     }
 
-    const userBucketId = quotaBucketId(userId, action, bucket);
-    if (!(await reserveBucket(quotas, userBucketId, userMax, expiresAt))) {
-        const label = labels[action] ?? 'AI 调用';
-        throw new HttpError(429, 'daily_quota_reached', `今日${label}已达 ${userMax} 次，额度在北京时间零点重置。`);
-    }
-
-    if (action === 'generation' && settings.daily_global_ai_limit > 0) {
-        const globalBucketId = quotaBucketId('__site_global__', 'generation', bucket);
-        if (!(await reserveBucket(quotas, globalBucketId, settings.daily_global_ai_limit, expiresAt))) {
-            await quotas.updateOne({_id: userBucketId, used: {$gt: 0}}, {$inc: {used: -1}});
-            throw new HttpError(429, 'global_quota_reached', '今日全站 AI 生成次数已达上限，请明日再试或粘贴短文练习。');
+    try {
+        const label = action === 'generation' ? 'AI 生成' : '逐句补译';
+        await reserve(quotaBucketId(userId, action, bucket), userMax,
+            new HttpError(429, 'daily_quota_reached', `今日${label}已达 ${userMax} 次，额度在北京时间零点重置。`));
+        if (action === 'generation') {
+            await reserve(quotaBucketId('__site_global__', 'generation', bucket),
+                settings.daily_global_ai_limit || Number.MAX_SAFE_INTEGER,
+                new HttpError(429, 'global_quota_reached', '今日全站 AI 生成次数已达上限，请明日再试或粘贴短文练习。'));
         }
+    } catch (error) {
+        await settle(false, false);
+        throw error;
     }
+    return {commit: () => settle(true, true), release: (attempted = true) => settle(false, attempted)};
+}
+
+export async function withQuota(db, userId, action, work) {
+    let ticket;
+    const reserve = async () => {
+        ticket = await reserveDailyQuota(db, userId, action);
+    };
+    let result;
+    try {
+        result = await work(reserve);
+    } catch (error) {
+        await ticket?.release(error.code !== 'global_quota_reached' && error.code !== 'ai_paused');
+        throw error;
+    }
+    // A saved result must never be refunded because of a cleanup or response error.
+    await ticket?.commit();
+    return result;
+}
+
+// Per-call cost is independent of whether a story is valid, saved or later deleted.
+// Keep only daily per-model totals, never prompts, credentials or user identifiers.
+export async function reserveModelTokens(db, model, messages, maxTokens, now = new Date()) {
+    const settings = await getSiteSettings(db);
+    if (settings.ai_paused) throw paused();
+    const limit = settings.daily_global_token_limit;
+    const bucket = studyDate(now);
+    const _id = quotaBucketId('__site_global_tokens__', 'tokens', bucket);
+    const quotas = db.collection('daily_quotas');
+    const ticket = randomUUID();
+    const prefix = 'models.' + hash(model);
+    // Allow for UTF-8 prompt bytes and chat framing as well as the output ceiling.
+    const budget = Buffer.byteLength(JSON.stringify(messages)) + 128 + maxTokens;
+    const holds = {$filter: {input: {$ifNull: ['$holds', []]}, as: 'h', cond: {$gt: ['$$h.until', now]}}};
+    const available = {$lte: [{$add: [{$ifNull: ['$used', 0]}, {$sum: {$map: {
+        input: holds, as: 'h', in: '$$h.amount'
+    }}}, budget]}, limit]};
+    await quotas.updateOne({_id}, {$setOnInsert: {used: 0}}, {upsert: true});
+    const reserved = await quotas.updateOne({_id, ...(limit && {$expr: available})}, [
+        {$set: {holds: {$concatArrays: [holds, [{ticket, amount: budget, until: new Date(now.getTime() + 150_000)}]]}}}
+    ]);
+    if (!reserved.matchedCount) {
+        throw new HttpError(429, 'global_quota_reached', '今日全站剩余 Token 不足以执行本次请求，请稍后重试或粘贴短文。');
+    }
+    return async (usage, dispatched = true) => {
+        if (!dispatched) {
+            await quotas.updateOne({_id}, {$pull: {holds: {ticket}}});
+            return;
+        }
+        const counts = {[prefix + '.calls']: 1, used: usage?.total_tokens ?? 0};
+        for (const [field, value] of Object.entries(usage ?? {})) counts[prefix + '.' + field] = value;
+        if (usage) counts[prefix + '.reported'] = 1;
+        // Preserve this small aggregate for the historical dashboard. Existing daily
+        // counters from before the upgrade still contribute to the admission limit.
+        await quotas.updateOne({_id, 'holds.ticket': ticket}, {
+            $pull: {holds: {ticket}}, $inc: counts, $unset: {expires_at: ''},
+            $set: {usage_day: now, [prefix + '.model']: model}
+        });
+    };
 }

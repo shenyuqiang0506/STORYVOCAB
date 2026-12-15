@@ -13,6 +13,7 @@ import {createIndexes} from '../api/database.mjs';
 import {HttpError} from '../api/errors.mjs';
 import {hash} from '../api/maimemo.mjs';
 import {registerStories} from '../api/stories.mjs';
+import {reserveModelTokens} from '../api/quotas.mjs';
 
 const mongoUri = process.env.TEST_MONGODB_URI;
 const step = 30_000;
@@ -279,6 +280,25 @@ test('admin 4-tab APIs cover token analytics, user controls, dynamic site settin
     assert.equal(overview.trends.daily.length, 30);
     assert.equal(overview.preferences.total_stories, 2);
     assert.equal(overview.preferences.total_practices, 1);
+
+    // Combine historical stories and new per-call totals without counting a saved story twice.
+    for (const usage of [{total_tokens: 120}, {total_tokens: 30}, undefined]) {
+        const settle = await reserveModelTokens(db, 'deepseek-v3', [], 4096);
+        await settle(usage);
+    }
+    const {insertedId} = await db.collection('generations').insertOne({
+        source: 'ai', model: 'deepseek-v3', usage_accounted: true, usage: {total_tokens: 150}, created_at: new Date()
+    });
+    const combined = (await admin1.call('/admin/overview')).tokens;
+    assert.equal(combined.total.total_tokens, 550);
+    assert.equal(combined.by_model[0].total_tokens, 550);
+    assert.equal(combined.by_model[0].generations, 2);
+    assert.equal(combined.by_model[0].calls, 4);
+    assert.equal(combined.by_model[0].with_usage, 3);
+    assert.equal(combined.missing_usage_count, 1);
+    assert.equal((await admin1.call('/admin/settings')).today_usage.global_tokens, 150);
+    await db.collection('generations').deleteOne({_id: insertedId});
+    assert.equal((await admin1.call('/admin/overview')).tokens.total.total_tokens, 550);
 
     // 2. Server-side user search & per-user quota override + reset
     const searchRes = await admin1.call('/admin/users?q=alice@example.test&type=email');

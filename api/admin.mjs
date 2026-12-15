@@ -116,8 +116,7 @@ export function registerAdmin(app, db, origin) {
             totalUsers,
             disabledUsers,
             records,
-            modelStats,
-            tokenWindowStats,
+            [tokenStats],
             newUsersDaily,
             storiesDaily,
             practicesDaily,
@@ -133,25 +132,37 @@ export function registerAdmin(app, db, origin) {
                 .sort({created_at: -1, _id: -1}).skip(offset).limit(pageSize + 1).toArray(),
             generations.aggregate([
                 {$match: {source: 'ai'}},
-                {
-                    $group: {
-                        _id: {$cond: [{$and: [{$eq: [{$type: '$model'}, 'string']}, {$ne: ['$model', '']}]}, '$model', '未记录模型']},
-                        raw_model: {$first: '$model'},
-                        generations: {$sum: 1},
-                        with_usage: {$sum: {$cond: [{$isNumber: '$usage.total_tokens'}, 1, 0]}},
-                        prompt_tokens: {$sum: {$ifNull: ['$usage.prompt_tokens', 0]}},
-                        completion_tokens: {$sum: {$ifNull: ['$usage.completion_tokens', 0]}},
-                        total_tokens: {$sum: {$ifNull: ['$usage.total_tokens', 0]}},
-                    }
-                },
-                {$sort: {generations: -1, _id: 1}},
-            ]).toArray(),
-            generations.aggregate([
-                {$match: {source: 'ai'}},
-                {
-                    $group: {
+                // Legacy stories carry their own usage. New stories count as stories
+                // only; their individual calls are already in the daily ledger.
+                {$project: {
+                    model: 1, created_at: 1, stories: {$literal: 1},
+                    calls: {$cond: ['$usage_accounted', 0, 1]},
+                    usage: {$cond: ['$usage_accounted', {}, '$usage']},
+                    reported: {$cond: [{$or: ['$usage_accounted', {$not: [{$isNumber: '$usage.total_tokens'}]}]}, 0, 1]}
+                }},
+                {$unionWith: {coll: 'daily_quotas', pipeline: [
+                    {$match: {usage_day: {$exists: true}}},
+                    {$project: {usage_day: 1, models: {$objectToArray: '$models'}}},
+                    {$unwind: '$models'},
+                    {$project: {
+                        model: '$models.v.model', created_at: '$usage_day', usage: '$models.v',
+                        calls: '$models.v.calls', reported: {$ifNull: ['$models.v.reported', 0]}
+                    }},
+                ]}},
+                {$facet: {
+                    models: [
+                        {$group: {
+                            _id: {$ifNull: ['$model', '未记录模型']},
+                            generations: {$sum: '$stories'}, calls: {$sum: '$calls'}, with_usage: {$sum: '$reported'},
+                            prompt_tokens: {$sum: '$usage.prompt_tokens'},
+                            completion_tokens: {$sum: '$usage.completion_tokens'},
+                            total_tokens: {$sum: '$usage.total_tokens'},
+                        }},
+                        {$sort: {generations: -1, _id: 1}},
+                    ],
+                    totals: [{$group: {
                         _id: null,
-                        missing_usage_count: {$sum: {$cond: [{$isNumber: '$usage.total_tokens'}, 0, 1]}},
+                        missing_usage_count: {$sum: {$subtract: ['$calls', '$reported']}},
                         total_prompt: {$sum: {$ifNull: ['$usage.prompt_tokens', 0]}},
                         total_completion: {$sum: {$ifNull: ['$usage.completion_tokens', 0]}},
                         total_all: {$sum: {$ifNull: ['$usage.total_tokens', 0]}},
@@ -161,8 +172,8 @@ export function registerAdmin(app, db, origin) {
                         today_prompt: {$sum: {$cond: [{$gte: ['$created_at', cutoffToday]}, {$ifNull: ['$usage.prompt_tokens', 0]}, 0]}},
                         today_completion: {$sum: {$cond: [{$gte: ['$created_at', cutoffToday]}, {$ifNull: ['$usage.completion_tokens', 0]}, 0]}},
                         today_all: {$sum: {$cond: [{$gte: ['$created_at', cutoffToday]}, {$ifNull: ['$usage.total_tokens', 0]}, 0]}},
-                    }
-                }
+                    }}]
+                }},
             ]).toArray(),
             users.aggregate([
                 {$match: {created_at: {$gte: cutoff30}}},
@@ -248,11 +259,12 @@ export function registerAdmin(app, db, origin) {
             ]).toArray(),
         ]);
 
+        const modelStats = tokenStats.models;
         const modelsHistory = modelStats
-            .filter(item => typeof item.raw_model === 'string' && item.raw_model !== '')
+            .filter(item => item.generations && item._id !== '未记录模型')
             .map(item => ({name: item._id, generations: item.generations}));
 
-        const tokenWin = tokenWindowStats[0] ?? {};
+        const tokenWin = tokenStats.totals[0] ?? {};
         const newUsersMap = new Map(newUsersDaily.map(item => [item._id, item.count]));
         const storiesMap = new Map(storiesDaily.map(item => [item._id, item]));
         const practicesMap = new Map(practicesDaily.map(item => [item._id, item]));
@@ -325,6 +337,7 @@ export function registerAdmin(app, db, origin) {
                 by_model: modelStats.map(item => ({
                     model: item._id,
                     generations: item.generations,
+                    calls: item.calls,
                     with_usage: item.with_usage,
                     prompt_tokens: item.prompt_tokens,
                     completion_tokens: item.completion_tokens,

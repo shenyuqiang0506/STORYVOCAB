@@ -2,7 +2,8 @@ import {ObjectId} from 'mongodb';
 import {isTargetWord, maxTargetWords, normalizeWord, readingSentences, scoreAnswers, wordCoverage} from '../shared/cloze.mjs';
 import {HttpError, badInput, text} from './errors.mjs';
 import {hash} from './maimemo.mjs';
-import {recordGlobalTokens, reserveDailyQuota} from './quotas.mjs';
+import {withQuota} from './quotas.mjs';
+import {addUsage, checkGeneration, requestModel} from './model-request.mjs';
 import {keepHistoryWrite} from './account-data.mjs';
 
 function cleanForms(rawForms, reservedKeys) {
@@ -194,26 +195,7 @@ export function generationAvailability() {
     return {mode: 'unavailable'};
 }
 
-async function requestModel(model, options, messages, request, timeout = 45_000) {
-    const {AI_API_KEY: key, AI_BASE_URL: base} = process.env;
-    let response;
-    try {
-        response = await request(`${base.replace(/\/$/, '')}/chat/completions`, {
-            method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeout),
-            headers: {Authorization: `Bearer ${key}`, 'Content-Type': 'application/json'},
-            body: JSON.stringify({model, ...options, response_format: {type: 'json_object'}, messages})
-        });
-    } catch {
-        throw new HttpError(502, 'model_unavailable', '暂时无法连接模型，请稍后重试。');
-    }
-    if (!response.ok) {
-        await response.body?.cancel().catch(() => {});
-        throw new HttpError(502, 'model_unavailable', '模型拒绝了本次请求，请稍后重试。');
-    }
-    return response;
-}
-
-export async function translateReadingParagraph(paragraph, reserve = async () => {}, request = fetch) {
+export async function translateReadingParagraph(paragraph, reserve = async () => {}, request = fetch, context = {}) {
     const sentences = readingSentences(paragraph);
     const missing = sentences.flatMap(({en, zh}, index) => zh ? [] : [{index, en}]);
     if (!missing.length) return sentences;
@@ -222,7 +204,7 @@ export async function translateReadingParagraph(paragraph, reserve = async () =>
         throw new HttpError(503, 'model_not_configured', '当前未配置 AI 译文服务。');
     }
     await reserve();
-    const response = await requestModel(process.env.AI_MODEL, {
+    const {choices} = await requestModel(process.env.AI_MODEL, {
         max_tokens: 4096,
         ...(generation.deep_thinking_model && {thinking: {type: 'disabled'}})
     }, [
@@ -233,9 +215,8 @@ export async function translateReadingParagraph(paragraph, reserve = async () =>
             'Return exactly one translation for each given index. Do not merge sentences, change indices or include extra items.'
         ].join(' ')},
         {role: 'user', content: JSON.stringify({context: paragraph.en, reference: paragraph.zh, sentences: missing})}
-    ], request);
+    ], request, context);
     try {
-        const {choices} = await response.json();
         const choice = choices?.[0];
         if (choice?.finish_reason === 'length') throw new Error('Truncated translation');
         const {translations} = JSON.parse(choice?.message?.content);
@@ -248,7 +229,7 @@ export async function translateReadingParagraph(paragraph, reserve = async () =>
     }
 }
 
-export async function generateStory(body, request = fetch, reserve = async () => {}) {
+export async function generateStory(body, request = fetch, reserve = async () => {}, context = {}) {
     const values = Array.isArray(body?.words) ? body.words.map(word => ({word})) : null;
     const targets = targetVocabulary(values);
     const words = targets.map(({word}) => word);
@@ -287,20 +268,22 @@ export async function generateStory(body, request = fetch, reserve = async () =>
     let correction;
     let missing = [];
     let incompleteStory;
+    let usage;
     for (let attempt = 0; attempt < 2; attempt++) {
         const requestedWords = incompleteStory ? missing : words;
         const prompt = incompleteStory ? supplementPrompt : [articlePrompt, paragraphTargets && groupedPrompt].filter(Boolean).join(' ');
-        const response = await requestModel(model, modelOptions, [
+        const result = await requestModel(model, modelOptions, [
             {role: 'system', content: `${prompt} ${outputPrompt}`},
             {role: 'user', content: JSON.stringify({
                 words: requestedWords, level, style, correction,
                 paragraph_targets: incompleteStory ? undefined : paragraphTargets
             })}
-        ], request, deep_thinking ? 90_000 : 45_000);
+        ], request, context, deep_thinking ? 90_000 : 45_000);
+        usage = addUsage(usage, result.usage);
+        checkGeneration(context.signal);
         let draft;
         let parsedStory;
         try {
-            const result = await response.json();
             const choice = result.choices?.[0];
             if (choice?.finish_reason === 'length') {
                 if (!incompleteStory) missing = [];
@@ -311,8 +294,6 @@ export async function generateStory(body, request = fetch, reserve = async () =>
             const requestedTargets = incompleteStory ? requestedWords.map(word => ({word})) : targets;
             parsedStory = modelStory(draft, requestedTargets);
             const story = assertCoverage(incompleteStory ? mergeSupplement(incompleteStory, parsedStory) : parsedStory);
-            const usage = result.usage && Object.fromEntries(['prompt_tokens', 'completion_tokens', 'total_tokens']
-                .filter(key => Number.isInteger(result.usage[key])).map(key => [key, result.usage[key]]));
             return {story, ...metadata, model, usage};
         } catch (error) {
             missing = error.details?.missing ?? (incompleteStory ? missing : []);
@@ -355,28 +336,95 @@ export async function ownStory(db, userId, id) {
     return result;
 }
 
-export function registerStories(app, db, authorize) {
+// Coalesced callers detach independently. Only the last disconnect cancels upstream work.
+async function observe(task, res) {
+    task.clients++;
+    const close = () => {
+        if (--task.clients === 0 && !task.saving && !res.writableFinished) task.controller.abort();
+    };
+    if (res.destroyed) close();
+    else res.once('close', close);
+    try {
+        return await task.promise;
+    } finally {
+        res.off('close', close);
+    }
+}
+
+function modelTask(work, timeout) {
+    const task = {controller: new AbortController(), clients: 0, saving: false};
+    const signal = AbortSignal.any([task.controller.signal, AbortSignal.timeout(timeout)]);
+    task.promise = work(task, signal);
+    return task;
+}
+
+export function registerStories(app, db, authorize, {request = fetch, deadline = 130_000} = {}) {
     const stories = db.collection('generations');
     const attempts = db.collection('practice_sessions');
     const translations = new Map();
+    const generations = new Map();
 
-    async function save(res, {user_id, history_version}, source, record) {
+    async function save({user_id, history_version}, source, record) {
         const created_at = new Date();
         const input_words = record.story.vocabulary.map(({word}) => word);
         const {insertedId} = await stories.insertOne({user_id, history_version, source, input_words, ...record, created_at});
         await keepHistoryWrite(db, user_id, history_version, 'generations', insertedId);
-        res.status(201).json({id: insertedId, source, story: record.story, created_at});
+        return {id: insertedId, source, story: record.story, created_at};
     }
 
     app.post('/api/stories/import', authorize, async (req, res) => {
-        await save(res, req.session, 'import', {story: importStory(req.body)});
+        res.status(201).json(await save(req.session, 'import', {story: importStory(req.body)}));
+    });
+
+    function generationKey(userId, id) {
+        if (typeof id !== 'string' || !/^[a-z0-9-]{8,80}$/i.test(id)) throw badInput('生成请求编号无效。');
+        return hash(JSON.stringify([userId, id]));
+    }
+
+    app.post('/api/generate/:id/cancel', authorize, async (req, res) => {
+        const key = generationKey(req.session.user_id, req.params.id);
+        const task = generations.get(key);
+        if (task && !task.saving) task.controller.abort();
+        res.json({cancelled: Boolean(task && !task.saving)});
     });
 
     app.post('/api/generate', authorize, async (req, res) => {
-        const userId = req.session.user_id;
-        const story = await generateStory(req.body, fetch, () => reserveDailyQuota(db, userId, 'generation'));
-        if (story.usage?.total_tokens) await recordGlobalTokens(db, story.usage.total_tokens);
-        await save(res, req.session, 'ai', story);
+        const {user_id} = req.session;
+        const {request_id, words, level, style, deep_thinking} = req.body ?? {};
+        const key = request_id === undefined ? null : generationKey(user_id, request_id);
+        const fingerprint = hash(JSON.stringify([words, level, style, deep_thinking]));
+        const conflict = () => new HttpError(409, 'generation_conflict', '该请求编号已用于其他生成内容。');
+        let task = key && generations.get(key);
+        if (task && task.fingerprint !== fingerprint) throw conflict();
+        if (!task) {
+            task = modelTask(async (current, signal) => {
+                if (key) {
+                    const saved = await stories.findOne({user_id, request_key: key});
+                    if (saved) {
+                        if (saved.request_hash !== fingerprint) throw conflict();
+                        return {id: saved._id, source: saved.source, story: saved.story, created_at: saved.created_at};
+                    }
+                }
+                checkGeneration(signal);
+                return withQuota(db, user_id, 'generation', async reserve => {
+                    const story = await generateStory(req.body, request, reserve, {db, signal});
+                    checkGeneration(signal);
+                    // This is the commit point. A late cancel must not undo a saved result.
+                    current.saving = true;
+                    return save(req.session, 'ai', {
+                        ...story, usage_accounted: true,
+                        ...(key && {request_key: key, request_hash: fingerprint})
+                    });
+                });
+            }, deadline);
+            if (key) {
+                task.fingerprint = fingerprint;
+                generations.set(key, task);
+                task.promise = task.promise.finally(() => generations.delete(key));
+            }
+        }
+        const result = await observe(task, res);
+        if (!res.destroyed) res.status(201).json(result);
     });
 
     app.get('/api/generations', authorize, async (req, res) => {
@@ -413,22 +461,26 @@ export function registerStories(app, db, authorize) {
         if (existing.every(({zh}) => zh)) return res.json({sentences: existing});
 
         const key = `${_id}:${index}`;
-        let pending = translations.get(key);
-        if (!pending) {
-            pending = translateReadingParagraph(paragraph, () => reserveDailyQuota(db, user_id, 'translation'))
-                .then(async sentences => {
-                    const field = `story.paragraphs.${index}.sentences`;
-                    const scope = {_id, user_id};
-                    const updated = await stories.updateOne({
-                        ...scope, [field]: paragraph.sentences ?? null
-                    }, {$set: {[field]: sentences}});
-                    if (updated.matchedCount) return sentences;
-                    const current = await ownStory(db, user_id, req.params.id);
-                    return readingSentences(current.story.paragraphs[index]);
-                }).finally(() => translations.delete(key));
-            translations.set(key, pending);
+        let task = translations.get(key);
+        if (!task) {
+            task = modelTask((current, signal) => withQuota(db, user_id, 'translation', async reserve => {
+                const sentences = await translateReadingParagraph(paragraph, reserve, request, {db, signal});
+                checkGeneration(signal);
+                current.saving = true;
+                const field = `story.paragraphs.${index}.sentences`;
+                const updated = await stories.updateOne({
+                    _id, user_id, [field]: paragraph.sentences ?? null
+                }, {$set: {[field]: sentences}});
+                if (!updated.matchedCount) {
+                    throw new HttpError(409, 'paragraph_changed', '段落已更新或删除，请刷新后查看译文。');
+                }
+                return sentences;
+            }), deadline);
+            task.promise = task.promise.finally(() => translations.delete(key));
+            translations.set(key, task);
         }
-        res.json({sentences: await pending});
+        const sentences = await observe(task, res);
+        if (!res.destroyed) res.json({sentences});
     });
 
     app.post('/api/generations/:id/delete', authorize, async (req, res) => {
