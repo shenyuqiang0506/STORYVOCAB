@@ -11,7 +11,7 @@ const clockFormat = new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai',
 const number = new Intl.NumberFormat('zh-CN');
 const chartColors = ['#216955', '#77b5a1', '#e3b768', '#64829c', '#aa8880', '#a5b685'];
 
-type AdminSession = {enabled: boolean; authenticated: boolean};
+type AdminSession = {enabled: boolean; enrolled: boolean; authenticated: boolean};
 type AdminOverview = {
     users: {
         total: number;
@@ -197,15 +197,16 @@ function Overview() {
 type AdminChallenge = {
     challenge: string;
     expires_in: number;
-    setup?: {qr: string; secret: string};
+    setup: {qr: string; secret: string};
 };
 
-function Login({onLogin}: {onLogin: () => void}) {
+function Login({enrolled, onLogin}: {enrolled: boolean; onLogin: () => void}) {
     const [visible, setVisible] = useState(false);
     const [pending, setPending] = useState<AdminChallenge | null>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const setup = pending?.setup;
+    const needsCode = enrolled || !!pending;
 
     useEffect(() => {
         if (!pending) return;
@@ -224,18 +225,22 @@ function Login({onLogin}: {onLogin: () => void}) {
         setBusy(true);
         setError('');
         try {
-            if (!pending) {
+            if (!needsCode) {
                 const result = await api<AdminChallenge>('/admin/challenge', {body: {access_key: fields.get('access_key')}});
                 setVisible(false);
                 setPending(result);
                 return;
             }
-            await api('/admin/login', {body: {challenge: pending.challenge, code: fields.get('code')}});
+            await api('/admin/login', {body: {challenge: pending?.challenge, code: fields.get('code')}});
             onLogin();
         } catch (error) {
-            if (error instanceof ApiError && (error.code === 'admin_challenge_expired' || error.code === 'admin_auth_rate')) {
+            if (error instanceof ApiError && (error.code === 'admin_already_enrolled' || error.code === 'admin_enrollment_required')) {
+                window.location.reload();
+                return;
+            }
+            if (pending && error instanceof ApiError && error.code === 'admin_challenge_expired') {
                 setPending(null);
-            } else if (pending) {
+            } else if (needsCode) {
                 form.reset();
                 form.querySelector('input')?.focus();
             }
@@ -254,10 +259,10 @@ function Login({onLogin}: {onLogin: () => void}) {
                 <path d="M0 84Q116 74 208 117T440 74V150H0Z" fill="#235d50"/>
                 <path d="M0 128C190 108 253 174 440 91V150H0Z" fill="#174639"/>
             </svg>
-            <h1>{setup ? '绑定验证器' : pending ? '二次验证' : '管理员登录'}</h1>
+            <h1>{enrolled ? '管理员登录' : '绑定验证器'}</h1>
         </div>
         <div className="admin-fields">
-            {pending ? <>
+            {needsCode ? <>
                 {setup ? <div className="admin-enroll">
                     <p>打开 Google Authenticator，点「+」扫描二维码，再输入应用显示的验证码。</p>
                     <img src={setup.qr} alt="Google Authenticator 绑定二维码" width="216" height="216"/>
@@ -285,12 +290,13 @@ function Login({onLogin}: {onLogin: () => void}) {
             </>}
             {error && <p id="admin-error" className="error" role="alert">{error}</p>}
             <button className="admin-submit" type="submit" disabled={busy}>
-                {busy ? '正在验证…' : setup ? '确认绑定并登录' : pending ? '验证并登录' : '下一步'}<Icon name="arrow"/>
+                {busy ? '正在验证…' : setup ? '确认绑定并登录' : enrolled ? '验证并登录' : '下一步'}<Icon name="arrow"/>
             </button>
             {pending ? <div className="admin-restart">
                 <button type="button" disabled={busy} onClick={() => { setPending(null); setError(''); }}>返回上一步</button>
                 <span>请在 5 分钟内完成验证</span>
-            </div> : <p>下一步需要使用 Google Authenticator</p>}
+            </div> : enrolled ? <p>验证码只能使用一次，刚退出时请等待新码。</p>
+                : <p>首次绑定 Google Authenticator 需要管理员密钥。</p>}
         </div>
     </form>;
 }
@@ -314,7 +320,7 @@ export function Admin() {
         setBusy(true);
         try {
             await api('/admin/logout', {body: {}});
-            setSession({enabled: true, authenticated: false});
+            setSession({enabled: true, enrolled: true, authenticated: false});
         } catch (error) {
             setError(message(error));
         } finally {
@@ -337,7 +343,7 @@ export function Admin() {
             {error && <p className="error" role="alert">{error}</p>}
             <Overview/>
         </main> : <main className="admin-auth">
-            {session?.enabled ? <Login onLogin={() => setSession({enabled: true, authenticated: true})}/> :
+            {session?.enabled ? <Login enrolled={session.enrolled} onLogin={() => setSession({...session, enrolled: true, authenticated: true})}/> :
                 session ? <p className="empty">管理后台尚未启用。</p> :
                     error ? <p className="error" role="alert">{error} <a href="/admin">重新连接</a></p> :
                         <p role="status">正在检查管理员会话…</p>}

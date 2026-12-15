@@ -1,5 +1,5 @@
 import {randomBytes, timingSafeEqual} from 'node:crypto';
-import {adminTotp, limitAdminAttempts} from './admin-totp.mjs';
+import {adminTotp, alreadyEnrolled, limitAdminAttempts} from './admin-totp.mjs';
 import {cookie} from './auth.mjs';
 import {HttpError, badInput} from './errors.mjs';
 import {hash} from './maimemo.mjs';
@@ -25,23 +25,25 @@ export function registerAdmin(app, db, origin) {
         return enabled && value ? sessionId(value) : null;
     }
 
-    async function authenticated(req) {
+    const source = req => (origin.protocol === 'https:' && req.get('X-Real-IP')) || req.ip;
+
+    async function adminSession(req) {
+        const version = enabled && await totp.activeVersion();
         const id = requestSessionId(req);
-        if (!id) return false;
-        const session = await sessions.findOne({_id: id, expires_at: {$gt: new Date()}});
-        return Boolean(session?.factor_version && await db.collection('admin_totp').findOne({
-            _id: 'admin', version: session.factor_version, cipher: {$exists: true}
+        const authenticated = Boolean(id && version && await sessions.findOne({
+            _id: id, factor_version: version, expires_at: {$gt: new Date()}
         }, {projection: {_id: 1}}));
+        return {enabled, enrolled: Boolean(version), authenticated};
     }
 
     app.get('/api/admin/session', async (req, res) => {
-        res.json({enabled, authenticated: await authenticated(req)});
+        res.json(await adminSession(req));
     });
 
     app.post('/api/admin/challenge', async (req, res) => {
         if (!enabled) throw new HttpError(503, 'admin_disabled', '管理后台尚未启用。');
-        const source = (origin.protocol === 'https:' && req.get('X-Real-IP')) || req.ip;
-        await limitAdminAttempts(db, `admin-key:${source}`, 15);
+        if (await totp.activeVersion()) throw alreadyEnrolled();
+        await limitAdminAttempts(db, `admin-key:${source(req)}`, 15);
         const supplied = req.body?.access_key;
         if (typeof supplied !== 'string' || !keyPattern.test(supplied) ||
             !timingSafeEqual(Buffer.from(supplied, 'hex'), Buffer.from(accessKey, 'hex'))) {
@@ -52,7 +54,7 @@ export function registerAdmin(app, db, origin) {
 
     app.post('/api/admin/login', async (req, res) => {
         if (!enabled) throw new HttpError(503, 'admin_disabled', '管理后台尚未启用。');
-        const factor_version = await totp.verify(req.body ?? {});
+        const factor_version = await totp.verify(req.body ?? {}, source(req));
         const previous = requestSessionId(req);
         const value = randomBytes(32).toString('base64url');
         await sessions.insertOne({_id: sessionId(value), factor_version, expires_at: new Date(Date.now() + sessionAge)});
@@ -69,7 +71,7 @@ export function registerAdmin(app, db, origin) {
     });
 
     app.get('/api/admin/overview', async (req, res) => {
-        if (!await authenticated(req)) {
+        if (!(await adminSession(req)).authenticated) {
             throw new HttpError(401, 'admin_required', '请登录管理后台。');
         }
         const page = Number(req.query.page ?? 1);

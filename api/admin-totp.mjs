@@ -7,6 +7,7 @@ import {hash} from './maimemo.mjs';
 
 const lifetime = 5 * 60 * 1000;
 const period = 30;
+export const alreadyEnrolled = () => new HttpError(409, 'admin_already_enrolled', '已绑定验证器，请刷新页面后使用动态码登录。');
 const expired = () => new HttpError(401, 'admin_challenge_expired', '验证已失效，请重新输入管理员密钥。');
 const invalid = () => new HttpError(401, 'admin_code_invalid', '验证码无效或已使用，请输入新的 6 位验证码。');
 
@@ -25,44 +26,52 @@ export function adminTotp(db, accessKey, hostname) {
     const challenges = db.collection('admin_challenges');
     const challengeId = value => hash(`admin-challenge:${accessKey}:${value}`);
 
+    async function activeVersion() {
+        const factor = await factors.findOne({_id: 'admin', cipher: {$exists: true}}, {projection: {version: 1}});
+        return factor?.version;
+    }
+
     async function begin() {
         const {version, cipher} = await factors.findOneAndUpdate(
             {_id: 'admin'}, {$setOnInsert: {version: randomUUID()}}, {upsert: true, returnDocument: 'after'}
         );
+        if (cipher !== undefined) throw alreadyEnrolled();
+        // Each pending enrollment has its own seed. Only a verified one can become active.
+        const totp = new TOTP({
+            issuer: 'StoryVocab', label: `admin@${hostname}`, secret: new Secret({size: 20}),
+            algorithm: 'SHA1', digits: 6, period,
+        });
+        const secret = totp.secret.base32;
+        const qr = await QRCode.toDataURL(totp.toString(), {width: 288, margin: 4});
         const challenge = randomBytes(32).toString('base64url');
-        const record = {_id: challengeId(challenge), version, expires_at: new Date(Date.now() + lifetime), attempts: 0};
-        let setup;
-        if (cipher === undefined) {
-            // Each pending enrollment has its own seed. Only a verified one can become active.
-            const totp = new TOTP({
-                issuer: 'StoryVocab', label: `admin@${hostname}`, secret: new Secret({size: 20}),
-                algorithm: 'SHA1', digits: 6, period,
-            });
-            const secret = totp.secret.base32;
-            record.pending_cipher = encryptToken(secret, `admin-totp:${version}`);
-            const qr = await QRCode.toDataURL(totp.toString(), {width: 288, margin: 4});
-            setup = {secret, qr};
-        }
-        await challenges.insertOne(record);
-        return {challenge, setup, expires_in: lifetime / 1000};
+        await challenges.insertOne({
+            _id: challengeId(challenge), version, expires_at: new Date(Date.now() + lifetime), attempts: 0,
+            pending_cipher: encryptToken(secret, `admin-totp:${version}`),
+        });
+        return {challenge, setup: {secret, qr}, expires_in: lifetime / 1000};
     }
 
-    async function verify({challenge, code} = {}) {
-        if (typeof challenge !== 'string' || !/^[\w-]{43}$/.test(challenge)) throw expired();
-        const _id = challengeId(challenge);
-        const pending = await challenges.findOneAndUpdate(
-            {_id, expires_at: {$gt: new Date()}, attempts: {$lt: 5}}, {$inc: {attempts: 1}},
-            {returnDocument: 'after'}
-        );
-        if (!pending) throw expired();
-        // The second-factor budget is shared across challenges, even from different clients.
-        await limitAdminAttempts(db, 'admin-otp', 10);
+    async function verify({challenge, code}, source) {
+        const factor = await factors.findOne({_id: 'admin'});
+        let pending;
+        if (challenge !== undefined) {
+            if (factor?.cipher !== undefined) throw alreadyEnrolled();
+            if (!factor || typeof challenge !== 'string' || !/^[\w-]{43}$/.test(challenge)) throw expired();
+            pending = await challenges.findOneAndUpdate(
+                {_id: challengeId(challenge), version: factor.version, pending_cipher: {$exists: true},
+                    expires_at: {$gt: new Date()}, attempts: {$lt: 5}},
+                {$inc: {attempts: 1}}, {returnDocument: 'after'}
+            );
+            if (!pending) throw expired();
+        } else if (!factor?.cipher) {
+            throw new HttpError(401, 'admin_enrollment_required', '请刷新页面并先绑定验证器。');
+        }
         if (typeof code !== 'string' || !/^\d{6}$/.test(code)) throw invalid();
-
-        const {version, pending_cipher} = pending;
-        const factor = await factors.findOne({_id: 'admin', version});
-        if (!factor || Boolean(pending_cipher) !== (factor.cipher === undefined)) throw expired();
-        const cipher = pending_cipher ?? factor.cipher;
+        // Bound logins are public. Limit each source and share a second budget across all sources.
+        if (!pending) await limitAdminAttempts(db, `admin-otp:${source}`, 6);
+        await limitAdminAttempts(db, 'admin-otp', 10);
+        const {version} = factor;
+        const cipher = pending ? pending.pending_cipher : factor.cipher;
         let secret;
         try {
             secret = decryptToken(cipher, `admin-totp:${version}`);
@@ -76,16 +85,18 @@ export function adminTotp(db, accessKey, hostname) {
         const counter = TOTP.counter({timestamp, period}) + delta;
         if (counter <= factor.counter) throw invalid();
 
-        const consumed = await challenges.deleteOne({_id, expires_at: {$gt: new Date()}});
-        if (!consumed.deletedCount) throw expired();
+        if (pending) {
+            const consumed = await challenges.deleteOne({_id: pending._id, expires_at: {$gt: new Date()}});
+            if (!consumed.deletedCount) throw expired();
+        }
         // Compare and set in MongoDB so two browsers cannot enroll twice or reuse a time step.
-        const result = pending_cipher
+        const result = pending
             ? await factors.updateOne({_id: 'admin', version, cipher: {$exists: false}},
                 {$set: {cipher, counter, enrolled_at: new Date()}})
             : await factors.updateOne({_id: 'admin', version, counter: {$lt: counter}}, {$set: {counter}});
-        if (!result.modifiedCount) throw expired();
+        if (!result.modifiedCount) throw pending ? expired() : invalid();
         return version;
     }
 
-    return {begin, verify};
+    return {activeVersion, begin, verify};
 }
