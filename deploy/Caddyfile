@@ -28,3 +28,6 @@
 		header_up X-Real-IP {remote_host}
 	}
 }
+
+# 同机其他站点的配置保存在网关持久卷中，独立于词境的发布版本。
+import /data/sites/*.caddy
