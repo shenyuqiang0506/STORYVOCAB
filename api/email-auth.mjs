@@ -20,7 +20,7 @@ function credentials(body, creating) {
     return {email, password};
 }
 
-export function registerEmailAuth(app, db, origin, {current, setSession, newAccountId}) {
+export function registerEmailAuth(app, db, origin, {current, legacyHistory, setSession, newAccountId}) {
     const users = db.collection('users');
     const limits = db.collection('email_auth_rates');
 
@@ -46,18 +46,19 @@ export function registerEmailAuth(app, db, origin, {current, setSession, newAcco
         await limit(req, email, 'register');
         const session = await current(req);
         if (session?.email) throw new HttpError(409, 'email_session_active', '当前已登录邮箱账号。');
-        if (req.body.keep_history === true && !session) {
-            throw new HttpError(401, 'legacy_session_required', '旧会话已失效。请用原方式进入后再绑定邮箱。');
+        const history = req.body.keep_history === true ? session ?? await legacyHistory(req) : null;
+        if (req.body.keep_history === true && !history) {
+            throw new HttpError(401, 'legacy_session_required', '旧记录凭据已失效。请刷新页面后重试。');
         }
 
         const salt = randomBytes(16);
         const key = await deriveKey(password, salt, 32, scryptOptions);
-        const userId = req.body.keep_history === true ? session.user_id : newAccountId();
+        const userId = history?.user_id ?? newAccountId();
         const account = {email, password_salt: salt.toString('hex'), password_hash: key.toString('hex')};
         try {
-            if (req.body.keep_history === true) {
+            if (history) {
                 const claimed = await users.updateOne({_id: userId, email: {$exists: false}}, {
-                    $set: {...account, maimemo_mode: session.mode === 'guest' ? null : session.mode}
+                    $set: {...account, maimemo_mode: history.mode}
                 });
                 if (!claimed.modifiedCount) {
                     throw new HttpError(409, 'history_already_linked', '此历史已绑定邮箱，请使用邮箱登录。');

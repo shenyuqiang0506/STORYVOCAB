@@ -14,7 +14,9 @@ function authError() {
     return authErrors.get(code ?? '');
 }
 
-function EmailForm({intent, next}: { intent: 'login' | 'register' | 'upgrade'; next: string }) {
+function EmailForm({intent, next, canKeepHistory}: {
+    intent: 'login' | 'register' | 'upgrade'; next: string; canKeepHistory?: boolean
+}) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const registering = intent !== 'login';
@@ -26,7 +28,7 @@ function EmailForm({intent, next}: { intent: 'login' | 'register' | 'upgrade'; n
         setBusy(true);
         try {
             await api(registering ? '/auth/email/register' : '/auth/email/login', {
-                body: {email: fields.get('email'), password: fields.get('password'), keep_history: intent === 'upgrade'}
+                body: {email: fields.get('email'), password: fields.get('password'), keep_history: intent === 'upgrade' || fields.has('keep_history')}
             });
             window.location.assign(next);
         } catch (error) {
@@ -40,6 +42,9 @@ function EmailForm({intent, next}: { intent: 'login' | 'register' | 'upgrade'; n
         <label>密码<input name="password" type="password" autoComplete={registering ? 'new-password' : 'current-password'}
                         minLength={registering ? 12 : undefined} maxLength={128} required/></label>
         {registering && <p className="muted small">密码至少 12 个字符。</p>}
+        {intent === 'register' && canKeepHistory && <label className="check-row">
+            <input type="checkbox" name="keep_history"/>将此浏览器原有的练习记录保留到新账号
+        </label>}
         <button className="button primary" type="submit" disabled={busy}>
             {busy ? '请稍候…' : intent === 'upgrade' ? '绑定邮箱并保留历史' : registering ? '注册' : '登录'}
         </button>
@@ -83,25 +88,6 @@ function TokenForm({legacy, connected, envToken, next}: {
 
 export function Login({session, next}: { session: Session; next: string }) {
     const [registering, setRegistering] = useState(false);
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState('');
-
-    async function guest() {
-        if (session.mode) {
-            window.location.assign(next);
-            return;
-        }
-        setBusy(true);
-        setError('');
-        try {
-            await api('/auth/guest', {body: {}});
-            window.location.assign(next);
-        } catch (error) {
-            setError(message(error));
-            setBusy(false);
-        }
-    }
-
     const intent = registering ? session.mode ? 'upgrade' : 'register' : 'login';
 
     return <div className="login-layout">
@@ -119,23 +105,20 @@ export function Login({session, next}: { session: Session; next: string }) {
                 </button>
             </div>
             {intent === 'upgrade' && <p>绑定新邮箱后，当前账号的学习历史会随邮箱账号保留。</p>}
-            {intent === 'register' && session.can_resume_guest &&
-                <p className="muted small">要保留此浏览器的访客历史，请先点「继续访客练习」，再绑定邮箱。</p>}
-            <EmailForm key={intent} intent={intent} next={intent === 'login' ? next : '/account'}/>
+            <EmailForm key={intent} intent={intent} canKeepHistory={session.can_keep_history}
+                       next={intent === 'login' ? next : '/account'}/>
             {!session.mode && <details>
                 <summary>找回旧账号的学习历史</summary>
                 <div className="form-stack inset">
                     <p className="muted small">用原来的登录方式进入，再到「绑定邮箱」保留旧记录。请在注册新账号前完成这一步。</p>
                     <TokenForm legacy next="/account"/>
-                    <a className="button subtle" href="/api/auth/maimemo/start">
-                        {session.auth_mode === 'oidc' ? '用墨墨授权进入旧账号' : '使用墨墨登录（模拟）'}
-                    </a>
+                    {session.auth_mode === 'oidc' && <a className="button subtle" href="/api/auth/maimemo/start">
+                        用墨墨授权进入旧账号
+                    </a>}
                 </div>
             </details>}
-            <button className="text-button" type="button" disabled={busy} onClick={() => void guest()}>
-                {session.mode ? '继续学习' : session.can_resume_guest ? '继续访客练习' : '以访客身份练习'}
-            </button>
-            {(error || authError()) && <p className="error" role="alert">{error || authError()}</p>}
+            {session.mode && <a className="text-button" href={next}>继续学习</a>}
+            {authError() && <p className="error" role="alert">{authError()}</p>}
         </section>
     </div>;
 }

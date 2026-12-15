@@ -6,7 +6,6 @@ import {beginOidc, finishOidc, oidcEnabled} from './oidc.mjs';
 import {generationAvailability} from './stories.mjs';
 
 const sessionAge = 30 * 24 * 60 * 60 * 1000;
-const guestBrowserAge = 365 * 24 * 60 * 60 * 1000;
 const stateAge = 5 * 60 * 1000;
 const secret = () => randomBytes(32).toString('base64url');
 
@@ -68,7 +67,6 @@ export function registerAuth(app, db, origin) {
     const browserCookie = `${cookiePrefix}_browser`;
     const guestCookie = `${cookiePrefix}_guest`;
     const sessions = db.collection('sessions');
-    const guestBrowsers = db.collection('guest_browsers');
     const transactions = db.collection('auth_transactions');
     const users = db.collection('users');
     const options = {httpOnly: true, sameSite: 'lax', secure: origin.protocol === 'https:', path: '/'};
@@ -79,38 +77,40 @@ export function registerAuth(app, db, origin) {
         const value = cookie(req, sessionCookie);
         if (!value) return null;
         const session = await sessions.findOne({_id: hash(value), expires_at: {$gt: new Date()}});
-        if (!session) return null;
+        if (!session || !['email', 'token', 'oidc'].includes(session.mode)) return null;
         const user = await users.findOne({_id: session.user_id}, {projection: {
             email: 1, maimemo_mode: 1, history_version: 1, maimemo_revision: 1, markji_revision: 1,
             markji_token_cipher: 1, markji_disconnected: 1
         }});
         const email = user?.email ?? null;
-        if (Boolean(email) !== (session.mode === 'email')) return null;
+        if (!user || Boolean(email) !== (session.mode === 'email')) return null;
         return {
-            ...session, email, login_mode: session.mode,
+            ...session, email,
             history_version: user?.history_version ?? 0,
             maimemo_revision: user?.maimemo_revision,
             markji_revision: user?.markji_revision,
             has_markji_token: Boolean(user?.markji_token_cipher),
             markji_disconnected: Boolean(user?.markji_disconnected),
-            mode: email ? user.maimemo_mode ?? 'guest' : session.mode
+            mode: email ? user.maimemo_mode ?? 'email' : session.mode
         };
     }
 
-    async function rememberedGuest(req) {
-        const value = cookie(req, guestCookie);
-        const record = value && await guestBrowsers.findOne({_id: hash(value), expires_at: {$gt: new Date()}});
-        if (!record) return null;
-        const claimed = await users.findOne({_id: record.user_id, email: {$exists: true}}, {projection: {_id: 1}});
-        return claimed ? null : {value, userId: record.user_id};
-    }
-
-    async function rememberGuest(res, userId, previous) {
-        const value = previous?.userId === userId ? previous.value : secret();
-        await guestBrowsers.updateOne({_id: hash(value)}, {
-            $set: {user_id: userId, expires_at: new Date(Date.now() + guestBrowserAge)}
-        }, {upsert: true});
-        res.cookie(guestCookie, value, {...options, maxAge: guestBrowserAge});
+    // Old browser credentials can only attach history during email registration.
+    // They never authorize a request or create a new anonymous session.
+    async function legacyHistory(req) {
+        const value = cookie(req, sessionCookie);
+        const previous = value && await sessions.findOne({
+            _id: hash(value), mode: {$in: ['guest', 'fixture']}, expires_at: {$gt: new Date()}
+        });
+        const remembered = cookie(req, guestCookie);
+        const record = !previous && remembered && await db.collection('guest_browsers').findOne({
+            _id: hash(remembered), expires_at: {$gt: new Date()}
+        });
+        const browser = cookie(req, browserCookie);
+        const user_id = previous?.user_id ?? record?.user_id ?? (browser && `fixture:${hash(browser)}`);
+        if (!user_id) return null;
+        const user = await users.findOne({_id: user_id, email: {$exists: false}}, {projection: {_id: 1}});
+        return user ? {user_id, mode: user_id.startsWith('fixture:') ? 'fixture' : null} : null;
     }
 
     async function setSession(req, res, userId, mode) {
@@ -129,22 +129,20 @@ export function registerAuth(app, db, origin) {
 
     async function authorize(req, _res, next) {
         const session = await current(req);
-        if (!session) throw new HttpError(401, 'session_required', '请先登录或进入访客模式。');
+        if (!session) throw new HttpError(401, 'session_required', '请先登录。');
         req.session = session;
         next();
     }
 
-    registerEmailAuth(app, db, origin, {current, setSession, newAccountId: () => `email:${secret()}`});
+    registerEmailAuth(app, db, origin, {current, legacyHistory, setSession, newAccountId: () => `email:${secret()}`});
 
     app.get('/api/auth/session', async (req, res) => {
         const session = await current(req);
-        const guest = !session || session.login_mode === 'guest' ? await rememberedGuest(req) : null;
-        if (session?.login_mode === 'guest') await rememberGuest(res, session.user_id, guest);
         const canAuthorize = session?.mode === 'token' || session?.mode === 'oidc';
         res.json({
             mode: session?.mode ?? null,
             email: session?.email ?? null,
-            can_resume_guest: !session && Boolean(guest),
+            can_keep_history: !session && Boolean(await legacyHistory(req)),
             auth_mode: oidcEnabled() ? 'oidc' : 'fixture',
             token_page: tokenPage,
             env_token: Boolean(localToken),
@@ -155,23 +153,13 @@ export function registerAuth(app, db, origin) {
         });
     });
 
-    app.post('/api/auth/guest', async (req, res) => {
-        const session = await current(req);
-        if (!session || session.login_mode === 'guest') {
-            const previous = await rememberedGuest(req);
-            const userId = session?.user_id ?? previous?.userId ?? `guest:${secret()}`;
-            if (!session) await setSession(req, res, userId, 'guest');
-            await rememberGuest(res, userId, previous);
-        }
-        res.json({ok: true});
-    });
-
     app.get('/api/auth/maimemo/start', async (req, res) => {
         const session = await current(req);
         const browser = cookie(req, browserCookie) ?? secret();
         const state = secret();
         const mode = oidcEnabled() ? 'oidc' : 'fixture';
-        if (mode === 'fixture' && session?.email && ['token', 'oidc'].includes(session.mode)) {
+        if (mode === 'fixture' && !session?.email) return res.redirect('/login?auth=email_required');
+        if (mode === 'fixture' && ['token', 'oidc'].includes(session.mode)) {
             return res.redirect('/account');
         }
         let redirect = `/login/mock?state=${state}`;
@@ -248,19 +236,13 @@ export function registerAuth(app, db, origin) {
                 return res.redirect(`${returnTo}?auth=exchange`);
             }
         } else {
+            if (!accountId) return res.redirect('/login?auth=email_required');
             if (code !== 'fixture') return res.redirect(`${returnTo}?auth=exchange`);
-            if (accountId) {
-                await users.updateOne({
-                    _id: accountId, maimemo_mode: {$nin: ['token', 'oidc']}, maimemo_revision: transaction.maimemo_revision ?? null
-                }, {
-                    $set: {maimemo_mode: 'fixture'}
-                });
-            } else {
-                const userId = `fixture:${hash(browser)}`;
-                const claimed = await users.findOne({_id: userId, email: {$exists: true}}, {projection: {_id: 1}});
-                if (claimed) return res.redirect('/login?auth=email_required');
-                await setSession(req, res, userId, 'fixture');
-            }
+            await users.updateOne({
+                _id: accountId, maimemo_mode: {$nin: ['token', 'oidc']}, maimemo_revision: transaction.maimemo_revision ?? null
+            }, {
+                $set: {maimemo_mode: 'fixture'}
+            });
         }
         res.redirect('/study/today');
     });
@@ -296,10 +278,6 @@ export function registerAuth(app, db, origin) {
     });
 
     app.post('/api/auth/logout', async (req, res) => {
-        const currentSession = await current(req);
-        if (currentSession?.login_mode === 'guest') {
-            await rememberGuest(res, currentSession.user_id, await rememberedGuest(req));
-        }
         const session = cookie(req, sessionCookie);
         if (session) await sessions.deleteOne({_id: hash(session)});
         res.clearCookie(sessionCookie, options);

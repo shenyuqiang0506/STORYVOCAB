@@ -15,8 +15,8 @@ const originalToken = 'test-momo-original';
 const replacementToken = 'test-momo-replacement';
 const password = 'integration-password';
 
-function browser() {
-    const cookies = new Map();
+function browser(initial = {}) {
+    const cookies = new Map(Object.entries(initial).map(([name, value]) => [name, `${name}=${value}`]));
     return {
         async request(path, {body, status = 200} = {}) {
             const response = await fetch(`${origin}/api${path}`, {
@@ -121,6 +121,7 @@ test('email accounts keep legacy history and isolate it after replacing a Maimem
             MONGODB_URI: uri.toString(),
             PUBLIC_ORIGIN: origin,
             SESSION_COOKIE_PREFIX: 'sv_email_test',
+            MAIMEMO_OIDC_CLIENT_ID: '',
             TOKEN_ENCRYPTION_KEY: encryptionKey,
             MARKJI_WRITE_ENABLED: 'true',
             MARKJI_GRAMMAR_VERSION: '3',
@@ -180,14 +181,14 @@ test('email accounts keep legacy history and isolate it after replacing a Maimem
     const other = browser();
     await other.request('/auth/email/register', {status: 409, body: {email, password}});
     await other.request('/auth/email/register', {status: 201, body: {email: 'other@example.test', password}});
-    assert.equal((await other.request('/auth/session')).mode, 'guest');
+    assert.equal((await other.request('/auth/session')).mode, 'email');
     assert.deepEqual((await other.request('/generations')).items, []);
     await other.request(practice, {status: 404});
 
     await current.request('/cards/connect', {body: {token: 'integration-markji-token'}});
     await current.request('/account/disconnect', {body: {service: 'maimemo'}});
     assert.equal((await current.request('/auth/session')).email, email);
-    assert.equal((await current.request('/auth/session')).mode, 'guest');
+    assert.equal((await current.request('/auth/session')).mode, 'email');
     assert.equal((await current.request('/cards/targets')).items[0].id, 'mkjd_.test');
     assert.equal((await current.request('/cards/targets?deck=mkjd_.test')).items[0].id, 'mkjh_.chapter');
     await current.request('/study/sync', {status: 401, body: {}});
@@ -285,17 +286,47 @@ test('email accounts keep legacy history and isolate it after replacing a Maimem
     await current.request('/generate', {status: 429, body: {words: ['art', 'recall']}});
     assert.equal((await current.request('/study/sync', {body: {}})).items[0].spelling, 'replacement');
 
-    const guest = browser();
-    await guest.request('/auth/guest', {body: {}});
-    const guestStory = await guest.request('/stories/import', {status: 201, body: {
-        en_paragraphs: ['Art can recall a place.'], vocabulary: [{word: 'art'}, {word: 'recall'}]
+    const anonymous = browser();
+    await anonymous.request('/auth/guest', {status: 404, body: {}});
+    const loggedOut = await anonymous.request('/auth/session');
+    assert.equal(loggedOut.mode, null);
+    assert.equal(loggedOut.can_keep_history, false);
+    assert.equal('can_resume_guest' in loggedOut, false);
+    await anonymous.request('/generations', {status: 401});
+    await anonymous.request('/stories/import', {status: 401, body: {}});
+    await anonymous.request('/auth/email/register', {status: 401, body: {
+        email: 'no-history@example.test', password, keep_history: true
     }});
-    await guest.request('/auth/email/register', {status: 201, body: {
+    const mock = await fetch(origin + '/api/auth/maimemo/start', {redirect: 'manual'});
+    assert.equal(mock.headers.get('location'), '/login?auth=email_required');
+
+    const guestId = 'guest:' + randomUUID();
+    const oldCookie = randomBytes(32).toString('base64url');
+    const remembered = randomBytes(32).toString('base64url');
+    const expires_at = new Date(Date.now() + 60_000);
+    await db.collection('users').insertOne({_id: guestId, created_at: new Date()});
+    await db.collection('sessions').insertOne({_id: hash(oldCookie), user_id: guestId, mode: 'guest', expires_at});
+    await db.collection('guest_browsers').insertOne({_id: hash(remembered), user_id: guestId, expires_at});
+    await db.collection('generations').insertOne({user_id: guestId, story: {title: 'Saved story'}, created_at: new Date()});
+    const previous = browser({sv_email_test_session: oldCookie});
+    const returning = browser({sv_email_test_guest: remembered});
+    for (const visitor of [previous, returning]) {
+        const state = await visitor.request('/auth/session');
+        assert.equal(state.mode, null);
+        assert.equal(state.can_keep_history, true);
+        await visitor.request('/generations', {status: 401});
+        await visitor.request('/auth/guest', {status: 404, body: {}});
+    }
+    await returning.request('/auth/email/register', {status: 201, body: {
         email: 'previous-guest@example.test', password, keep_history: true
     }});
-    assert.equal((await guest.request('/generations')).items[0].id, guestStory.id);
-    await guest.request('/auth/logout', {body: {}});
-    assert.equal((await guest.request('/auth/session')).can_resume_guest, false);
-    await guest.request('/auth/guest', {body: {}});
-    assert.deepEqual((await guest.request('/generations')).items, []);
+    assert.equal((await returning.request('/auth/session')).mode, 'email');
+    assert.equal((await returning.request('/generations')).items[0].title, 'Saved story');
+    assert.equal((await returning.request('/study/today')).status, 'disconnected');
+    await previous.request('/generations', {status: 401});
+    await returning.request('/auth/logout', {body: {}});
+    assert.equal((await returning.request('/auth/session')).can_keep_history, false);
+    assert.equal((await previous.request('/auth/session')).can_keep_history, false);
+    await returning.request('/auth/email/login', {body: {email: 'previous-guest@example.test', password}});
+    assert.equal((await returning.request('/generations')).items[0].title, 'Saved story');
 });

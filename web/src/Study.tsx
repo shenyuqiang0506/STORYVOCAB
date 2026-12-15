@@ -20,7 +20,7 @@ const splitParagraphs = (value: string) => value.trim() ? value.trim().split(/\r
 const reviewOrder = new Map([['FORGET', 0], ['VAGUE', 1]]);
 
 export function Study({session}: { session: Session }) {
-    const connected = session.mode !== 'guest' && session.mode !== null;
+    const connected = session.mode !== 'email' && session.mode !== null;
     const {generation} = session;
     const sample = generation.mode === 'fixture' ? generation.sample_words : null;
     const deepThinkingModel = generation.mode === 'compatible' ? generation.deep_thinking_model : null;

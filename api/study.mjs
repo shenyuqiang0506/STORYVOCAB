@@ -41,7 +41,7 @@ export function createStudyService(db) {
     }
 
     function sync(userId, mode, token, historyVersion = 0) {
-        if (mode === 'guest') throw new HttpError(401, 'maimemo_required', '请先连接墨墨，或手动添加目标词。');
+        if (mode === 'email') throw new HttpError(401, 'maimemo_required', '请先连接墨墨，或手动添加目标词。');
         const key = JSON.stringify([mode, token ? hash(token) : null, historyVersion]);
         const previous = inFlight.get(userId);
         if (previous?.key === key) return previous.task;
@@ -74,7 +74,7 @@ export function createStudyService(db) {
             }
         });
         const failed = failures.get(userId);
-        const status = mode === 'guest' ? 'disconnected' : failed?.date === date ? 'error' : snapshot ? 'ready' : 'idle';
+        const status = mode === 'email' ? 'disconnected' : failed?.date === date ? 'error' : snapshot ? 'ready' : 'idle';
         return {
             study_date: date, items: [], synced_at: null, possibly_incomplete: false, ...snapshot,
             status, error: status === 'error' ? failed.message : undefined

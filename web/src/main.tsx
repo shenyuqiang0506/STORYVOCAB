@@ -9,7 +9,7 @@ import './styles.css';
 
 const path = window.location.pathname;
 const query = new URLSearchParams(window.location.search);
-const modeNames = {guest: '本地访客', fixture: '模拟墨墨', token: '已连接墨墨', oidc: '已连接墨墨'};
+const modeNames = {email: '邮箱账号', fixture: '模拟墨墨', token: '已连接墨墨', oidc: '已连接墨墨'};
 
 function Shell({session, children}: { session: Session | null; children: ReactNode }) {
     const [error, setError] = useState('');
@@ -39,7 +39,7 @@ function Shell({session, children}: { session: Session | null; children: ReactNo
                     <a href="/account" aria-current={path === '/account' ? 'page' : undefined}>
                         {session.email ? '账号' : '绑定邮箱'}
                     </a>
-                    <span className="status">{session.email && mode === 'guest' ? '邮箱账号' : modeNames[mode]}</span>
+                    <span className="status">{modeNames[mode]}</span>
                     <button className="text-button" type="button" disabled={busy} onClick={() => void logout()}>退出
                     </button>
                 </div>}
@@ -126,10 +126,10 @@ function App() {
         return () => controller.abort();
     }, []);
 
-    if (path === '/login/mock') return <Shell session={session}><MockLogin/></Shell>;
     if (!session) return <Shell session={null}><p className={error ? 'error' : 'empty'}
                                                   role={error ? 'alert' : 'status'}>{error || '正在连接本机服务…'}</p>
     </Shell>;
+    if (path === '/login/mock' && session.email) return <Shell session={session}><MockLogin/></Shell>;
     const story = path.match(/^\/stories\/([0-9a-f]{24})$/);
     const next = path === '/history' || path === '/account' || story ? `${path}${window.location.search}` : '/study/today';
     if (!session.mode || (path === '/login' && !session.email)) {

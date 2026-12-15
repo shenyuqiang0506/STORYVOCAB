@@ -1,9 +1,9 @@
 import type {Score, Story} from '../../shared/cloze.mjs';
 
 export type Session = {
-    mode: 'guest' | 'fixture' | 'token' | 'oidc' | null;
+    mode: 'email' | 'fixture' | 'token' | 'oidc' | null;
     email: string | null;
-    can_resume_guest: boolean;
+    can_keep_history: boolean;
     auth_mode: 'fixture' | 'oidc';
     token_page: string;
     env_token: boolean;
