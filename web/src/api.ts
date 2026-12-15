@@ -7,9 +7,6 @@ export type Session = {
     auth_mode: 'fixture' | 'oidc';
     token_page: string;
     env_token: boolean;
-    can_disconnect_markji: boolean;
-    can_browse_cards: boolean;
-    can_write: boolean;
     generation: { mode: 'fixture'; sample_words: string[] } |
         { mode: 'compatible'; deep_thinking_model: string | null } | { mode: 'unavailable' }
 };
@@ -38,13 +35,6 @@ export type History = {
 export type Statistics = {
     counts: Record<string, number>; missing: number; sample_count: number; dates: string[];
     difficult: Array<{ spelling: string; days: number; forget: number; vague: number }>
-};
-export type CardTarget = { id: string; name: string };
-export type Job = {
-    id: string; status: 'pending' | 'running' | 'succeeded' | 'needs_reconcile' | 'failed';
-    deck_id: string; chapter_id: string; remote_card_id?: string; next_retry_at?: string | null; error?: string | null
-    part?: number;
-    part_count?: number;
 };
 
 export class ApiError extends Error {

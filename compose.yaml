@@ -14,8 +14,6 @@ x-api-environment: &api-environment
   MAIMEMO_OIDC_TOKEN_AUTH_METHOD: ${MAIMEMO_OIDC_TOKEN_AUTH_METHOD:-}
   MAIMEMO_OIDC_SCOPE: ${MAIMEMO_OIDC_SCOPE:-}
   TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:-}
-  MARKJI_WRITE_ENABLED: ${MARKJI_WRITE_ENABLED:-false}
-  MARKJI_GRAMMAR_VERSION: ${MARKJI_GRAMMAR_VERSION:-}
 
 services:
   mongo:
@@ -68,20 +66,6 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
-
-  worker:
-    build:
-      context: .
-      target: api
-    profiles: [ "markji" ]
-    command: [ "npm", "run", "worker" ]
-    environment: *api-environment
-    volumes:
-      - ./api:/app/api
-      - ./shared:/app/shared
-    depends_on:
-      mongo:
-        condition: service_healthy
 
 volumes:
   mongo_data:

@@ -6,12 +6,6 @@ export const tokenPage = 'https://open.maimemo.com/open/api/v1/tokens/openapi';
 export const todayPath = '/api/v1/memo/study/get_today_items';
 export const hash = value => createHash('sha256').update(value).digest('hex');
 
-export function markjiGrammarVersion() {
-    const value = process.env.MARKJI_GRAMMAR_VERSION ?? '';
-    const version = Number(value);
-    return process.env.MARKJI_WRITE_ENABLED === 'true' && /^-?\d+$/.test(value) && Number.isSafeInteger(version) ? version : null;
-}
-
 export const feedbackNames = {
     FORGET: '忘记',
     VAGUE: '模糊',
@@ -27,31 +21,24 @@ export function configureMaimemo(db) {
     rateStore = db.collection('upstream_rates');
 }
 
-async function reserveRequest(token, path) {
+async function reserveRequest(token) {
     const now = new Date();
     const _id = hash(token);
-    const markji = path.startsWith('/api/v1/markji/');
-    const recent = (duration, categoryOnly = false) => ({
+    const recent = duration => ({
         $filter: {
-            input: '$requests', as: 'request', cond: {
-                $and: [
-                    {$gt: ['$$request.at', new Date(now.getTime() - duration)]},
-                    ...(categoryOnly ? [{$eq: ['$$request.markji', markji]}] : []),
-                ]
-            }
+            input: '$requests', as: 'request', cond: {$gt: ['$$request.at', new Date(now.getTime() - duration)]}
         }
     });
-    const windows = [[10_000, 20], [60_000, 40], [fiveHours, markji ? 8000 : 2000, true]];
+    const windows = [[10_000, 20], [60_000, 40], [fiveHours, 2000]];
     const expires_at = new Date(now.getTime() + fiveHours);
     await rateStore.updateOne({_id}, {$setOnInsert: {requests: [], expires_at}}, {upsert: true});
     const reservation = await rateStore.updateOne({
         _id, $expr: {
-            $and: windows.map(([duration, limit, categoryOnly]) =>
-                ({$lt: [{$size: recent(duration, categoryOnly)}, limit]}))
+            $and: windows.map(([duration, limit]) => ({$lt: [{$size: recent(duration)}, limit]}))
         }
     }, [{
         $set: {
-            requests: {$concatArrays: [recent(fiveHours), [{at: now, markji}]]}, expires_at,
+            requests: {$concatArrays: [recent(fiveHours), [{at: now}]]}, expires_at,
         }
     }]);
     if (!reservation.matchedCount) {
@@ -66,34 +53,10 @@ function retryDelay(value, fallback) {
     return Number.isFinite(milliseconds) ? Math.max(0, milliseconds) : fallback;
 }
 
-async function markjiErrorCode(response) {
-    const reader = response.body?.getReader();
-    if (!reader) return;
-    const decoder = new TextDecoder();
-    let json = '';
-    let bytes = 0;
-    try {
-        for (;;) {
-            const {done, value} = await reader.read();
-            if (done) break;
-            bytes += value.byteLength;
-            if (bytes > 8192) return;
-            json += decoder.decode(value, {stream: true});
-        }
-        const code = JSON.parse(json + decoder.decode())?.errors?.[0]?.code;
-        // Do not surface upstream messages or metadata, which may contain user content.
-        if (typeof code === 'string' && /^[a-z][a-z0-9_]{1,63}$/.test(code)) return code;
-    } catch {
-        // The status still carries enough information if the response body is not usable.
-    } finally {
-        await reader.cancel().catch(() => {});
-    }
-}
-
-export async function maimemoRequest(token, path, {method = 'GET', body, write = false} = {}) {
+export async function maimemoRequest(token, path, {method = 'GET', body} = {}) {
     const base = (process.env.MAIMEMO_BASE_URL || 'https://open.maimemo.com/open').replace(/\/$/, '');
-    for (let attempt = 0; attempt < (write ? 1 : 3); attempt++) {
-        await reserveRequest(token, path);
+    for (let attempt = 0; attempt < 3; attempt++) {
+        await reserveRequest(token);
         let response;
         try {
             response = await fetch(base + path, {
@@ -108,7 +71,7 @@ export async function maimemoRequest(token, path, {method = 'GET', body, write =
                 body: body === undefined ? undefined : JSON.stringify(body),
             });
         } catch {
-            if (!write && attempt < 2) {
+            if (attempt < 2) {
                 await delay(350 * (attempt + 1));
                 continue;
             }
@@ -125,10 +88,8 @@ export async function maimemoRequest(token, path, {method = 'GET', body, write =
         }
         const status = response.status;
         const wait = retryDelay(response.headers.get('retry-after'), 350 * (attempt + 1));
-        const readMarkjiError = write && path.startsWith('/api/v1/markji/') && status >= 400 && status < 500;
-        const upstreamCode = readMarkjiError ? await markjiErrorCode(response) : undefined;
-        if (!readMarkjiError) await response.body?.cancel().catch(() => {});
-        if (!write && attempt < 2 && (status === 429 || status >= 500) && wait <= 3000) {
+        await response.body?.cancel().catch(() => {});
+        if (attempt < 2 && (status === 429 || status >= 500) && wait <= 3000) {
             await delay(wait);
             continue;
         }
@@ -137,12 +98,6 @@ export async function maimemoRequest(token, path, {method = 'GET', body, write =
         }
         if (status === 429) throw new HttpError(429, 'maimemo_rate_limit', '墨墨请求达到频率上限，请稍后刷新。');
         const localStatus = status >= 500 ? 502 : 422;
-        if (path.startsWith('/api/v1/markji/')) {
-            const operation = write ? '建卡' : '读取记忆卡数据';
-            const uncertain = status >= 500 || (write && [408, 409].includes(status));
-            throw new HttpError(localStatus, uncertain ? 'markji_upstream' : 'markji_rejected',
-                `墨墨记忆卡${operation}失败（HTTP ${status}${upstreamCode ? `，${upstreamCode}` : ''}）。${uncertain ? '请稍后查看任务状态。' : '请检查目标章节、写入权限和卡片内容。'}`);
-        }
         throw new HttpError(localStatus, 'maimemo_error', '墨墨暂未完成请求。请确认 App 已开启自动同步并在今天打开过。');
     }
 }

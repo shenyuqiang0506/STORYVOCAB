@@ -2,7 +2,7 @@ import {HttpError} from './errors.mjs';
 import {hash} from './maimemo.mjs';
 import {studyDate} from './study.mjs';
 
-const limits = {generation: 20, markji: 10};
+const limits = {generation: 20};
 const day = 86_400_000;
 
 export async function reserveDailyQuota(db, userId, action, now = new Date()) {
@@ -22,6 +22,5 @@ export async function reserveDailyQuota(db, userId, action, now = new Date()) {
         const update = await quotas.updateOne({_id, used: {$lt: max}}, {$inc: {used: 1}});
         if (update.matchedCount) return;
     }
-    const label = action === 'generation' ? 'AI 生成' : 'Markji 写卡';
-    throw new HttpError(429, 'daily_quota_reached', `今日${label}已达 ${max} 次，额度在北京时间零点重置。`);
+    throw new HttpError(429, 'daily_quota_reached', `今日 AI 生成已达 ${max} 次，额度在北京时间零点重置。`);
 }

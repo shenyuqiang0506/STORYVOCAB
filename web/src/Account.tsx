@@ -137,11 +137,10 @@ export function Account({session}: { session: Session }) {
     const [error, setError] = useState('');
     const [removed, setRemoved] = useState<string[]>([]);
 
-    async function manage(action: 'maimemo' | 'markji' | 'history') {
+    async function manage(action: 'maimemo' | 'history') {
         const descriptions = {
             maimemo: '解绑墨墨背单词并删除词境保存的 Token？',
-            markji: '移除记忆卡凭证并停止尚未写入的任务？',
-            history: '永久清空词境里的短文、答题记录、词汇快照和写卡任务？'
+            history: '永久清空词境里的短文、答题记录和词汇快照？'
         };
         if (pending || !window.confirm(descriptions[action])) return;
         setPending(true);
@@ -154,7 +153,7 @@ export function Account({session}: { session: Session }) {
             } else {
                 await api('/account/disconnect', {body: {service: action}});
                 setRemoved(previous => [...previous, action]);
-                setResult(action === 'maimemo' ? '墨墨背单词已解绑。' : '记忆卡凭证已移除。');
+                setResult('墨墨背单词已解绑。');
             }
         } catch (error) {
             setError(message(error));
@@ -187,13 +186,10 @@ export function Account({session}: { session: Session }) {
                     <div className="form-stack inset">
                         {maimemoConnected && <button className="button subtle" type="button" disabled={pending}
                                                      onClick={() => void manage('maimemo')}>解绑墨墨背单词</button>}
-                        {!removed.includes('markji') && session.can_disconnect_markji &&
-                            <button className="button subtle" type="button" disabled={pending}
-                                    onClick={() => void manage('markji')}>移除记忆卡凭证</button>}
                         <button className="button subtle" type="button" disabled={pending}
                                 onClick={() => void manage('history')}>清空学习数据
                         </button>
-                        <p className="muted small">清空只影响词境保存的学习记录。已写入墨墨的卡片可在墨墨管理。</p>
+                        <p className="muted small">清空只影响词境保存的学习记录。</p>
                     </div>
                 </details>
                 {result && <p className="notice" role="status">{result}</p>}

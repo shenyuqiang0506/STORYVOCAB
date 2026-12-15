@@ -2,7 +2,6 @@ import express from 'express';
 import {registerAccountData} from './account-data.mjs';
 import {registerAdmin} from './admin.mjs';
 import {getStoredToken, registerAuth} from './auth.mjs';
-import {registerCards} from './cards.mjs';
 import {connectDatabase, createIndexes} from './database.mjs';
 import {findWord} from './dictionary.mjs';
 import {HttpError, badInput} from './errors.mjs';
@@ -42,7 +41,6 @@ const authorize = registerAuth(app, db, origin);
 registerAccountData(app, db, authorize);
 registerAdmin(app, db, origin);
 registerStories(app, db, authorize);
-registerCards(app, db, authorize);
 
 app.get('/api/dictionary', authorize, (req, res) => {
     res.json({entry: findWord(req.query.word)});

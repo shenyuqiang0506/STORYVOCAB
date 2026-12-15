@@ -1,200 +1,7 @@
 import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
-import {isTargetWord, readingSentences, segmentText, toMarkji, type Sentence} from '../../shared/cloze.mjs';
+import {isTargetWord, readingSentences, segmentText, type Sentence} from '../../shared/cloze.mjs';
 import {Dictionary} from './Dictionary';
-import {api, formatTime, message, type CardTarget, type Job, type Practice as Result, type StoryRecord} from './api';
-
-const jobLabels = {
-    pending: '已排队',
-    running: '写入中',
-    succeeded: '已写入',
-    needs_reconcile: '待核对',
-    failed: '失败'
-};
-
-function jobStatus(job: Job) {
-    const part = job.part_count && job.part_count > 1 ? `第 ${job.part}/${job.part_count} 张 · ` : '';
-    return `${part}${jobLabels[job.status]}`;
-}
-
-function MarkjiPanel({storyId, canWrite}: { storyId: string; canWrite: boolean }) {
-    const [decks, setDecks] = useState<CardTarget[] | null>(null);
-    const [chapters, setChapters] = useState<CardTarget[] | null>(null);
-    const [deck, setDeck] = useState('');
-    const [chapter, setChapter] = useState('');
-    const [token, setToken] = useState('');
-    const [job, setJob] = useState<Job | null>(null);
-    const [jobs, setJobs] = useState<Job[]>([]);
-    const [error, setError] = useState('');
-    const [busy, setBusy] = useState(false);
-    const [confirmed, setConfirmed] = useState(false);
-    const jobId = job?.id;
-    const watching = job?.status === 'pending' || job?.status === 'running' ||
-        (job?.status === 'needs_reconcile' && Boolean(job.next_retry_at));
-
-    useEffect(() => {
-        const controller = new AbortController();
-        void api<{ items: Job[] }>(`/generations/${storyId}/jobs`, {signal: controller.signal}).then(({items}) => {
-            setJobs(items);
-            setJob(items[0] ?? null);
-        }).catch(error => {
-            if (!controller.signal.aborted) setError(message(error));
-        });
-        return () => controller.abort();
-    }, [storyId]);
-
-    useEffect(() => {
-        if (!jobId || !watching) return;
-        const controller = new AbortController();
-        let timer: number;
-
-        async function refresh() {
-            try {
-                const value = await api<Job>(`/jobs/${jobId}`, {signal: controller.signal});
-                if (controller.signal.aborted) return;
-                setJob(previous => previous?.id === value.id ? value : previous);
-                setJobs(previous => previous.map(item => item.id === value.id ? value : item));
-            } catch (error) {
-                if (!controller.signal.aborted) setError(message(error));
-            }
-            if (!controller.signal.aborted) timer = window.setTimeout(refresh, 2500);
-        }
-
-        timer = window.setTimeout(refresh, 2500);
-        return () => {
-            controller.abort();
-            window.clearTimeout(timer);
-        };
-    }, [jobId, watching]);
-
-    function showJob(value: Job) {
-        setJob(value);
-        setJobs(previous => [value, ...previous.filter(item => item.id !== value.id)]);
-    }
-
-    function showSubmittedJobs(value: Job & { items: Job[] }) {
-        setJob(value);
-        const ids = new Set(value.items.map(item => item.id));
-        setJobs(previous => [...value.items, ...previous.filter(item => !ids.has(item.id))]);
-    }
-
-    async function run(action: () => Promise<void>) {
-        setError('');
-        setBusy(true);
-        try {
-            await action();
-        } catch (error) {
-            setError(message(error));
-        } finally {
-            setBusy(false);
-        }
-    }
-
-    function showDecks(items: CardTarget[]) {
-        setDecks(items);
-        setDeck('');
-        setChapter('');
-        setChapters(null);
-    }
-
-    function connect(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
-        if (busy || !token.trim()) return;
-        void run(async () => {
-            const {items} = await api<{ items: CardTarget[] }>('/cards/connect', {body: {token: token.trim()}});
-            showDecks(items);
-            setToken('');
-        });
-    }
-
-    function selectDeck(value: string) {
-        setDeck(value);
-        setChapter('');
-        setChapters(null);
-        if (value) void run(async () => setChapters((await api<{
-            items: CardTarget[]
-        }>(`/cards/targets?deck=${encodeURIComponent(value)}`)).items));
-    }
-
-    function create(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
-        if (!canWrite || busy || !chapter) return;
-        setConfirmed(false);
-        void run(async () => showSubmittedJobs(await api<Job & { items: Job[] }>('/cards/create', {
-            body: {
-                generation_id: storyId,
-                deck_id: deck,
-                chapter_id: chapter
-            }
-        })));
-    }
-
-    return <details className="surface markji-panel">
-        <summary>墨墨记忆卡</summary>
-        {canWrite && <p className="muted small inset">连接记忆卡 Token，选择自建牌组和章节后提交写卡。</p>}
-        <details className="inset">
-            <summary>连接或更换记忆卡 Token</summary>
-            <p className="muted small inset">在墨墨记忆卡网页端的「开放 API」获取 Token。<a href="https://www.markji.com/"
-                                                                                         target="_blank"
-                                                                                         rel="noreferrer">打开墨墨记忆卡
-                ↗</a></p>
-            <form className="form-stack inset" onSubmit={connect}>
-                <label>记忆卡 API Token<input type="password" autoComplete="off" required maxLength={4096}
-                                              value={token} onChange={event => setToken(event.target.value)}/></label>
-                <button className="button subtle" type="submit" disabled={busy || !token.trim()}>验证并连接</button>
-            </form>
-        </details>
-        <form className="form-stack inset" onSubmit={create}>
-            <button type="button" className="button subtle" disabled={busy}
-                    onClick={() => void run(async () => showDecks((await api<{
-                        items: CardTarget[]
-                    }>('/cards/targets')).items))}>读取自建牌组
-            </button>
-            <div className="field-grid">
-                <label>牌组<select value={deck} disabled={busy || !decks?.length}
-                                   onChange={event => selectDeck(event.target.value)}>
-                    <option value="">选择牌组</option>
-                    {decks?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-                <label>章节<select value={chapter} disabled={busy || !chapters?.length}
-                                   onChange={event => setChapter(event.target.value)}>
-                    <option value="">选择章节</option>
-                    {chapters?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-            </div>
-            {decks?.length === 0 && <p className="muted small">没有可用的自建牌组。</p>}
-            {chapters?.length === 0 && <p className="muted small">这个牌组还没有章节。</p>}
-            {canWrite ?
-                <button className="button primary" type="submit" disabled={busy || !chapter}>提交写卡任务</button>
-                : <p className="muted small">当前可浏览牌组和章节，写入尚未启用。</p>}
-        </form>
-        {job && <div className="form-stack inset">
-            {jobs.length > 1 && <label>已提交任务<select value={job.id} onChange={event => {
-                setJob(jobs.find(item => item.id === event.target.value) ?? null);
-                setConfirmed(false);
-            }}>{jobs.map(item => {
-                const target = item.deck_id === deck ? chapters?.find(chapter => chapter.id === item.chapter_id)?.name : undefined;
-                return <option key={item.id} value={item.id}>
-                    {jobStatus(item)} · {target ?? `章节 ${item.chapter_id.slice(-8)}`}
-                </option>;
-            })}</select></label>}
-            <p role="status">{jobStatus(job)}{job.error && ` · ${job.error}`}</p>
-            <button className="button subtle" type="button" disabled={busy}
-                    onClick={() => void run(async () => showJob(await api<Job>(`/jobs/${job.id}`)))}>刷新任务状态
-            </button>
-            {canWrite && (job.status === 'needs_reconcile' || job.status === 'failed') && !job.next_retry_at && <>
-                <label className="check-row"><input type="checkbox" checked={confirmed}
-                                                    onChange={event => setConfirmed(event.target.checked)}/>我已在墨墨检查目标章节，确认没有创建卡片</label>
-                <button className="button subtle" type="button" disabled={busy || !confirmed}
-                        onClick={() => void run(async () => {
-                            showSubmittedJobs(await api<Job & {
-                                items: Job[]
-                            }>(`/jobs/${job.id}/retry`, {body: {confirmed: true}}));
-                            setConfirmed(false);
-                        })}>重试原任务
-                </button>
-            </>}
-        </div>}
-        {error && <p className="error" role="alert">{error}</p>}
-    </details>;
-}
+import {api, formatTime, message, type Practice as Result, type StoryRecord} from './api';
 
 const modes = [['reading', '精读'], ['cloze', '做题']] as const;
 type Mode = typeof modes[number][0];
@@ -225,7 +32,7 @@ function Translation({text, error, load}: { text?: string; error?: string; load:
     </>;
 }
 
-export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowseCards: boolean; canWrite: boolean }) {
+export function Practice({id}: { id: string }) {
     const [lookup, setLookup] = useState<{ word: string; meaning?: string } | null>(null);
     const [record, setRecord] = useState<StoryRecord | null>(null);
     const [past, setPast] = useState<Result[]>([]);
@@ -236,8 +43,6 @@ export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowse
     const [reveal, setReveal] = useState(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
-    const [exportText, setExportText] = useState('');
-    const [copied, setCopied] = useState(false);
     const [translationErrors, setTranslationErrors] = useState<Record<number, string>>({});
     const translating = useRef(new Set<number>());
     const attempt = useRef<string | null>(null);
@@ -326,24 +131,6 @@ export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowse
         setReveal(false);
         setMode('cloze');
         attempt.current = null;
-    }
-
-    async function copy() {
-        try {
-            await navigator.clipboard.writeText(exportText);
-            setCopied(true);
-        } catch {
-            setError('浏览器未允许复制，可以选中文本手动复制。');
-        }
-    }
-
-    function download() {
-        const url = URL.createObjectURL(new Blob([exportText], {type: 'text/plain;charset=utf-8'}));
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = 'storyvocab-markji.txt';
-        link.click();
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
     if (!record) return <p className={error ? 'error' : 'empty'}
@@ -439,28 +226,6 @@ export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowse
                             key={word}>{meaning || '暂无释义'}</li>)}</ol> :
                         <p className="muted">点击「显示提示」查看每组的中文释义。</p>}
                 </section>
-                <section className="surface">
-                    <h2>导出到记忆卡</h2>
-                    <button type="button" className="button subtle" onClick={() => {
-                        setError('');
-                        setCopied(false);
-                        try {
-                            setExportText(toMarkji(story));
-                        } catch (error) {
-                            setError(message(error));
-                        }
-                    }}>生成 Markji 文本
-                    </button>
-                    {exportText && <div className="form-stack inset">
-                        <textarea aria-label="Markji 文本" rows={5} readOnly value={exportText}/>
-                        <div className="button-row">
-                            <button type="button" className="button subtle"
-                                    onClick={() => void copy()}>{copied ? '已复制' : '复制'}</button>
-                            <button type="button" className="text-button" onClick={download}>下载文本</button>
-                        </div>
-                    </div>}
-                </section>
-                {canBrowseCards && <MarkjiPanel storyId={id} canWrite={canWrite}/>}
                 <section className="surface">
                     <h2>练习记录</h2>
                     {past.length ? <ul className="simple-list">{past.map(item => <li

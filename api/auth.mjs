@@ -1,7 +1,7 @@
 import {createCipheriv, createDecipheriv, randomBytes} from 'node:crypto';
 import {registerEmailAuth} from './email-auth.mjs';
 import {HttpError, badInput} from './errors.mjs';
-import {hash, markjiGrammarVersion, readToday, tokenPage} from './maimemo.mjs';
+import {hash, readToday, tokenPage} from './maimemo.mjs';
 import {beginOidc, finishOidc, oidcEnabled} from './oidc.mjs';
 import {generationAvailability} from './stories.mjs';
 
@@ -43,15 +43,11 @@ export function decryptToken(encrypted, context = '') {
     return Buffer.concat([decipher.update(data.subarray(12, -16)), decipher.final()]).toString('utf8');
 }
 
-export async function getStoredToken(db, userId, {markji = false} = {}) {
+export async function getStoredToken(db, userId) {
     const user = await db.collection('users').findOne({_id: userId});
-    if (markji && user?.markji_disconnected) {
-        throw new HttpError(401, 'markji_required', '请重新连接墨墨记忆卡。');
-    }
-    const markjiCipher = markji && user?.markji_token_cipher;
-    const encrypted = markjiCipher || user?.token_cipher;
+    const encrypted = user?.token_cipher;
     if (!encrypted) throw new HttpError(401, 'maimemo_required', '请先连接墨墨。');
-    if (!markjiCipher && user.token_expires_at && user.token_expires_at <= new Date()) {
+    if (user.token_expires_at && user.token_expires_at <= new Date()) {
         throw new HttpError(401, 'maimemo_credentials', '墨墨授权已过期，请在账号页重新连接墨墨。');
     }
     try {
@@ -79,8 +75,7 @@ export function registerAuth(app, db, origin) {
         const session = await sessions.findOne({_id: hash(value), expires_at: {$gt: new Date()}});
         if (!session || !['email', 'token', 'oidc'].includes(session.mode)) return null;
         const user = await users.findOne({_id: session.user_id}, {projection: {
-            email: 1, maimemo_mode: 1, history_version: 1, maimemo_revision: 1, markji_revision: 1,
-            markji_token_cipher: 1, markji_disconnected: 1
+            email: 1, maimemo_mode: 1, history_version: 1, maimemo_revision: 1
         }});
         const email = user?.email ?? null;
         if (!user || Boolean(email) !== (session.mode === 'email')) return null;
@@ -88,9 +83,6 @@ export function registerAuth(app, db, origin) {
             ...session, email,
             history_version: user?.history_version ?? 0,
             maimemo_revision: user?.maimemo_revision,
-            markji_revision: user?.markji_revision,
-            has_markji_token: Boolean(user?.markji_token_cipher),
-            markji_disconnected: Boolean(user?.markji_disconnected),
             mode: email ? user.maimemo_mode ?? 'email' : session.mode
         };
     }
@@ -138,7 +130,6 @@ export function registerAuth(app, db, origin) {
 
     app.get('/api/auth/session', async (req, res) => {
         const session = await current(req);
-        const canAuthorize = session?.mode === 'token' || session?.mode === 'oidc';
         res.json({
             mode: session?.mode ?? null,
             email: session?.email ?? null,
@@ -146,9 +137,6 @@ export function registerAuth(app, db, origin) {
             auth_mode: oidcEnabled() ? 'oidc' : 'fixture',
             token_page: tokenPage,
             env_token: Boolean(localToken),
-            can_disconnect_markji: Boolean(session?.has_markji_token || (canAuthorize && !session?.markji_disconnected)),
-            can_browse_cards: canAuthorize || Boolean(session?.email),
-            can_write: (canAuthorize || Boolean(session?.email)) && markjiGrammarVersion() !== null,
             generation: generationAvailability()
         });
     });

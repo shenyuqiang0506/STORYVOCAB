@@ -64,17 +64,3 @@ export function scoreAnswers(vocabulary, answers) {
     const total_count = answer_items.length;
     return {answer_items, correct_count, total_count, ratio: correct_count / total_count};
 }
-
-export function toMarkji(story) {
-    return story.paragraphs.map(({en}) => {
-        if (/^---\r?$/m.test(en)) {
-            throw new Error('原文有单独一行 ---，请调整这一行后再导出。');
-        }
-        if (/\\[\[\]]/.test(en)) {
-            throw new Error('原文包含紧邻方括号的反斜杠，请调整该处后再导出。');
-        }
-        return segmentText(en, story.vocabulary).map(({text, group_id}) => {
-            return group_id === undefined ? text.replace(/[\[\]]/g, '\\$&') : `[F#${group_id}#${text}]`;
-        }).join('');
-    }).join('\n\n');
-}

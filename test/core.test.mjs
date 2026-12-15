@@ -1,24 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { scoreAnswers, segmentText, toMarkji } from '../shared/cloze.mjs';
+import { scoreAnswers, segmentText } from '../shared/cloze.mjs';
 import { importStory, generateStory, generationAvailability, ownStory, translateReadingParagraph } from '../api/stories.mjs';
-import { configureMaimemo, maimemoRequest, readToday } from '../api/maimemo.mjs';
+import { configureMaimemo, readToday } from '../api/maimemo.mjs';
 import { studyDate } from '../api/study.mjs';
 import { findWord } from '../api/dictionary.mjs';
-import { splitCardContent } from '../api/cards.mjs';
 
 const vocabulary = [{ word: 'art' }, { word: "don't" }];
 
-test('matching, scoring, and Markji share word groups and preserve original spelling', () => {
+test('matching and scoring share word groups and preserve original spelling', () => {
   const en = '“Art” and partial art-house: don’t forget Art [here].';
   const segments = segmentText(en, vocabulary);
   assert.equal(segments.map(({ text }) => text).join(''), en);
   assert.deepEqual(segments.flatMap(({ text, group_id }) => group_id ? [[text, group_id]] : []), [['Art', 1], ['don’t', 2], ['Art', 1]]);
   assert.equal(scoreAnswers(vocabulary, { 1: '  ART ', 2: 'don’t' }).correct_count, 2);
   assert.equal(scoreAnswers(vocabulary, { 1: 'partial' }).correct_count, 0);
-  assert.equal(toMarkji({ vocabulary, paragraphs: [{ en }] }), '“[F#1#Art]” and partial art-house: [F#2#don’t] forget [F#1#Art] \\[here\\].');
-  assert.throws(() => toMarkji({ vocabulary, paragraphs: [{ en: 'Art\n---\ndon’t' }] }), /单独一行/);
-  assert.throws(() => toMarkji({ vocabulary, paragraphs: [{ en: 'Art \\[ and don’t' }] }), /反斜杠/);
 });
 
 test('import checks coverage and preserves unmatched Chinese paragraphs', () => {
@@ -41,7 +37,6 @@ test('saved AI exercises remove bold markers around blanks and ordinary words', 
     .map(({ text, group_id }) => group_id ? `[blank ${group_id}]` : text).join('');
   assert.equal(visibleCloze, 'The prevailing [blank 1] is debated when ease of access collides with deep processing.');
   assert.equal(paragraph.zh, '当便利性与深度处理发生冲突时，这个假设就会受到质疑。');
-  assert.match(toMarkji(saved.story), /prevailing \[F#1#Hypothesis\] is debated/);
   assert.equal((await ownStory(dbFor('import'), 'test-user', id)).story.paragraphs[0].en, en);
 });
 
@@ -63,30 +58,6 @@ test('today sync reads the live data envelope and preserves the first response',
   assert.deepEqual(items, [
     { voc_id: 'test-id', spelling: 'art', order: 1, first_response: 'FORGET', is_new: false, is_finished: true },
   ]);
-});
-
-test('Markji requests accept both documented fields and the data envelope', async t => {
-  configureMaimemo({ collection: () => ({ updateOne: async () => ({ matchedCount: 1 }) }) });
-  const decks = { decks: [{ id: 'deck', name: 'Test deck' }] };
-  const card = { card: { id: 'new-card' } };
-  const requests = [Response.json(decks), Response.json({ data: card })];
-  t.mock.method(globalThis, 'fetch', async () => requests.shift());
-
-  assert.deepEqual(await maimemoRequest('test-token', '/api/v1/markji/decks'), decks);
-  assert.deepEqual(await maimemoRequest('test-token', '/api/v1/markji/decks/deck/chapters/chapter/cards', {
-    method: 'POST', write: true, body: { deck: 'deck', chapter: 'chapter', card: { content: '[F#1#art]', grammar_version: 1 } },
-  }), card);
-});
-
-test('Markji write rejection keeps the provider code without exposing its message or info', async t => {
-  configureMaimemo({ collection: () => ({ updateOne: async () => ({ matchedCount: 1 }) }) });
-  t.mock.method(globalThis, 'fetch', async () => Response.json({
-    errors: [{ code: 'common_invalid_res_id', msg: 'private message', info: { secret: 'private info' } }]
-  }, {status: 400}));
-  await assert.rejects(maimemoRequest('test-token', '/api/v1/markji/decks/deck/chapters/chapter/cards', {
-    method: 'POST', write: true, body: {}
-  }), error => error.code === 'markji_rejected' && error.message.includes('common_invalid_res_id') &&
-    !error.message.includes('private'));
 });
 
 test('model output retries once when invalid, truncated, or missing a target', async () => {
@@ -216,7 +187,6 @@ test('exam generation names missing exact spellings and revises the first draft'
   const imported = importStory({en_paragraphs, vocabulary});
   assert.equal(imported.vocabulary.length, 30);
   assert.equal(scoreAnswers(imported.vocabulary, {30: 'initiative'}).correct_count, 1);
-  assert.match(toMarkji(imported), /\[F#30#initiative\]/);
   assert.throws(() => importStory({
     en_paragraphs: [...en_paragraphs, 'Another.'], vocabulary: [...vocabulary, {word: 'another'}]
   }), /2–30/);
@@ -269,13 +239,4 @@ test('the bundled dictionary resolves the selected UK spelling without a provide
   assert.equal(entry.word, 'mobilise');
   assert.match(entry.meaning, /动员/);
   assert.equal(findWord('zzznotaword'), null);
-});
-
-test('long Markji cards split within the limit without cutting cloze tags', () => {
-  const content = ('英文 [F#1#Art] \\[scene\\] [F#2#recall] ').repeat(100).trim();
-  const parts = splitCardContent(content);
-  assert.ok(parts.length > 1 && parts.every(part => Buffer.byteLength(part) <= 2000));
-  assert.deepEqual(parts.flatMap(part => part.match(/\[F#\d+#[^\]]+\]/g) ?? []),
-    content.match(/\[F#\d+#[^\]]+\]/g));
-  assert.equal(parts.join(' ').replaceAll(/\s+/g, ''), content.replaceAll(/\s+/g, ''));
 });

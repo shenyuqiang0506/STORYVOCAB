@@ -143,7 +143,7 @@ function App() {
     return <Shell session={session}>
         {path === '/' || path === '/study/today' ? <Study session={session}/> : path === '/history' ?
             <HistoryPage/> : story ?
-                <Practice id={story[1]} canBrowseCards={session.can_browse_cards} canWrite={session.can_write}/> :
+                <Practice id={story[1]}/> :
                 <p className="empty">找不到这个页面。<a href="/study/today">返回今日选词</a></p>}
     </Shell>;
 }

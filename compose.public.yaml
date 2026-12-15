@@ -9,23 +9,6 @@ services:
       MAIMEMO_OIDC_CLIENT_SECRET: ${MAIMEMO_OIDC_CLIENT_SECRET:-}
       MAIMEMO_OIDC_TOKEN_AUTH_METHOD: ${MAIMEMO_OIDC_TOKEN_AUTH_METHOD:-}
       MAIMEMO_OIDC_SCOPE: ${MAIMEMO_OIDC_SCOPE:-}
-      MARKJI_WRITE_ENABLED: ${MARKJI_WRITE_ENABLED:-true}
-      MARKJI_GRAMMAR_VERSION: ${MARKJI_GRAMMAR_VERSION:-3}
-
-  worker:
-    image: storyvocab-public-api
-    command: ["node", "api/worker.mjs"]
-    user: node
-    restart: unless-stopped
-    environment:
-      NODE_ENV: production
-      MONGODB_URI: mongodb://storyvocab:${PREVIEW_MONGO_APP_PASSWORD:?Set the MongoDB application password}@mongo:27017/storyvocab
-      TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:?Set the token encryption key}
-      MARKJI_WRITE_ENABLED: ${MARKJI_WRITE_ENABLED:-true}
-      MARKJI_GRAMMAR_VERSION: ${MARKJI_GRAMMAR_VERSION:-3}
-    depends_on:
-      api:
-        condition: service_healthy
 
   web:
     ports: !reset [ ]

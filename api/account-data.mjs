@@ -1,6 +1,6 @@
 import {HttpError, badInput} from './errors.mjs';
 
-const historyCollections = ['generations', 'practice_sessions', 'study_snapshots', 'jobs'];
+const historyCollections = ['generations', 'practice_sessions', 'study_snapshots'];
 
 export async function keepHistoryWrite(db, userId, version, collection, id) {
     const user = await db.collection('users').findOne({_id: userId}, {projection: {history_version: 1}});
@@ -20,24 +20,11 @@ export function registerAccountData(app, db, authorize) {
     app.post('/api/account/disconnect', authorize, async (req, res) => {
         const userId = emailAccount(req);
         const {service} = req.body ?? {};
-        if (service !== 'maimemo' && service !== 'markji') throw badInput('请选择要移除的连接。');
-        const update = service === 'maimemo' ? {
+        if (service !== 'maimemo') throw badInput('请选择要移除的连接。');
+        await users.updateOne({_id: userId}, {
             $inc: {maimemo_revision: 1},
             $unset: {token_cipher: '', token_expires_at: '', token_scopes: '', issuer: '', sub: '', maimemo_mode: ''}
-        } : {
-            $inc: {markji_revision: 1},
-            $set: {markji_disconnected: true},
-            $unset: {markji_token_cipher: ''}
-        };
-        await users.updateOne({_id: userId}, update);
-        if (service === 'markji') {
-            await db.collection('jobs').updateMany({
-                user_id: userId, status: 'pending', baseline_ids: {$exists: false}
-            }, {
-                $set: {status: 'failed', next_retry_at: null, error: '已移除记忆卡凭证，请重新连接后重试。'},
-                $unset: {lock_id: '', locked_until: ''}
-            });
-        }
+        });
         res.json({ok: true});
     });
 

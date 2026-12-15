@@ -19,5 +19,3 @@ export function segmentText(text: string, vocabulary: Vocabulary[], options?: {i
 export function missingWords(paragraphs: Paragraph[], vocabulary: Vocabulary[]): string[];
 
 export function scoreAnswers(vocabulary: Vocabulary[], answers: Record<number, string>): Score;
-
-export function toMarkji(story: Story): string;

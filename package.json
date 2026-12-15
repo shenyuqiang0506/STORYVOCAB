@@ -4,7 +4,6 @@
   "type": "module",
   "scripts": {
     "api": "node --watch api/server.mjs",
-    "worker": "node api/worker.mjs",
     "web": "vite --config web/vite.config.ts",
     "build": "tsc --noEmit && vite build --config web/vite.config.ts",
     "test": "node --test"

@@ -25,7 +25,5 @@ export function createIndexes(db) {
         db.collection('generations').createIndex({user_id: 1, created_at: -1, _id: -1}),
         db.collection('practice_sessions').createIndex({user_id: 1, generation_id: 1, checked_at: -1}),
         db.collection('study_snapshots').createIndex({user_id: 1, study_date: 1}, {unique: true}),
-        db.collection('jobs').createIndex({status: 1, next_retry_at: 1}),
-        db.collection('jobs').createIndex({user_id: 1, generation_id: 1, created_at: -1}),
     ]);
 }
