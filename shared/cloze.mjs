@@ -34,6 +34,23 @@ export function isTargetWord(word) {
     return targetPattern.test(word);
 }
 
+// A spelling hint never changes the server's exact, group-based score.
+export function closeSpelling(answer, {word, forms = []}) {
+    const typed = normalizeWord(answer);
+    if (!typed) return false;
+    const options = [word, ...forms].map(normalizeWord);
+    if (options.includes(typed)) return false;
+    return options.some(expected => {
+        if (Math.abs(expected.length - typed.length) > 1) return false;
+        let i = 0;
+        while (i < typed.length && typed[i] === expected[i]) i++;
+        if (expected.length === typed.length) return typed.slice(i + 1) === expected.slice(i + 1);
+        return expected.length > typed.length
+            ? expected.slice(i + 1) === typed.slice(i)
+            : typed.slice(i + 1) === expected.slice(i);
+    });
+}
+
 function buildWordGroups(vocabulary) {
     const groups = new Map();
     vocabulary.forEach(({word}, index) => {

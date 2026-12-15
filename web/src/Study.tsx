@@ -1,9 +1,9 @@
 import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
 import {isTargetWord, maxTargetWords, missingWords, normalizeWord, wordCoverage, type Vocabulary} from '../../shared/cloze.mjs';
+import {useGenerationJob} from './useGenerationJob';
 import {Dictionary} from './Dictionary';
 import {
     api,
-    ApiError,
     feedback,
     formatTime,
     message,
@@ -65,6 +65,49 @@ function loadDraft(key: string): StudyDraft {
 
 type Review = {key: string; words: string[]};
 
+type Reviews = {due: string[]; next_date: string | null; pending: number};
+
+function ReviewQueue({selected, busy, add, toggle}: {
+    selected: Set<string>; busy: boolean; add: (words: string[]) => void; toggle: (word: string) => void;
+}) {
+    const [queue, setQueue] = useState<Reviews | null>(null);
+    const [failed, setFailed] = useState(false);
+    const [reload, setReload] = useState(0);
+    const [expanded, setExpanded] = useState(false);
+    useEffect(() => {
+        const controller = new AbortController();
+        setFailed(false);
+        void api<Reviews>('/reviews', {signal: controller.signal}).then(setQueue).catch(() => {
+            if (!controller.signal.aborted) setFailed(true);
+        });
+        return () => controller.abort();
+    }, [reload]);
+    if (failed) return <p className="muted small">暂时无法读取待复练词。
+        <button type="button" className="text-button" onClick={() => setReload(n => n + 1)}>重试</button></p>;
+    if (!queue?.pending) return null;
+    const {due, next_date} = queue;
+    if (!due.length) return <p className="muted small">今日暂无到期错词 · 下次复练 {next_date}</p>;
+    const batch = due.filter(word => !selected.has(normalizeWord(word))).slice(0, maxTargetWords - selected.size);
+    return <section className="surface review-queue" aria-label="间隔复习">
+        <div className="section-head">
+            <div>
+                <h2>今日待复练 · {due.length} 词</h2>
+                <p className="muted small">答错后次日复练。连续答对，复练间隔延长到 3 天、7 天。</p>
+            </div>
+            <button className="button subtle" type="button" disabled={busy || !batch.length}
+                    onClick={() => add(batch)}>{batch.length ? `选入 ${batch.length} 个错词`
+                    : selected.size >= maxTargetWords ? '已选满' : '已全部选入'}</button>
+        </div>
+        <div className="word-tray">
+            {(expanded ? due : due.slice(0, 10)).map(word => <button type="button" key={word}
+                className="word-chip" aria-pressed={selected.has(normalizeWord(word))} disabled={busy}
+                onClick={() => toggle(word)}>{selected.has(normalizeWord(word)) ? '✓ ' : ''}{word}</button>)}
+            {due.length > 10 && <button className="text-button" type="button" aria-expanded={expanded}
+                onClick={() => setExpanded(!expanded)}>{expanded ? '收起' : '查看全部'}</button>}
+        </div>
+    </section>;
+}
+
 export function Study({session}: { session: Session }) {
     const key = new URLSearchParams(window.location.search).get('review') ?? '';
     const [review, setReview] = useState<Review | null>(null);
@@ -101,7 +144,8 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
     const preferAI = review ? generation.mode === 'compatible'
         : connected && (generation.mode === 'compatible' || (sample && session.mode === 'fixture'));
     const defaultForm = preferAI ? 'ai' : 'import';
-    const draftKey = `storyvocab:study:${session.email ?? session.mode ?? 'user'}:${beijingDay()}` +
+    const [day] = useState(beijingDay);
+    const draftKey = `storyvocab:study:${session.email ?? session.mode ?? 'user'}:${day}` +
         (review ? `:review:${review.key}` : '');
     const [initialDraft] = useState(() => loadDraft(draftKey));
 
@@ -125,14 +169,12 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
     const [deepThinking, setDeepThinking] = useState(() => !!deepThinkingModel && initialDraft.deepThinking === true);
     const [form, setForm] = useState<'ai' | 'import'>(() =>
         generation.mode === 'unavailable' ? 'import' : (initialDraft.form ?? defaultForm));
-    const [busy, setBusy] = useState(false);
-    const [elapsed, setElapsed] = useState(0);
-    const [notice, setNotice] = useState('');
+    const [importing, setImporting] = useState(false);
     const [error, setError] = useState('');
     const [stats, setStats] = useState<Statistics | null>(null);
     const [statsError, setStatsError] = useState('');
-    const active = useRef<{id: string; controller: AbortController} | null>(null);
-    const [cancelling, setCancelling] = useState(false);
+    const job = useGenerationJob(`storyvocab:job:${session.email ?? session.mode}:${review?.key ?? ''}`, draftKey, setError);
+    const busy = importing || job.busy;
     const retryKey = draftKey + ':generation';
     const retry = useRef<{id: string; payload: string} | null>(null);
 
@@ -145,18 +187,6 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
             sessionStorage.setItem(draftKey, JSON.stringify({words, title, en, zh, level, style, form, deepThinking}));
         } catch {}
     }, [draftKey, words, title, en, zh, level, style, form, deepThinking]);
-
-    useEffect(() => {
-        if (!busy || form !== 'ai') {
-            setElapsed(0);
-            return;
-        }
-        const started = Date.now();
-        const timer = window.setInterval(() => {
-            setElapsed(Math.floor((Date.now() - started) / 1000));
-        }, 1000);
-        return () => window.clearInterval(timer);
-    }, [busy, form]);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -277,63 +307,27 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
 
     async function create(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        if (!canSubmit || active.current) return;
-        const body = {words: words.map(item => item.word), level, style, deep_thinking: deepThinking};
-        const id = form === 'ai' ? requestId(JSON.stringify(body)) : '';
-        const controller = new AbortController();
-        active.current = {id, controller};
+        if (!canSubmit) return;
         setError('');
-        setNotice('');
-        setBusy(true);
+        job.setNotice('');
+        if (form === 'ai') {
+            const body = {words: words.map(item => item.word), level, style, deep_thinking: deepThinking};
+            await job.start(requestId(JSON.stringify(body)), body);
+            return;
+        }
+        setImporting(true);
         try {
-            const record = form === 'ai'
-                ? await api<StoryRecord>('/generate', {
-                    body: {...body, request_id: id}, signal: controller.signal,
-                })
-                : await api<StoryRecord>('/stories/import', {
-                    body: {
-                        title,
-                        en_paragraphs: englishParagraphs,
-                        zh_paragraphs: chineseParagraphs,
-                        vocabulary: words
-                    },
-                    signal: controller.signal,
-                });
+            const record = await api<StoryRecord>('/stories/import', {
+                body: {title, en_paragraphs: englishParagraphs, zh_paragraphs: chineseParagraphs, vocabulary: words}
+            });
             try {
                 sessionStorage.removeItem(draftKey);
                 sessionStorage.removeItem(retryKey);
             } catch {}
             window.location.assign(`/stories/${record.id}`);
         } catch (error) {
-            if (error instanceof ApiError && error.code === 'generation_cancelled') {
-                setNotice('已取消生成，选词已保留，本次不占生成次数。');
-            } else if (controller.signal.aborted) {
-                setNotice('已停止等待，未能确认服务器是否取消。可直接重试相同选词和设置。');
-            } else {
-                setNotice('');
-                setError(message(error));
-            }
-            setBusy(false);
-        } finally {
-            active.current = null;
-            setCancelling(false);
-        }
-    }
-
-    async function cancelCreate() {
-        const current = active.current;
-        if (!current?.id || cancelling) return;
-        setCancelling(true);
-        try {
-            const {cancelled} = await api<{cancelled: boolean}>(`/generate/${current.id}/cancel`, {
-                body: {}, signal: AbortSignal.timeout(5000),
-            });
-            if (active.current === current && !cancelled) {
-                setNotice('未能取消，正在确认保存结果。');
-                setCancelling(false);
-            }
-        } catch {
-            current.controller.abort();
+            setError(message(error));
+            setImporting(false);
         }
     }
 
@@ -356,6 +350,11 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
             <p>{review ? '用本轮错词再练一篇，也可以从今日反馈中补充目标词。'
                 : '从墨墨的当天首次反馈中挑选目标词，把它们放进一篇短文里练习。'}</p>
         </header>
+        {job.busy && <div className="notice job-banner">
+            <strong>{job.progress}</strong>
+            <a href="#generation-controls">查看进度与取消</a>
+        </div>}
+        {!review && <ReviewQueue selected={selected} busy={busy} add={addWords} toggle={toggleWord}/>}
         <div className={review ? 'columns reviewing' : 'columns'}>
             <section className="surface" aria-labelledby="study-heading">
                 <div className="section-head">
@@ -571,18 +570,17 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
                             </div>
                         </details>}
                     </>}
-                    {notice && <p className="notice" role="status">{notice}</p>}
+                    {job.busy && <p className="muted small" role="status">可离开此页，完成后短文会保存到练习历史。</p>}
+                    {job.notice && <p className="notice" role="status">{job.notice}</p>}
                     {error && <p className="error" role="alert">{error}</p>}
-                    <div className="button-row">
+                    <div className="button-row" id="generation-controls">
                         <button className="button primary" type="submit" disabled={!canSubmit}>
-                            {busy ? (form === 'ai'
-                                    ? `${deepThinking ? 'DeepSeek Pro 正在生成' : '正在生成短文'}${elapsed > 0 ? `（已耗时 ${elapsed}s）` : ''}…`
-                                    : '正在准备…')
+                            {job.busy ? job.progress : importing ? '正在准备…'
                                 : form === 'import' ? '导入并开始练习' : sample ? '开始样例练习' : '生成并开始练习'}
                         </button>
-                        {busy && form === 'ai' &&
-                            <button className="button subtle" type="button" disabled={cancelling} onClick={() => void cancelCreate()}>
-                                {cancelling ? '正在取消…' : '取消生成'}
+                        {job.busy &&
+                            <button className="button subtle" type="button" disabled={job.starting || job.cancelling} onClick={() => void job.cancel()}>
+                                {job.cancelling ? '正在取消…' : '取消生成'}
                             </button>}
                     </div>
                 </form>

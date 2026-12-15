@@ -3,6 +3,7 @@ import {isTargetWord, maxTargetWords, normalizeWord, readingSentences, scoreAnsw
 import {HttpError, badInput, text} from './errors.mjs';
 import {hash} from './maimemo.mjs';
 import {withQuota} from './quotas.mjs';
+import {userReviews} from './reviews.mjs';
 import {addUsage, checkGeneration, requestModel} from './model-request.mjs';
 import {keepHistoryWrite} from './account-data.mjs';
 
@@ -270,6 +271,7 @@ export async function generateStory(body, request = fetch, reserve = async () =>
     let incompleteStory;
     let usage;
     for (let attempt = 0; attempt < 2; attempt++) {
+        context.progress?.(attempt === 0 ? 'writing' : incompleteStory ? 'supplementing' : 'rewriting');
         const requestedWords = incompleteStory ? missing : words;
         const prompt = incompleteStory ? supplementPrompt : [articlePrompt, paragraphTargets && groupedPrompt].filter(Boolean).join(' ');
         const result = await requestModel(model, modelOptions, [
@@ -341,11 +343,11 @@ export async function ownStory(db, userId, id) {
     return result;
 }
 
-// Coalesced callers detach independently. Only the last disconnect cancels upstream work.
+// Coalesced callers detach independently. Background jobs outlive the last connection.
 async function observe(task, res) {
     task.clients++;
     const close = () => {
-        if (--task.clients === 0 && !task.saving && !res.writableFinished) task.controller.abort();
+        if (--task.clients === 0 && !task.background && !task.saving && !res.writableFinished) task.controller.abort();
     };
     if (res.destroyed) close();
     else res.once('close', close);
@@ -368,6 +370,7 @@ export function registerStories(app, db, authorize, {request = fetch, deadline =
     const attempts = db.collection('practice_sessions');
     const translations = new Map();
     const generations = new Map();
+    const failures = new Map();
 
     async function save({user_id, history_version}, source, record) {
         const created_at = new Date();
@@ -381,10 +384,32 @@ export function registerStories(app, db, authorize, {request = fetch, deadline =
         res.status(201).json(await save(req.session, 'import', {story: importStory(req.body)}));
     });
 
+    app.get('/api/reviews', authorize, async (req, res) => {
+        res.json(await userReviews(db, req.session.user_id));
+    });
+
     function generationKey(userId, id) {
         if (typeof id !== 'string' || !/^[a-z0-9-]{8,80}$/i.test(id)) throw badInput('生成请求编号无效。');
         return hash(JSON.stringify([userId, id]));
     }
+
+    function running(id, task) {
+        return {job_id: id, status: 'running', stage: task.saving ? 'saving' : task.stage,
+            elapsed: Math.floor((Date.now() - task.started) / 1000)};
+    }
+
+    app.get('/api/generate/:id', authorize, async (req, res) => {
+        const {id} = req.params;
+        const {user_id} = req.session;
+        const key = generationKey(user_id, id);
+        const task = generations.get(key);
+        if (task) return res.json(running(id, task));
+        const saved = await stories.findOne({user_id, request_key: key}, {projection: {_id: 1}});
+        if (saved) return res.json({job_id: id, status: 'succeeded', id: saved._id});
+        const failure = failures.get(key);
+        if (failure && Date.now() < failure.until) return res.json({job_id: id, ...failure.result});
+        throw new HttpError(404, 'job_not_found', '未找到生成任务，请查看练习历史或使用相同设置重试。');
+    });
 
     app.post('/api/generate/:id/cancel', authorize, async (req, res) => {
         const key = generationKey(req.session.user_id, req.params.id);
@@ -395,24 +420,29 @@ export function registerStories(app, db, authorize, {request = fetch, deadline =
 
     app.post('/api/generate', authorize, async (req, res) => {
         const {user_id} = req.session;
-        const {request_id, words, level, style, deep_thinking} = req.body ?? {};
+        const {request_id, words, level, style, deep_thinking, background = false} = req.body ?? {};
+        if (typeof background !== 'boolean' || (background && request_id === undefined)) {
+            throw badInput('后台生成需要有效的请求编号。');
+        }
         const key = request_id === undefined ? null : generationKey(user_id, request_id);
         const fingerprint = hash(JSON.stringify([words, level, style, deep_thinking]));
         const conflict = () => new HttpError(409, 'generation_conflict', '该请求编号已用于其他生成内容。');
         let task = key && generations.get(key);
         if (task && task.fingerprint !== fingerprint) throw conflict();
         if (!task) {
+            // Both kinds of caller must see an ID conflict before accepting a replay.
+            const lookup = key && stories.findOne({user_id, request_key: key}).then(saved => {
+                if (saved && saved.request_hash !== fingerprint) throw conflict();
+                return saved;
+            });
             task = modelTask(async (current, signal) => {
-                if (key) {
-                    const saved = await stories.findOne({user_id, request_key: key});
-                    if (saved) {
-                        if (saved.request_hash !== fingerprint) throw conflict();
-                        return {id: saved._id, source: saved.source, story: saved.story, created_at: saved.created_at};
-                    }
-                }
+                const saved = await lookup;
+                if (saved) return {id: saved._id, source: saved.source, story: saved.story, created_at: saved.created_at};
                 checkGeneration(signal);
                 return withQuota(db, user_id, 'generation', async (reserve, receipt) => {
-                    const story = await generateStory(req.body, request, reserve, {db, signal});
+                    const story = await generateStory(req.body, request, reserve, {
+                        db, signal, progress: stage => { current.stage = stage; }
+                    });
                     checkGeneration(signal);
                     // This is the commit point. A late cancel must not undo a saved result.
                     current.saving = true;
@@ -423,10 +453,30 @@ export function registerStories(app, db, authorize, {request = fetch, deadline =
                 });
             }, deadline);
             if (key) {
+                task.lookup = lookup;
+                task.started = Date.now();
+                task.stage = 'preparing';
                 task.fingerprint = fingerprint;
+                failures.delete(key);
                 generations.set(key, task);
                 task.promise = task.promise.finally(() => generations.delete(key));
+                task.promise.catch(error => {
+                    if (!task.background) return;
+                    const failure = error instanceof HttpError
+                        ? {status: error.code === 'generation_cancelled' ? 'cancelled' : 'failed',
+                            code: error.code, message: error.message}
+                        : {status: 'failed', code: 'service_unavailable', message: '暂时无法生成，请稍后重试。'};
+                    if (!(error instanceof HttpError) || error.status >= 500) console.error('Request failed:', failure.code);
+                    if (failures.size >= 1000) failures.delete(failures.keys().next().value);
+                    failures.set(key, {result: failure, until: Date.now() + 900_000});
+                });
             }
+        }
+        if (background) {
+            task.background = true;
+            const saved = await task.lookup;
+            if (saved) return res.json({job_id: request_id, status: 'succeeded', id: saved._id});
+            return res.status(202).json(running(request_id, task));
         }
         const result = await observe(task, res);
         if (!res.destroyed) res.status(201).json(result);

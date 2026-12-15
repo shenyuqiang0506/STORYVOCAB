@@ -1,12 +1,45 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { missingWords, scoreAnswers, segmentText } from '../shared/cloze.mjs';
+import { closeSpelling, missingWords, scoreAnswers, segmentText } from '../shared/cloze.mjs';
+import {reviewSchedule} from '../api/reviews.mjs';
 import { importStory, generateStory, generationAvailability, ownStory, translateReadingParagraph } from '../api/stories.mjs';
 import { configureMaimemo, readToday } from '../api/maimemo.mjs';
 import { studyDate } from '../api/study.mjs';
 import { findWord } from '../api/dictionary.mjs';
 
 const vocabulary = [{ word: 'art' }, { word: "don't" }];
+
+test('close spelling is a one-edit hint, including declared forms, without granting credit', () => {
+  const entry = {word: 'run', forms: ['running']};
+  for (const word of ['RUnn', 'ru', 'sun', 'runing']) {
+    assert.equal(closeSpelling(word, entry), true);
+    assert.equal(scoreAnswers([entry], {1: word}).correct_count, 0);
+  }
+  for (const word of ['', '  ', 'Run', 'Running', 'urn', 'other']) assert.equal(closeSpelling(word, entry), false);
+});
+
+test('review dates use Beijing midnight, require due answers and restart on a mistake', async () => {
+  const attempts = [];
+  const answer = (day, correct, word = 'Art') => attempts.push({
+    checked_at: new Date(Date.UTC(2026, 0, day, 15, 59)), words: [word], answer_items: [{group_id: 1, correct}]
+  });
+  const after = day => reviewSchedule(attempts, new Date(Date.UTC(2026, 0, day, 16)));
+  answer(1, false);
+  answer(1, true);
+  assert.deepEqual((await after(1)).due, ['Art']);
+  answer(2, true, 'art');
+  answer(3, true);
+  assert.equal((await after(3)).next_date, '2026-01-05');
+  assert.deepEqual((await after(4)).due, ['art']);
+  answer(5, true);
+  assert.equal((await after(5)).next_date, '2026-01-12');
+  answer(12, true);
+  assert.equal((await after(12)).pending, 0);
+  answer(13, false);
+  answer(14, true);
+  answer(15, false);
+  assert.deepEqual((await after(15)).due, ['Art']);
+});
 
 test('matching and scoring share word groups and preserve original spelling', () => {
   const en = '“Art” and partial art-house: don’t forget Art [here].';

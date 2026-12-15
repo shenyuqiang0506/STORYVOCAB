@@ -1,5 +1,5 @@
-import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
-import {isTargetWord, readingSentences, segmentText, type Sentence} from '../../shared/cloze.mjs';
+import {useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent} from 'react';
+import {closeSpelling, isTargetWord, readingSentences, segmentText, type Sentence} from '../../shared/cloze.mjs';
 import {Dictionary} from './Dictionary';
 import {api, formatTime, message, type Practice as Result, type Session, type StoryRecord} from './api';
 
@@ -171,6 +171,21 @@ export function Practice({id, session}: { id: string; session: Session }) {
         attempt.current = null;
     }
 
+    function advance(event: KeyboardEvent<HTMLInputElement>) {
+        if (event.key !== 'Enter' || event.nativeEvent.isComposing || !reading.current) return;
+        event.preventDefault();
+        if (event.repeat || busy) return;
+        const first = new Map<string, HTMLInputElement>();
+        for (const field of reading.current.querySelectorAll<HTMLInputElement>('input.blank')) {
+            if (!first.has(field.name)) first.set(field.name, field);
+        }
+        const fields = [...first.values()];
+        const at = fields.findIndex(field => field.name === event.currentTarget.name);
+        const next = [...fields.slice(at + 1), ...fields.slice(0, at)].find(field => !field.value.trim());
+        if (next) next.focus();
+        else event.currentTarget.form?.requestSubmit();
+    }
+
     function reset(onlyMistakes = false) {
         const kept: Record<number, string> = {};
         if (onlyMistakes && score) {
@@ -203,12 +218,18 @@ export function Practice({id, session}: { id: string; session: Session }) {
         return segments.map(({text, group_id: group}, index) => {
             if (group !== undefined && filling) {
                 const grade = grades.get(group);
-                return <input
-                    className={`blank ${grade === true ? 'correct' : grade === false ? 'incorrect' : ''}`}
-                    key={index} aria-label={`空格 ${group}`} aria-invalid={grade === false || undefined}
-                    placeholder={String(group)}
-                    autoComplete="off" spellCheck={false} maxLength={120} value={answers[group] ?? ''}
-                    disabled={busy} onChange={event => update(group, event.target.value)}/>;
+                const answer = answers[group] ?? '';
+                const near = grade === false && closeSpelling(answer, story.vocabulary[group - 1]);
+                return <span key={index} className="blank-pair">
+                    <input className={`blank ${grade === true ? 'correct' : grade === false ? 'incorrect' : ''}`}
+                        name={String(group)} aria-label={`空格 ${group}`} aria-invalid={grade === false || undefined}
+                        placeholder={String(group)} onKeyDown={advance}
+                        autoComplete="off" spellCheck={false} maxLength={120} value={answer}
+                        disabled={busy} onChange={event => update(group, event.target.value)}/>
+                    {grade === false && <span className="blank-solution">
+                        {near && <span lang="zh">接近 · </span>}{text}
+                    </span>}
+                </span>;
             }
             if (!isTargetWord(text) || text.length > 60) return <span key={index}>{text}</span>;
             const word = <button key={index} type="button" className="word-lookup"
@@ -238,6 +259,9 @@ export function Practice({id, session}: { id: string; session: Session }) {
                 </header>
                 <form onSubmit={check}>
                     {filling && restored && <p className="muted small" role="status">已恢复上次作答，可以继续填写。</p>}
+                    {filling && (!score || score.correct_count < score.total_count) && <p className="muted small">{score
+                        ? '错题旁显示原文答案。「接近」表示只差一个字母，仍计为错题。'
+                        : '按回车跳到下一个未填空格，填完后按回车检查答案。'}</p>}
                     {filling && story.vocabulary.some(item => item.forms?.length) &&
                         <p className="muted small">同一编号只需填一次，可填目标词原形或文中对应的词形。</p>}
                     <div key={mode} ref={reading} className="reading-text" role="region" aria-label="短文正文" tabIndex={0}>

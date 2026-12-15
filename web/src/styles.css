@@ -373,6 +373,32 @@ summary {
     min-height: 32px;
 }
 
+.review-queue {
+    margin-bottom: 1rem;
+}
+
+.job-banner {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .5rem;
+    margin-bottom: 1rem;
+}
+
+.review-queue .section-head {
+    flex-wrap: wrap;
+}
+
+.review-queue .word-chip {
+    min-height: 36px;
+    background: var(--paper);
+}
+
+.review-queue .word-chip[aria-pressed='true'] {
+    color: white;
+    background: var(--green);
+}
+
 .import-matches {
     display: flex;
     align-items: center;
@@ -742,6 +768,26 @@ summary {
 .english .word-lookup:hover {
     background: var(--tint);
     border-radius: .16em;
+}
+
+.blank-pair {
+    display: inline-flex;
+    max-width: 100%;
+    vertical-align: middle;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .25rem;
+}
+
+.blank-solution {
+    color: var(--green);
+    font: 600 .95rem/1.4 system-ui, sans-serif;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.blank-solution span {
+    color: #86520e;
 }
 
 .english input.blank {

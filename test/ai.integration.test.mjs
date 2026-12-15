@@ -64,8 +64,96 @@ async function setup(t, request, deadline = 5000) {
     }
     const used = (user = 'alice', action) => getUserDailyQuotaUsed(db, user, action);
     const tokens = () => used('__site_global_tokens__', 'tokens');
-    return {db, post, used, tokens, stories: db.collection('generations')};
+    async function get(path, user = 'alice', status = 200) {
+        const response = await fetch(`http://127.0.0.1:${server.address().port}/api/${path}`, {headers: {User: user}});
+        const result = await response.json();
+        assert.equal(response.status, status, result.message);
+        return result;
+    }
+    return {db, post, get, used, tokens, stories: db.collection('generations')};
 }
+
+async function finished(get, path) {
+    for (let i = 0; i < 100; i++) {
+        const job = await get(path);
+        if (job.status !== 'running') return job;
+        await delay(10);
+    }
+    assert.fail('job did not finish');
+}
+
+test('background generation survives departure, shares work and exposes only the owner’s status', options, async t => {
+    const {promise: entered, resolve: started} = Promise.withResolvers();
+    const {promise: gate, resolve: finish} = Promise.withResolvers();
+    let calls = 0;
+    const {post, get, used, stories} = await setup(t, async () => {
+        calls++;
+        started();
+        await gate;
+        return reply(60);
+    });
+    const input = {...body(), background: true};
+    const path = 'generate/' + input.request_id;
+    assert.equal((await post('generate', input, 202)).job_id, input.request_id);
+    await entered;
+    assert.equal((await get(path)).stage, 'writing');
+    await get(path, 'bob', 404);
+    await post('generate', input, 202);
+    await post('generate', {...input, style: '旅行'}, 409);
+    finish();
+    const complete = await finished(get, path);
+    assert.equal(complete.status, 'succeeded');
+    assert.equal((await get(path)).id, complete.id);
+    await get(path, 'bob', 404);
+    await post('generate', {...input, style: '旅行'}, 409);
+    assert.equal((await post('generate', input, 200)).id, complete.id);
+    assert.equal((await post('generate', {...input, background: false}, 201)).id, complete.id);
+    assert.equal(calls, 1);
+    assert.equal(await used(), 1);
+    assert.equal(await stories.countDocuments(), 1);
+});
+
+test('background cancel and failed retry return terminal states after releasing quota', options, async t => {
+    let calls = 0;
+    const {promise, resolve} = Promise.withResolvers();
+    const {post, get, used, stories} = await setup(t, async (_url, {signal}) => {
+        if (++calls === 1) {
+            resolve();
+            await delay(4000, null, {signal});
+        }
+        return calls === 2 ? Response.json({}, {status: 502}) : reply(10);
+    });
+    const input = {...body(), background: true};
+    const path = 'generate/' + input.request_id;
+    await post('generate', input, 202);
+    await promise;
+    assert.equal((await post(path + '/cancel', {}, 200, 'bob')).cancelled, false);
+    assert.equal((await post(path + '/cancel', {}, 200)).cancelled, true);
+    assert.equal((await finished(get, path)).status, 'cancelled');
+    assert.equal(await used(), 0);
+    await post('generate', input, 202);
+    assert.equal((await finished(get, path)).code, 'model_unavailable');
+    assert.equal(await stories.countDocuments(), 0);
+    assert.equal(await used(), 0);
+    await post('generate', input, 202);
+    assert.equal((await finished(get, path)).status, 'succeeded');
+    assert.equal(await used(), 1);
+});
+
+test('review queue uses actual graded attempts and excludes other accounts and deleted stories', options, async t => {
+    const {db, get, post} = await setup(t, () => assert.fail('unexpected model request'));
+    const {id} = await post('stories/import', {en_paragraphs: ['Art helps me recall.'], vocabulary: valid.vocabulary}, 201);
+    const path = 'generations/' + id;
+    const attempt = {attempt_id: randomUUID(), answers: {2: 'recall'}};
+    await post(path + '/practice', attempt, 200);
+    await post(path + '/practice', attempt, 200);
+    assert.deepEqual((await get('reviews')).due, []);
+    await db.collection('practice_sessions').updateOne({}, {$set: {checked_at: new Date(Date.now() - 86_400_000)}});
+    assert.deepEqual((await get('reviews')).due, ['art']);
+    assert.equal((await get('reviews', 'bob')).pending, 0);
+    await post(path + '/delete', {}, 200);
+    assert.equal((await get('reviews')).pending, 0);
+});
 
 test('one request ID shares retries, remains replayable and rejects a changed payload', options, async t => {
     let calls = 0;

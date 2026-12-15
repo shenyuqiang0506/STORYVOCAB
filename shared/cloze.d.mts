@@ -12,6 +12,7 @@ export function readingSentences(paragraph: Paragraph): Array<{en: string; zh?: 
 export function normalizeWord(word: string): string;
 
 export function isTargetWord(word: string): boolean;
+export function closeSpelling(answer: string, entry: Vocabulary): boolean;
 
 export function segmentText(text: string, vocabulary: Vocabulary[], options?: {includeWords?: boolean}):
     { text: string; group_id?: number }[];
