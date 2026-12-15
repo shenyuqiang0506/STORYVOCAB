@@ -265,15 +265,35 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:15173:127.0.0.1:15173 user@serve
 
 ### 公网开放
 
-公网内测在独立目录生成一份新的 `.env`，沿用上节的凭证变量，另加 `STORYVOCAB_SITE`。将其设为公网 IPv4 或指向本机的域名，只填主机名或
+首次部署公网环境时，在 `/opt/storyvocab-public/.env` 保存独立配置，权限为 `600`。沿用上节的凭证变量，另加 `STORYVOCAB_SITE`。将其设为公网 IPv4 或指向本机的域名，只填主机名或
 IP。宿主机的 TCP 80 和 443 由 Caddy 发布，API、MongoDB 和静态 Web 走容器网络。Caddy 自动签发和续订短期 HTTPS 证书。TLS
 证书和数据库分别使用持久卷。[Let's Encrypt IP 地址证书](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability)
 
 从公网 IP 切换到域名时，先添加指向服务器公网 IP 的 A 记录，再把新域名填入 `STORYVOCAB_SITE`。将旧 IP 填入 `STORYVOCAB_LEGACY_SITE` 后，访问旧 IP 会通过 HTTPS 跳转到新域名的同一路径。首次访问新域名时需要重新登录。
 
+每次解包新版本后，进入服务器的 `/opt/storyvocab-public/releases/<commit>`，在构建前执行以下检查。发布命令中的 `--env-file` 只对当次调用生效。版本目录中的相对软链接让控制面板和后续手动启动也能读取同一份配置。已有部署缺少变量时，先检查路径，勿重新生成数据库密码或加密密钥。
+
+```sh
+(
+  set -eu
+  test -s ../../.env
+  test -f compose.public.yaml
+  grep -Fxq .env .dockerignore
+  if [ ! -e .env ] && [ ! -L .env ]; then
+    ln -s ../../.env .env
+  fi
+  test "$(readlink -f .env)" = /opt/storyvocab-public/.env
+  docker compose -f compose.preview.yaml -f compose.public.yaml config --quiet
+)
+```
+
+检查通过后，首次部署可启动全部服务。
+
 ```sh
 docker compose -f compose.preview.yaml -f compose.public.yaml up -d --build --wait
 ```
+
+已有环境只更新应用时，在同一版本目录执行 `docker compose -f compose.preview.yaml -f compose.public.yaml up -d --build --no-deps --wait api web`。网关配置有变动时先校验，再单独更新网关。换版本会改变 MongoDB 初始化脚本的挂载路径，全量更新可能重建数据库容器。仅需启动已部署的服务时使用 `docker compose -f compose.preview.yaml -f compose.public.yaml up -d --no-build --no-recreate --wait`。
 
 公网内测使用独立的数据库和登录会话，默认运行样例模型。网关为 API 设置按来源和全站的请求速率限制。面向更多用户开放前，按下表验收真实集成。启用墨墨
 OIDC 时，将回调地址登记为站点的 HTTPS 地址。
