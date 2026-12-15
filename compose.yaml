@@ -3,6 +3,7 @@ name: storyvocab
 x-api-environment: &api-environment
   MONGODB_URI: mongodb://mongo:27017/storyvocab_dev
   PUBLIC_ORIGIN: http://127.0.0.1:5173
+  TRUST_PROXY_IP: "true"
   AI_MODE: ${AI_MODE:-fixture}
   AI_BASE_URL: ${AI_BASE_URL:-}
   AI_MODEL: ${AI_MODEL:-}

@@ -20,6 +20,11 @@ export default defineConfig({
             '/api': {
                 target: process.env.API_PROXY_TARGET ?? 'http://127.0.0.1:3000',
                 changeOrigin: false,
+                configure(proxy) {
+                    proxy.on('proxyReq', (outgoing, request) => {
+                        outgoing.setHeader('X-Real-IP', request.socket.remoteAddress ?? '');
+                    });
+                },
             },
         },
     },

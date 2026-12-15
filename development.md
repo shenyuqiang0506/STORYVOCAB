@@ -80,6 +80,14 @@ docker compose run --rm --no-deps -T -e TEST_MONGODB_URI=mongodb://mongo:27017 a
 
 旧访客凭据不再提供登录或学习权限。原浏览器持有有效凭据时，可在注册邮箱时勾选保留旧记录。模拟词表只供登录后的邮箱账号使用。
 
+### 管理后台的用户 IP 查询
+
+登录或使用有效会话访问时，更新用户的 `last_active_ip`。地址变化立即覆盖，普通读请求在地址不变时最多每分钟更新一次活跃时间。旧访客、过期会话和已停用账号的请求均不更新 IP。没有记录的账号不回填历史地址。
+
+公网由 Caddy 覆盖 `X-Real-IP`，Nginx 透传至私有 API。本机和预览版 Compose 设置 `TRUST_PROXY_IP=true`，分别由 Vite 和 Nginx 覆盖该请求头。仅在 API 只能由受控代理访问时启用此配置。直接运行 HTTP API 时默认取连接对端地址。容器桥接或隧道可能使代理看到宿主机或隧道出口地址。
+
+管理员页面使用 `POST /api/admin/users/search`，将检索词 `q` 放入 JSON 请求体，分页和筛选仍走查询参数。完整 IP 按标准化后的地址精确匹配。普通用户的会话响应不含 IP。
+
 ### 墨墨授权与回跳
 
 1. 用户在账号页点击「前往墨墨授权」。`GET /api/auth/maimemo/start` 创建短时、一次性的授权事务，将 `state`

@@ -1,5 +1,7 @@
 import {randomBytes} from 'node:crypto';
 import {recordAdminAudit} from './admin-audit.mjs';
+import {validSessionModes} from './auth.mjs';
+import {normalizeIp} from './client-ip.mjs';
 import {HttpError, badInput} from './errors.mjs';
 import {hash} from './maimemo.mjs';
 import {quotaBucketId, resetUserDailyQuota} from './quotas.mjs';
@@ -41,13 +43,18 @@ export function registerAdminUsers(app, db, origin, requireAdmin) {
         return user;
     }
 
-    app.get('/api/admin/users', requireAdmin, async (req, res) => {
+    app.get('/api/admin/users', requireAdmin, listUsers);
+    // Keep the dashboard's searches out of reverse-proxy URL logs.
+    app.post('/api/admin/users/search', requireAdmin, listUsers);
+
+    async function listUsers(req, res) {
         const page = Number(req.query.page ?? 1);
         const offset = (page - 1) * pageSize;
         if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(offset)) {
             throw badInput('页码无效。');
         }
-        const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+        const query = req.method === 'POST' ? req.body?.q : req.query.q;
+        const q = typeof query === 'string' ? query.trim().toLowerCase() : '';
         if (q.length > 120) throw badInput('搜索词过长。');
         const typeFilter = typeof req.query.type === 'string' && req.query.type ? req.query.type : 'all';
         const maimemoFilter = typeof req.query.maimemo === 'string' && req.query.maimemo ? req.query.maimemo : 'all';
@@ -83,7 +90,10 @@ export function registerAdminUsers(app, db, origin, requireAdmin) {
             }
         }
 
-        if (q) {
+        const ip = normalizeIp(q);
+        if (ip) {
+            conditions.push({last_active_ip: ip});
+        } else if (q) {
             const regex = escapeRegex(q);
             const orClauses = [
                 {email: {$regex: regex, $options: 'i'}},
@@ -105,7 +115,7 @@ export function registerAdminUsers(app, db, origin, requireAdmin) {
             users.find(mongoFilter, {
                 projection: {
                     _id: 1, email: 1, maimemo_mode: 1, created_at: 1,
-                    last_active_at: 1, disabled_at: 1, daily_generation_limit: 1,
+                    last_active_at: 1, last_active_ip: 1, disabled_at: 1, daily_generation_limit: 1,
                 }
             }).sort({created_at: -1, _id: -1}).skip(offset).limit(pageSize + 1).toArray(),
             getSiteSettings(db),
@@ -127,7 +137,10 @@ export function registerAdminUsers(app, db, origin, requireAdmin) {
             ]).toArray(),
             quotas.find({_id: {$in: quotaIds}}).toArray(),
             sessions.aggregate([
-                {$match: {user_id: {$in: userIds}, expires_at: {$gt: new Date()}}},
+                {$match: {
+                    expires_at: {$gt: new Date()},
+                    $or: pageRecords.map(user => ({user_id: user._id, mode: {$in: validSessionModes(user)}})),
+                }},
                 {$group: {_id: '$user_id', count: {$sum: 1}}},
             ]).toArray(),
         ]) : [[], [], [], []];
@@ -168,11 +181,12 @@ export function registerAdminUsers(app, db, origin, requireAdmin) {
                     active_sessions: sessionsByUser.get(uid) ?? 0,
                     disabled_at: record.disabled_at instanceof Date ? record.disabled_at : null,
                     last_active_at: lastActive,
+                    last_active_ip: record.last_active_ip ?? null,
                     created_at: record.created_at instanceof Date ? record.created_at : null,
                 };
             }),
         });
-    });
+    }
 
     app.post('/api/admin/users/quota', requireAdmin, async (req, res) => {
         const body = req.body ?? {};

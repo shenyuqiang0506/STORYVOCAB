@@ -283,9 +283,10 @@
     padding: .45rem .6rem;
 }
 
-.admin-search-wide {
+.admin-filter-bar .admin-search-wide {
     flex: 1 1 15rem;
     max-width: 100%;
+    min-width: 0;
     width: auto;
 }
 
@@ -324,7 +325,7 @@
     color: #932d2d;
 }
 
-.admin-drawer, .admin-secret-box {
+.admin-secret-box {
     margin: .9rem var(--pad);
     padding: 1rem;
     border-radius: 12px;
@@ -346,21 +347,190 @@
     font-size: .8rem;
 }
 
-.admin-action-grid {
-    display: grid;
-    gap: .75rem;
+.admin-user-active code {
+    display: block;
+    width: fit-content;
+    max-width: 11rem;
+    overflow-wrap: anywhere;
+    user-select: all;
 }
 
-.admin-inline-control {
+@media (min-width: 62.01rem) {
+    .admin-user-identity {
+        width: 22%;
+    }
+
+    .admin-user-type, .admin-user-study, .admin-user-created, .admin-user-active {
+        white-space: nowrap;
+    }
+
+    .admin-user-active code {
+        white-space: normal;
+    }
+}
+
+.admin-user-row[data-selected] .admin-user-identity,
+.admin-user-detail > td {
+    box-shadow: inset 3px 0 var(--green);
+}
+
+.admin-user-row[data-selected] .admin-user-toggle button {
+    background: #e0efe6;
+    border-color: #bfd8ca;
+    color: var(--green);
+}
+
+.admin-user-detail > td {
+    background: #f5faf7;
+    border-bottom-color: #cfe0d6;
+    padding: .8rem 1rem 1rem;
+}
+
+.admin-user-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: .7rem;
+    overflow-wrap: anywhere;
+    scroll-margin-block: 1.5rem;
+}
+
+.admin-user-controls :is(.admin-secret-box, .admin-notice, .admin-error-box) {
+    margin: 0;
+}
+
+.admin-user-meta, .admin-user-actions, .admin-limit-form, .admin-limit-form label {
     display: flex;
     flex-wrap: wrap;
-    align-items: end;
-    gap: .6rem;
+    align-items: center;
+    gap: .5rem;
 }
 
-.admin-inline-control label {
-    flex: 1 1 14rem;
+.admin-user-meta {
+    color: var(--muted);
     font-size: .82rem;
+    column-gap: 1.3rem;
+}
+
+.admin-user-meta strong {
+    color: var(--ink);
+    font-weight: 600;
+}
+
+.admin-user-meta .admin-find-ip {
+    color: var(--green);
+    background: transparent;
+    border: 0;
+    gap: .3rem;
+    font-size: inherit;
+    padding: .1rem 0;
+}
+
+.admin-find-ip svg {
+    width: 1rem;
+    height: 1rem;
+}
+
+.admin-user-actions {
+    justify-content: space-between;
+    row-gap: .75rem;
+}
+
+.admin-limit-form label {
+    font-size: .84rem;
+    font-weight: 500;
+}
+
+.admin-limit-form input[type=number] {
+    width: 6.5rem;
+    padding: .45rem .55rem;
+}
+
+@media (max-width: 62rem) {
+    .admin-users-table, .admin-users-table tbody, .admin-user-detail, .admin-user-detail td {
+        display: block;
+    }
+
+    .admin-users-table thead {
+        position: absolute;
+        clip-path: inset(50%);
+        height: 1px;
+        width: 1px;
+        overflow: hidden;
+    }
+
+    .admin-user-row {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-areas:
+            "identity identity kind toggle"
+            "study usage active created";
+        gap: .7rem;
+        padding: 1rem;
+        border-bottom: 1px solid var(--line);
+    }
+
+    .admin-user-row td {
+        padding: 0;
+        border: 0;
+        min-width: 0;
+    }
+
+    .admin-user-row[data-selected] {
+        box-shadow: inset 3px 0 var(--green);
+    }
+
+    .admin-user-row[data-selected] .admin-user-identity {
+        box-shadow: none;
+    }
+
+    .admin-user-row [data-label]::before {
+        display: block;
+        color: var(--muted);
+        font-size: .75rem;
+        margin-bottom: .15rem;
+        content: attr(data-label);
+    }
+
+    .admin-user-identity { grid-area: identity; }
+    .admin-user-type { grid-area: kind; }
+    .admin-user-study { grid-area: study; }
+    .admin-user-usage { grid-area: usage; }
+    .admin-user-active { grid-area: active; }
+    .admin-user-created { grid-area: created; }
+    .admin-user-toggle { grid-area: toggle; justify-self: end; }
+    .admin-user-status { grid-area: toggle; align-self: center; }
+
+    .admin-user-active code {
+        max-width: 100%;
+    }
+}
+
+@media (max-width: 44rem) {
+    .admin-user-row {
+        grid-template-areas:
+            "identity identity identity toggle"
+            "kind kind kind status"
+            "study study usage usage"
+            "active active created created";
+    }
+
+    .admin-user-status {
+        grid-area: status;
+        justify-self: end;
+    }
+
+    .admin-user-type .admin-subnote {
+        display: inline;
+        margin-left: .45rem;
+    }
+
+    .admin-filter-bar .admin-search-wide {
+        flex-basis: 100%;
+    }
+
+    .admin-user-controls button {
+        padding-inline: .6rem;
+    }
 }
 
 .admin-btn-row {

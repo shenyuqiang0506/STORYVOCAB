@@ -30,6 +30,7 @@ services:
       NODE_ENV: production
       MONGODB_URI: mongodb://storyvocab:${PREVIEW_MONGO_APP_PASSWORD:?Set the preview MongoDB application password}@mongo:27017/storyvocab
       PUBLIC_ORIGIN: http://127.0.0.1:15173
+      TRUST_PROXY_IP: "true"
       SESSION_COOKIE_PREFIX: sv_preview
       ADMIN_ACCESS_KEY: ${ADMIN_ACCESS_KEY:-}
       TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:?Set a separate preview encryption key}

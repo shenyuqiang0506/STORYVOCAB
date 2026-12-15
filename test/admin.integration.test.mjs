@@ -199,9 +199,10 @@ test('admin 4-tab APIs cover token analytics, user controls, dynamic site settin
     const server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const originUrl = new URL(`http://127.0.0.1:${server.address().port}`);
-    const authorize = registerAuth(app, db, originUrl);
+    const publicOrigin = new URL('https://study.example.test');
+    const authorize = registerAuth(app, db, publicOrigin);
     registerStories(app, db, authorize);
-    registerAdmin(app, db, originUrl);
+    registerAdmin(app, db, publicOrigin);
     app.use((error, _req, res, _next) => {
         if (error instanceof HttpError) return res.status(error.status).json({code: error.code, message: error.message});
         res.status(500).json({code: 'internal', message: error.message});
@@ -216,13 +217,13 @@ test('admin 4-tab APIs cover token analytics, user controls, dynamic site settin
         }
     });
 
-    function clientAgent() {
+    function clientAgent(source = '192.0.2.15') {
         const jar = new Map();
         return {
-            async call(path, {body, status = 200} = {}) {
+            async call(path, {body, status = 200, ip = source} = {}) {
                 const response = await fetch(`${originUrl.origin}/api${path}`, {
                     method: body === undefined ? 'GET' : 'POST',
-                    headers: {'Content-Type': 'application/json', Cookie: [...jar.values()].join('; ')},
+                    headers: {'Content-Type': 'application/json', Cookie: [...jar.values()].join('; '), 'X-Real-IP': ip},
                     body: body === undefined ? undefined : JSON.stringify(body),
                 });
                 for (const header of response.headers.getSetCookie()) {
@@ -237,7 +238,7 @@ test('admin 4-tab APIs cover token analytics, user controls, dynamic site settin
     }
 
     const alice = clientAgent();
-    const bob = clientAgent();
+    const bob = clientAgent('192.0.2.150');
     const password = 'test-password-1234';
     await alice.call('/auth/email/register', {status: 201, body: {email: 'alice@example.test', password}});
     await bob.call('/auth/email/register', {status: 201, body: {email: 'bob@example.test', password}});
@@ -300,10 +301,40 @@ test('admin 4-tab APIs cover token analytics, user controls, dynamic site settin
     await db.collection('generations').deleteOne({_id: insertedId});
     assert.equal((await admin1.call('/admin/overview')).tokens.total.total_tokens, 550);
 
+    // Old guest cookies and sessions superseded by email binding cannot authorize requests.
+    const expires_at = new Date(Date.now() + 60_000);
+    await db.collection('users').insertOne({_id: 'guest:legacy', created_at: new Date()});
+    await db.collection('sessions').insertMany([
+        {_id: 'legacy', user_id: 'guest:legacy', mode: 'guest', expires_at},
+        {_id: 'superseded', user_id: aliceDoc._id, mode: 'oidc', expires_at},
+        {_id: 'expired', user_id: aliceDoc._id, mode: 'email', expires_at: new Date(0)},
+    ]);
+    const legacy = await admin1.call('/admin/users?type=guest');
+    assert.equal(legacy.items[0].active_sessions, 0);
+    assert.equal(legacy.items[0].last_active_ip, null);
+
+    // Only a complete, normalized address should match, and only administrators may see it.
+    await alice.call('/admin/users?q=192.0.2.15', {status: 401});
+    const byIp = await admin1.call('/admin/users?q=192.0.2.15');
+    assert.deepEqual(byIp.items.map(user => [user.email, user.last_active_ip]), [['alice@example.test', '192.0.2.15']]);
+    assert.equal((await admin1.call('/admin/users?q=192.0.2')).total, 0);
+    assert.equal((await admin1.call('/admin/users?q=192.0.2.15&type=guest')).total, 0);
+    const visit = await alice.call('/auth/session', {ip: '2001:0db8:0000::AB'});
+    assert.equal('last_active_ip' in visit, false);
+    assert.equal((await admin1.call('/admin/users?q=192.0.2.15')).total, 0);
+    await alice.call('/admin/users/search', {body: {q: '2001:db8::ab'}, status: 401});
+    const byIpv6 = await admin1.call('/admin/users/search?type=email', {body: {q: '2001:db8::ab'}});
+    assert.deepEqual(byIpv6.items.map(user => user.last_active_ip), ['2001:db8::ab']);
+    await alice.call('/generations', {ip: '::ffff:1:1:1'});
+    assert.equal((await admin1.call('/admin/users?q=::ffff:1:1:1')).items[0].last_active_ip, '::ffff:1:1:1');
+    await alice.call('/generations', {ip: '::ffff:192.0.2.150'});
+    assert.equal((await admin1.call('/admin/users?q=192.0.2.150')).total, 2);
+
     // 2. Server-side user search & per-user quota override + reset
     const searchRes = await admin1.call('/admin/users?q=alice@example.test&type=email');
     assert.equal(searchRes.total, 1);
     assert.equal(searchRes.items[0].email, 'alice@example.test');
+    assert.equal(searchRes.items[0].active_sessions, 1);
     assert.equal(searchRes.items[0].stories_count, 2);
     assert.equal(searchRes.items[0].practices_count, 1);
     const aliceUid = searchRes.items[0].uid;

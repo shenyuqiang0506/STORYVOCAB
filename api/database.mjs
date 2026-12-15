@@ -10,11 +10,15 @@ export async function connectDatabase() {
 export function createIndexes(db) {
     return Promise.all([
         db.collection('sessions').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
+        db.collection('sessions').createIndex({user_id: 1, mode: 1, expires_at: 1}),
         db.collection('guest_browsers').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
         db.collection('admin_sessions').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
         db.collection('admin_challenges').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
         db.collection('admin_auth_rates').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
         db.collection('users').createIndex({created_at: -1, _id: -1}),
+        db.collection('users').createIndex({last_active_ip: 1, created_at: -1, _id: -1}, {
+            partialFilterExpression: {last_active_ip: {$type: 'string'}}
+        }),
         db.collection('users').createIndex({email: 1}, {
             unique: true, partialFilterExpression: {email: {$type: 'string'}}
         }),

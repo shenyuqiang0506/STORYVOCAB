@@ -1,4 +1,5 @@
 import {createCipheriv, createDecipheriv, randomBytes} from 'node:crypto';
+import {clientIp} from './client-ip.mjs';
 import {registerEmailAuth} from './email-auth.mjs';
 import {HttpError, badInput} from './errors.mjs';
 import {hash, readToday, tokenPage} from './maimemo.mjs';
@@ -9,6 +10,12 @@ import {generationAvailability} from './stories.mjs';
 const sessionAge = 30 * 24 * 60 * 60 * 1000;
 const stateAge = 5 * 60 * 1000;
 const secret = () => randomBytes(32).toString('base64url');
+
+// Historical guest/fixture cookies can only be used when claiming history.
+export function validSessionModes(user) {
+    if (!user || user.disabled_at) return [];
+    return user.email ? ['email'] : ['token', 'oidc'];
+}
 
 export function cookie(req, name) {
     const entry = req.headers.cookie?.split(';').map(item => item.trim()).find(item => item.startsWith(`${name}=`));
@@ -74,12 +81,22 @@ export function registerAuth(app, db, origin) {
         const value = cookie(req, sessionCookie);
         if (!value) return null;
         const session = await sessions.findOne({_id: hash(value), expires_at: {$gt: new Date()}});
-        if (!session || !['email', 'token', 'oidc'].includes(session.mode)) return null;
+        if (!session) return null;
         const user = await users.findOne({_id: session.user_id}, {projection: {
-            email: 1, maimemo_mode: 1, history_version: 1, maimemo_revision: 1, disabled_at: 1
+            email: 1, maimemo_mode: 1, history_version: 1, maimemo_revision: 1, disabled_at: 1,
+            last_active_at: 1, last_active_ip: 1,
         }});
-        const email = user?.email ?? null;
-        if (!user || user.disabled_at || Boolean(email) !== (session.mode === 'email')) return null;
+        if (!validSessionModes(user).includes(session.mode)) return null;
+        const ip = clientIp(req, origin);
+        const now = new Date();
+        // Keep reads such as generation polling from writing on every request.
+        if (ip !== user.last_active_ip || req.method === 'POST' || !user.last_active_at ||
+            now.getTime() - user.last_active_at.getTime() >= 60_000) {
+            await users.updateOne({_id: session.user_id}, {
+                $set: {last_active_at: now, last_active_ip: ip}
+            }).catch(() => {});
+        }
+        const email = user.email ?? null;
         return {
             ...session, email,
             history_version: user?.history_version ?? 0,
@@ -111,7 +128,7 @@ export function registerAuth(app, db, origin) {
         const sessionId = secret();
         const now = new Date();
         await users.updateOne({_id: userId}, {
-            $set: {last_active_at: now},
+            $set: {last_active_at: now, last_active_ip: clientIp(req, origin)},
             $setOnInsert: {created_at: now, settings: {}}
         }, {upsert: true});
         await sessions.insertOne({
@@ -128,9 +145,6 @@ export function registerAuth(app, db, origin) {
         const session = await current(req);
         if (!session) throw new HttpError(401, 'session_required', '请先登录。');
         req.session = session;
-        if (req.method === 'POST') {
-            void users.updateOne({_id: session.user_id}, {$set: {last_active_at: new Date()}}).catch(() => {});
-        }
         next();
     }
 

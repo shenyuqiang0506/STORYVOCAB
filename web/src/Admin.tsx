@@ -1,9 +1,9 @@
-import {useEffect, useState, type FormEvent} from 'react';
+import {Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent} from 'react';
 import {api, ApiError, message} from './api';
 import './admin.css';
 
 const accountTypes: Record<string, string> = {
-    guest: '访客',
+    guest: '旧访客',
     fixture: '模拟墨墨',
     token: '墨墨 Token',
     oidc: '墨墨授权',
@@ -118,6 +118,7 @@ type AdminUserItem = {
     active_sessions: number;
     disabled_at: string | null;
     last_active_at: string | null;
+    last_active_ip: string | null;
     created_at: string | null;
 };
 
@@ -497,7 +498,125 @@ function OverviewTab() {
     </>;
 }
 
+type IssuedReset = {email: string; token: string; link: string; expires_at: string};
+
+function UserControls({user, defaultLimit, loading, onChanged, onSearchIp}: {
+    user: AdminUserItem;
+    defaultLimit: number;
+    loading: boolean;
+    onChanged: () => void;
+    onSearchIp: (ip: string) => void;
+}) {
+    const [customLimit, setCustomLimit] = useState(String(user.daily_generation_limit ?? ''));
+    const [issuedReset, setIssuedReset] = useState<IssuedReset | null>(null);
+    const [busy, setBusy] = useState(false);
+    const [notice, setNotice] = useState('');
+    const [error, setError] = useState('');
+    const {uid, last_active_ip: ip} = user;
+    const target = user.email ?? `编号 ${user.id.slice(0, 12)}`;
+    const disabled = busy || loading;
+    const controls = useRef<HTMLDivElement>(null);
+
+    useLayoutEffect(() => {
+        controls.current?.scrollIntoView({block: 'nearest'});
+    }, []);
+
+    async function runAction(confirmText: string, action: () => Promise<string>) {
+        if (disabled || !window.confirm(confirmText)) return;
+        setBusy(true);
+        setError('');
+        setNotice('');
+        setIssuedReset(null);
+        try {
+            setNotice(await action());
+            onChanged();
+        } catch (err) {
+            setError(message(err));
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    function saveLimit(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        const limit = customLimit === '' ? null : Number(customLimit);
+        const next = limit === null ? `全站默认值（${defaultLimit} 次）` : `${limit} 次`;
+        void runAction(`确认将「${target}」的每日 AI 上限设为${next}？`, async () => {
+            await api('/admin/users/quota', {body: {uid, daily_generation_limit: limit}});
+            return '已更新每日 AI 上限。';
+        });
+    }
+
+    return <div ref={controls} className="admin-user-controls" role="region" aria-label={`管理 ${target}`}>
+        <div className="admin-user-meta">
+            <span>今日 AI 已用 <strong>{user.today_ai_used} / {user.effective_daily_limit}</strong> 次</span>
+            <span>有效会话 <strong>{user.active_sessions}</strong> 个</span>
+            {ip && <button type="button" className="admin-find-ip" disabled={disabled}
+                           onClick={() => onSearchIp(ip)}><Icon name="search"/>查同 IP</button>}
+        </div>
+        <div className="admin-user-actions">
+            <form className="admin-limit-form" onSubmit={saveLimit}>
+                <label>每日上限
+                    <input type="number" min={0} max={500} step={1} placeholder={`默认 ${defaultLimit}`}
+                           title={`留空使用全站默认值（${defaultLimit} 次）`} disabled={disabled}
+                           value={customLimit} onChange={event => setCustomLimit(event.target.value)}/>
+                </label>
+                <button type="submit" disabled={disabled}>保存上限</button>
+                <button type="button" disabled={disabled} onClick={() => void runAction(
+                    `确认重置「${target}」今日已用 AI 额度？`,
+                    async () => {
+                        await api('/admin/users/quota', {body: {uid, reset_today: true}});
+                        return '已清零今日已用 AI 额度。';
+                    }
+                )}>重置今日额度</button>
+            </form>
+            <div className="admin-btn-row">
+                <button type="button" disabled={disabled || !user.active_sessions} onClick={() => void runAction(
+                    `确认强制下线「${target}」的全部有效会话？`,
+                    async () => {
+                        await api('/admin/users/logout', {body: {uid}});
+                        return '已清理该账号的登录会话。';
+                    }
+                )}>强制下线</button>
+                {user.email && <button type="button" disabled={disabled} onClick={() => void runAction(
+                    `确认为「${target}」签发 30 分钟有效的一次性密码重置口令？`,
+                    async () => {
+                        setIssuedReset(await api<IssuedReset>('/admin/users/reset-password-token', {body: {uid}}));
+                        return '';
+                    }
+                )}>生成重置密码口令</button>}
+                <button type="button" className={user.disabled_at ? '' : 'admin-danger-btn'}
+                        disabled={disabled} onClick={() => void runAction(
+                    user.disabled_at
+                        ? `确认恢复账号「${target}」？`
+                        : `确认停用账号「${target}」并清空其当前会话？`,
+                    async () => {
+                        await api('/admin/users/status', {body: {uid, disabled: !user.disabled_at}});
+                        return user.disabled_at ? '账号已恢复正常。' : '账号已停用并清理全部会话。';
+                    }
+                )}>{user.disabled_at ? '恢复账号' : '停用账号'}</button>
+            </div>
+        </div>
+        {notice && <p className="admin-notice" role="status">{notice}</p>}
+        {error && <p className="admin-error-box" role="alert">{error}</p>}
+        {issuedReset && <div className="admin-secret-box" role="region" aria-label="一次性重置密码口令">
+            <div>
+                <strong>已为 {issuedReset.email} 生成一次性重置口令</strong>
+                <p className="admin-subnote">有效期至 {formatDate(issuedReset.expires_at)}，单次使用后立即失效。</p>
+                <code>{issuedReset.token}</code>
+                <code>{issuedReset.link}</code>
+            </div>
+            <div className="admin-btn-row">
+                <button type="button" onClick={() => void navigator.clipboard?.writeText(issuedReset.link)}>复制重置链接</button>
+                <button type="button" onClick={() => void navigator.clipboard?.writeText(issuedReset.token)}>复制口令</button>
+                <button type="button" onClick={() => setIssuedReset(null)}>关闭</button>
+            </div>
+        </div>}
+    </div>;
+}
+
 function UsersTab() {
+    const searchInput = useRef<HTMLInputElement>(null);
     const [page, setPage] = useState(1);
     const [qInput, setQInput] = useState('');
     const [q, setQ] = useState('');
@@ -507,30 +626,27 @@ function UsersTab() {
     const [data, setData] = useState<AdminUsersResponse | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
-    const [notice, setNotice] = useState('');
     const [selectedUid, setSelectedUid] = useState<string | null>(null);
-    const [customLimit, setCustomLimit] = useState('');
-    const [actionBusy, setActionBusy] = useState(false);
-    const [issuedReset, setIssuedReset] = useState<{ email: string; token: string; link: string; expires_at: string } | null>(null);
     const [reloadTick, setReloadTick] = useState(0);
 
     useEffect(() => {
         const controller = new AbortController();
         setLoading(true);
-        const params = new URLSearchParams({
-            page: String(page),
-            q,
-            type,
-            maimemo,
-            status,
-        });
-        void api<AdminUsersResponse>(`/admin/users?${params.toString()}`, {signal: controller.signal})
+        const params = new URLSearchParams({page: String(page), type, maimemo, status});
+        const path = q ? '/admin/users/search' : '/admin/users';
+        void api<AdminUsersResponse>(`${path}?${params}`, {signal: controller.signal, body: q ? {q} : undefined})
             .then(result => {
+                if (controller.signal.aborted) return;
                 setData(result);
+                setSelectedUid(uid => result.items.some(user => user.uid === uid) ? uid : null);
                 setError('');
             })
             .catch(err => {
-                if (!controller.signal.aborted) setError(message(err));
+                if (!controller.signal.aborted) {
+                    setData(null);
+                    setSelectedUid(null);
+                    setError(message(err));
+                }
             })
             .finally(() => {
                 if (!controller.signal.aborted) setLoading(false);
@@ -538,47 +654,38 @@ function UsersTab() {
         return () => controller.abort();
     }, [page, q, type, maimemo, status, reloadTick]);
 
-    const selectedUser = data?.items.find(item => item.uid === selectedUid) ?? null;
-
-    function selectUser(user: AdminUserItem) {
-        if (selectedUid === user.uid) {
-            setSelectedUid(null);
-            return;
-        }
-        setSelectedUid(user.uid);
-        setCustomLimit(user.daily_generation_limit !== null ? String(user.daily_generation_limit) : '');
-        setIssuedReset(null);
-        setNotice('');
-        setError('');
+    function refresh() {
+        setReloadTick(value => value + 1);
     }
 
-    async function runUserAction(confirmText: string, fn: () => Promise<string>) {
-        if (actionBusy || !window.confirm(confirmText)) return;
-        setActionBusy(true);
-        setError('');
-        setNotice('');
-        try {
-            const msg = await fn();
-            setNotice(msg);
-            setReloadTick(value => value + 1);
-        } catch (err) {
-            setError(message(err));
-        } finally {
-            setActionBusy(false);
-        }
+    function changePage(next: number) {
+        setSelectedUid(null);
+        setPage(next);
+    }
+
+    function searchAll(query: string) {
+        setQInput(query);
+        setQ(query);
+        setType('all');
+        setMaimemo('all');
+        setStatus('all');
+        changePage(1);
+        searchInput.current?.focus();
+        refresh();
     }
 
     function submitSearch(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        setPage(1);
+        changePage(1);
         setQ(qInput.trim());
+        refresh();
     }
 
     return <>
         <div className="admin-heading">
             <h1>用户管理</h1>
             <span>{data ? `共 ${number.format(data.total)} 位匹配用户` : ''}</span>
-            <button type="button" disabled={loading} onClick={() => setReloadTick(value => value + 1)}>
+            <button type="button" disabled={loading} onClick={refresh}>
                 <Icon name="refresh"/>{loading ? '刷新中' : '刷新'}
             </button>
         </div>
@@ -587,11 +694,14 @@ function UsersTab() {
             <form className="admin-filter-bar" onSubmit={submitSearch}>
                 <div className="admin-search admin-search-wide">
                     <Icon name="search"/>
-                    <input type="search" placeholder="按完整邮箱或用户编号跨页搜索"
-                           aria-label="按完整邮箱或用户编号跨页搜索"
+                    <input ref={searchInput} type="search" autoComplete="off" spellCheck={false} placeholder="搜索邮箱、用户编号或完整 IP"
+                           aria-label="搜索邮箱、用户编号或完整 IP"
                            value={qInput} onChange={event => setQInput(event.target.value)}/>
                 </div>
-                <select aria-label="账户类型" value={type} onChange={event => { setType(event.target.value); setPage(1); }}>
+                <select aria-label="账户类型" value={type} onChange={event => {
+                    setType(event.target.value);
+                    changePage(1);
+                }}>
                     <option value="all">全部账户类型</option>
                     <option value="email">邮箱账号</option>
                     <option value="token">墨墨 Token</option>
@@ -599,172 +709,103 @@ function UsersTab() {
                     <option value="fixture">模拟墨墨</option>
                     <option value="guest">旧访客</option>
                 </select>
-                <select aria-label="墨墨连接状态" value={maimemo} onChange={event => { setMaimemo(event.target.value); setPage(1); }}>
+                <select aria-label="墨墨连接状态" value={maimemo} onChange={event => {
+                    setMaimemo(event.target.value);
+                    changePage(1);
+                }}>
                     <option value="all">全部墨墨状态</option>
                     <option value="token">Token 已连</option>
                     <option value="oidc">OIDC 已连</option>
                     <option value="fixture">模拟词表</option>
                     <option value="none">未连接</option>
                 </select>
-                <select aria-label="账号状态" value={status} onChange={event => { setStatus(event.target.value); setPage(1); }}>
+                <select aria-label="账号状态" value={status} onChange={event => {
+                    setStatus(event.target.value);
+                    changePage(1);
+                }}>
                     <option value="all">全部账号状态</option>
                     <option value="active">正常</option>
                     <option value="disabled">已停用</option>
                 </select>
                 <button type="submit">检索</button>
                 {(q || type !== 'all' || maimemo !== 'all' || status !== 'all') &&
-                    <button type="button" onClick={() => {
-                        setQInput('');
-                        setQ('');
-                        setType('all');
-                        setMaimemo('all');
-                        setStatus('all');
-                        setPage(1);
-                    }}>重置</button>}
+                    <button type="button" onClick={() => searchAll('')}>重置</button>}
             </form>
 
-            {notice && <p className="admin-notice" role="status">{notice}</p>}
             {error && <p className="admin-error-box" role="alert">{error}</p>}
 
-            {issuedReset && <div className="admin-secret-box" role="region" aria-label="一次性重置密码口令">
-                <div>
-                    <strong>已为 {issuedReset.email} 生成一次性重置口令</strong>
-                    <p className="admin-subnote">有效期至 {formatDate(issuedReset.expires_at)}，单次使用后立即失效。</p>
-                    <code>{issuedReset.token}</code>
-                    <code>{issuedReset.link}</code>
-                </div>
-                <div className="admin-btn-row">
-                    <button type="button" onClick={() => void navigator.clipboard?.writeText(issuedReset.link)}>复制重置链接</button>
-                    <button type="button" onClick={() => void navigator.clipboard?.writeText(issuedReset.token)}>复制口令</button>
-                    <button type="button" onClick={() => setIssuedReset(null)}>关闭</button>
-                </div>
-            </div>}
-
-            {selectedUser && <div className="admin-drawer" role="region" aria-label="用户精细操作">
-                <div className="admin-flex-between">
-                    <div>
-                        <strong>管控目标：{selectedUser.email ?? `编号 ${selectedUser.id.slice(0, 12)}`}</strong>
-                        <span className="admin-subnote">
-                            {' '}· 活跃会话 {selectedUser.active_sessions} 个 · 今日额度 {selectedUser.today_ai_used} / {selectedUser.effective_daily_limit}
-                        </span>
-                    </div>
-                    <button type="button" onClick={() => setSelectedUid(null)}>收起</button>
-                </div>
-                <div className="admin-action-grid">
-                    <div className="admin-inline-control">
-                        <label>自定义日配额（空=全局默认 {data?.default_daily_limit ?? 20}）
-                            <input type="number" min={0} max={500} placeholder="默认"
-                                   value={customLimit} onChange={event => setCustomLimit(event.target.value)}/>
-                        </label>
-                        <button type="button" disabled={actionBusy} onClick={() => void runUserAction(
-                            `确认保存用户「${selectedUser.email ?? selectedUser.id.slice(0, 12)}」的自定义每日配额？此操作将写入审计日志。`,
-                            async () => {
-                                await api('/admin/users/quota', {
-                                    body: {
-                                        uid: selectedUser.uid,
-                                        daily_generation_limit: customLimit.trim() === '' ? null : Number(customLimit),
-                                    }
-                                });
-                                return '已更新该用户的每日 AI 配额上限。';
-                            }
-                        )}>保存上限</button>
-                    </div>
-                    <div className="admin-btn-row">
-                        <button type="button" disabled={actionBusy} onClick={() => void runUserAction(
-                            `确认重置「${selectedUser.email ?? selectedUser.id.slice(0, 12)}」今日已用 AI 额度？`,
-                            async () => {
-                                await api('/admin/users/quota', {body: {uid: selectedUser.uid, reset_today: true}});
-                                return '已清零该用户今日已用 AI 额度。';
-                            }
-                        )}>重置今日额度</button>
-                        <button type="button" disabled={actionBusy} onClick={() => void runUserAction(
-                            `确认强制下线「${selectedUser.email ?? selectedUser.id.slice(0, 12)}」的全部活跃会话？`,
-                            async () => {
-                                const res = await api<{ deleted_sessions: number }>('/admin/users/logout', {
-                                    body: {uid: selectedUser.uid}
-                                });
-                                return `已清理 ${res.deleted_sessions} 个活跃会话。`;
-                            }
-                        )}>强制下线</button>
-                        <button type="button" className={selectedUser.disabled_at ? '' : 'admin-danger-btn'}
-                                disabled={actionBusy} onClick={() => void runUserAction(
-                            selectedUser.disabled_at
-                                ? `确认恢复账号「${selectedUser.email ?? selectedUser.id.slice(0, 12)}」？`
-                                : `确认停用账号「${selectedUser.email ?? selectedUser.id.slice(0, 12)}」并清空其当前会话？`,
-                            async () => {
-                                await api('/admin/users/status', {
-                                    body: {uid: selectedUser.uid, disabled: !selectedUser.disabled_at}
-                                });
-                                return selectedUser.disabled_at ? '账号已恢复正常。' : '账号已停用并清理全部会话。';
-                            }
-                        )}>{selectedUser.disabled_at ? '恢复账号' : '停用账号'}</button>
-                        {selectedUser.email && <button type="button" disabled={actionBusy} onClick={() => void runUserAction(
-                            `确认为「${selectedUser.email}」签发 30 分钟有效的一次性密码重置口令？`,
-                            async () => {
-                                const res = await api<{ email: string; token: string; link: string; expires_at: string }>(
-                                    '/admin/users/reset-password-token',
-                                    {body: {uid: selectedUser.uid}}
-                                );
-                                setIssuedReset(res);
-                                return '已生成一次性密码重置口令。';
-                            }
-                        )}>生成重置密码口令</button>}
-                    </div>
-                </div>
-            </div>}
-
             {data && data.items.length > 0 ? <div className="admin-table-scroll">
-                <table className="admin-data-table">
+                <table className="admin-data-table admin-users-table">
                     <thead>
                     <tr>
                         <th>邮箱 / 编号</th>
                         <th>类型 / 墨墨</th>
                         <th>短文 / 练习</th>
                         <th>今日 AI 额度</th>
-                        <th>最近活跃</th>
+                        <th>最近活跃 / IP</th>
                         <th>状态</th>
                         <th>创建时间</th>
                         <th>操作</th>
                     </tr>
                     </thead>
                     <tbody>
-                    {data.items.map(user => <tr key={user.uid} data-selected={selectedUid === user.uid || undefined}>
-                        <td>
-                            <div className="admin-user-cell">
-                                <strong>{user.email ?? '未绑定邮箱'}</strong>
-                                <code>{user.id.slice(0, 12)}</code>
-                            </div>
-                        </td>
-                        <td>
-                            <span className="admin-type" data-type={user.type}>{accountTypes[user.type] ?? user.type}</span>
-                            <div className="admin-subnote">{maimemoLabels[user.maimemo_status] ?? user.maimemo_status}</div>
-                        </td>
-                        <td>{user.stories_count} 篇 / {user.practices_count} 次</td>
-                        <td>
-                            {user.today_ai_used} / {user.effective_daily_limit}
-                            {user.daily_generation_limit !== null && <span className="admin-badge">自定义</span>}
-                        </td>
-                        <td>{formatDate(user.last_active_at)}</td>
-                        <td>
-                            <span className="admin-status-badge" data-disabled={Boolean(user.disabled_at)}>
-                                {user.disabled_at ? '已停用' : '正常'}
-                            </span>
-                        </td>
-                        <td>{formatDate(user.created_at)}</td>
-                        <td>
-                            <button type="button" onClick={() => selectUser(user)}>
-                                {selectedUid === user.uid ? '收起' : '管理'}
-                            </button>
-                        </td>
-                    </tr>)}
+                    {data.items.map(user => {
+                        const expanded = selectedUid === user.uid;
+                        const panelId = `admin-user-${user.id}`;
+                        return <Fragment key={user.uid}>
+                            <tr className="admin-user-row" data-selected={expanded || undefined}>
+                                <td className="admin-user-identity">
+                                    <div className="admin-user-cell">
+                                        <strong>{user.email ?? '未绑定邮箱'}</strong>
+                                        <code>{user.id.slice(0, 12)}</code>
+                                    </div>
+                                </td>
+                                <td className="admin-user-type">
+                                    <span className="admin-type" data-type={user.type}>{accountTypes[user.type] ?? user.type}</span>
+                                    <div className="admin-subnote">{maimemoLabels[user.maimemo_status] ?? user.maimemo_status}</div>
+                                </td>
+                                <td className="admin-user-study" data-label="短文 / 练习">{user.stories_count} 篇 / {user.practices_count} 次</td>
+                                <td className="admin-user-usage" data-label="今日 AI 额度">
+                                    {user.today_ai_used} / {user.effective_daily_limit}
+                                    {user.daily_generation_limit !== null && <span className="admin-badge">自定义</span>}
+                                </td>
+                                <td className="admin-user-active" data-label="最近活跃 / IP">
+                                    {formatDate(user.last_active_at)}
+                                    <div className="admin-subnote">
+                                        {user.last_active_ip ? <code>{user.last_active_ip}</code> : '暂无记录'}
+                                    </div>
+                                </td>
+                                <td className="admin-user-status">
+                                    <span className="admin-status-badge" data-disabled={Boolean(user.disabled_at)}>
+                                        {user.disabled_at ? '已停用' : '正常'}
+                                    </span>
+                                </td>
+                                <td className="admin-user-created" data-label="创建时间">{formatDate(user.created_at)}</td>
+                                <td className="admin-user-toggle">
+                                    <button type="button" aria-expanded={expanded} aria-controls={expanded ? panelId : undefined}
+                                            disabled={loading} onClick={() => setSelectedUid(expanded ? null : user.uid)}>
+                                        {expanded ? '收起' : '管理'}
+                                    </button>
+                                </td>
+                            </tr>
+                            {expanded && <tr className="admin-user-detail" id={panelId}>
+                                <td colSpan={8}>
+                                    <UserControls user={user} defaultLimit={data.default_daily_limit} loading={loading}
+                                                  onChanged={refresh} onSearchIp={searchAll}/>
+                                </td>
+                            </tr>}
+                        </Fragment>;
+                    })}
                     </tbody>
                 </table>
             </div> : <p className="admin-empty">{loading ? '正在检索用户…' : '没有符合筛选条件的用户。'}</p>}
 
             <div className="admin-pager" role="group" aria-label="用户分页">
                 <span>第 {page} 页 · 本页 {data?.items.length ?? 0} 位</span>
-                <button type="button" disabled={page <= 1 || loading} onClick={() => setPage(p => p - 1)}>上一页</button>
-                <button type="button" disabled={!data?.has_more || loading} onClick={() => setPage(p => p + 1)}>下一页</button>
+                <button type="button" disabled={page <= 1 || loading} onClick={() => changePage(page - 1)}>上一页
+                </button>
+                <button type="button" disabled={!data?.has_more || loading} onClick={() => changePage(page + 1)}>下一页
+                </button>
             </div>
         </section>
     </>;
