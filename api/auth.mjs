@@ -29,10 +29,19 @@ export function validateMaimemoToken(token) {
     return token;
 }
 
-export function encryptToken(token) {
+export function encryptToken(token, context = '') {
     const iv = randomBytes(12);
     const cipher = createCipheriv('aes-256-gcm', tokenKey(), iv);
+    if (context) cipher.setAAD(Buffer.from(context));
     return Buffer.concat([iv, cipher.update(token, 'utf8'), cipher.final(), cipher.getAuthTag()]).toString('base64');
+}
+
+export function decryptToken(encrypted, context = '') {
+    const data = Buffer.from(encrypted, 'base64');
+    const decipher = createDecipheriv('aes-256-gcm', tokenKey(), data.subarray(0, 12));
+    if (context) decipher.setAAD(Buffer.from(context));
+    decipher.setAuthTag(data.subarray(-16));
+    return Buffer.concat([decipher.update(data.subarray(12, -16)), decipher.final()]).toString('utf8');
 }
 
 export async function getStoredToken(db, userId, {markji = false} = {}) {
@@ -47,10 +56,7 @@ export async function getStoredToken(db, userId, {markji = false} = {}) {
         throw new HttpError(401, 'maimemo_credentials', '墨墨授权已过期，请在账号页重新连接墨墨。');
     }
     try {
-        const data = Buffer.from(encrypted, 'base64');
-        const decipher = createDecipheriv('aes-256-gcm', tokenKey(), data.subarray(0, 12));
-        decipher.setAuthTag(data.subarray(-16));
-        return Buffer.concat([decipher.update(data.subarray(12, -16)), decipher.final()]).toString('utf8');
+        return decryptToken(encrypted);
     } catch {
         throw new HttpError(503, 'maimemo_credentials', '无法读取保存的凭证。请检查本机加密密钥后重新连接墨墨。');
     }

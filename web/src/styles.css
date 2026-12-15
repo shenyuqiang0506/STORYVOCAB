@@ -780,28 +780,6 @@ summary {
     color: var(--red);
 }
 
-.admin-login {
-    max-width: 28rem;
-}
-
-.admin-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: .88rem;
-    text-align: left;
-    overflow-wrap: anywhere;
-}
-
-.admin-table th, .admin-table td {
-    padding: .65rem .35rem;
-    border-bottom: 1px solid var(--line);
-    vertical-align: top;
-}
-
-.admin-table th {
-    color: var(--muted);
-}
-
 @media (max-width: 720px) {
     .topbar-inner, .wrap, .footer {
         width: calc(100% - 1.75rem);

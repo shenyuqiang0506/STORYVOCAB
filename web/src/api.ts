@@ -47,6 +47,12 @@ export type Job = {
     part_count?: number;
 };
 
+export class ApiError extends Error {
+    constructor(message: string, readonly code?: string) {
+        super(message);
+    }
+}
+
 export async function api<T>(path: string, options: { body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
     const response = await fetch(`/api${path}`, {
         method: options.body === undefined ? 'GET' : 'POST',
@@ -55,7 +61,7 @@ export async function api<T>(path: string, options: { body?: unknown; signal?: A
         signal: options.signal,
     });
     const payload = await response.json().catch(() => null);
-    if (!response.ok || payload === null) throw new Error(payload?.message ?? '无法连接本机服务，请稍后重试。');
+    if (!response.ok || payload === null) throw new ApiError(payload?.message ?? '无法连接本机服务，请稍后重试。', payload?.code);
     return payload as T;
 }
 

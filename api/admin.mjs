@@ -1,4 +1,5 @@
 import {randomBytes, timingSafeEqual} from 'node:crypto';
+import {adminTotp, limitAdminAttempts} from './admin-totp.mjs';
 import {cookie} from './auth.mjs';
 import {HttpError, badInput} from './errors.mjs';
 import {hash} from './maimemo.mjs';
@@ -12,11 +13,12 @@ const accountTypes = new Set(['guest', 'fixture', 'token', 'oidc', 'email']);
 export function registerAdmin(app, db, origin) {
     const accessKey = process.env.ADMIN_ACCESS_KEY ?? '';
     const enabled = keyPattern.test(accessKey);
+    const totp = adminTotp(db, accessKey, origin.hostname);
     const sessions = db.collection('admin_sessions');
     const users = db.collection('users');
     const sessionCookie = `${process.env.SESSION_COOKIE_PREFIX || 'sv'}_admin`;
     const cookieOptions = {httpOnly: true, sameSite: 'strict', secure: origin.protocol === 'https:', path: '/api/admin'};
-    const sessionId = value => hash(`${accessKey}:${value}`);
+    const sessionId = value => hash(`admin-mfa:${accessKey}:${value}`);
 
     function requestSessionId(req) {
         const value = cookie(req, sessionCookie);
@@ -25,23 +27,35 @@ export function registerAdmin(app, db, origin) {
 
     async function authenticated(req) {
         const id = requestSessionId(req);
-        return Boolean(id && await sessions.findOne({_id: id, expires_at: {$gt: new Date()}}, {projection: {_id: 1}}));
+        if (!id) return false;
+        const session = await sessions.findOne({_id: id, expires_at: {$gt: new Date()}});
+        return Boolean(session?.factor_version && await db.collection('admin_totp').findOne({
+            _id: 'admin', version: session.factor_version, cipher: {$exists: true}
+        }, {projection: {_id: 1}}));
     }
 
     app.get('/api/admin/session', async (req, res) => {
         res.json({enabled, authenticated: await authenticated(req)});
     });
 
-    app.post('/api/admin/login', async (req, res) => {
+    app.post('/api/admin/challenge', async (req, res) => {
         if (!enabled) throw new HttpError(503, 'admin_disabled', '管理后台尚未启用。');
+        const source = (origin.protocol === 'https:' && req.get('X-Real-IP')) || req.ip;
+        await limitAdminAttempts(db, `admin-key:${source}`, 15);
         const supplied = req.body?.access_key;
         if (typeof supplied !== 'string' || !keyPattern.test(supplied) ||
             !timingSafeEqual(Buffer.from(supplied, 'hex'), Buffer.from(accessKey, 'hex'))) {
             throw new HttpError(401, 'admin_credentials', '管理员密钥不正确。');
         }
+        res.json(await totp.begin());
+    });
+
+    app.post('/api/admin/login', async (req, res) => {
+        if (!enabled) throw new HttpError(503, 'admin_disabled', '管理后台尚未启用。');
+        const factor_version = await totp.verify(req.body ?? {});
         const previous = requestSessionId(req);
         const value = randomBytes(32).toString('base64url');
-        await sessions.insertOne({_id: sessionId(value), expires_at: new Date(Date.now() + sessionAge)});
+        await sessions.insertOne({_id: sessionId(value), factor_version, expires_at: new Date(Date.now() + sessionAge)});
         if (previous) await sessions.deleteOne({_id: previous});
         res.cookie(sessionCookie, value, {...cookieOptions, maxAge: sessionAge});
         res.json({ok: true});

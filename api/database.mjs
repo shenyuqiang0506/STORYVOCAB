@@ -12,6 +12,8 @@ export function createIndexes(db) {
         db.collection('sessions').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
         db.collection('guest_browsers').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
         db.collection('admin_sessions').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
+        db.collection('admin_challenges').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
+        db.collection('admin_auth_rates').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
         db.collection('users').createIndex({created_at: -1, _id: -1}),
         db.collection('users').createIndex({email: 1}, {
             unique: true, partialFilterExpression: {email: {$type: 'string'}}

@@ -145,4 +145,4 @@ function App() {
     </Shell>;
 }
 
-createRoot(document.getElementById('root')!).render(path === '/admin' ? <Shell session={null}><Admin/></Shell> : <App/>);
+createRoot(document.getElementById('root')!).render(path === '/admin' ? <Admin/> : <App/>);
