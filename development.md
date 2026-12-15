@@ -5,8 +5,8 @@
 词境使用邮箱和密码登录。用户可在账号页绑定墨墨凭证，系统使用墨墨发放的 Token
 读取今日词汇和当日首次反馈。用户按「忘记」「模糊」等状态选词，生成双语短文，完成挖空练习后可查看成绩和历史，也可以导出可粘贴到墨墨记忆卡的文本。先在本机完成登录、读取和练习流程，再验证记忆卡写入。服务端部署单独决策。
 
-本文以开发模板为产品需求，以 OpenAPI YAML 为墨墨接口依据。工作区已实现 `GET /api/health` 和 `POST /api/generate`
-，以及本地登录、练习和墨墨适配层。[开发规格模板](/Users/shen/Desktop/development-template.md) · [墨墨 OpenAPI v1](/Users/shen/Desktop/document.yaml)
+本文以开发模板为产品需求，以墨墨官方 OpenAPI 规范为接口依据。工作区已实现 `GET /api/health` 和 `POST /api/generate`
+，以及本地登录、练习和墨墨适配层。[墨墨官方 OpenAPI](https://open.maimemo.com/api_bundle.yaml)
 
 ## 1. 交付顺序
 
@@ -99,7 +99,7 @@ docker compose run --rm --no-deps -T -e TEST_MONGODB_URI=mongodb://mongo:27017 a
 后手动返回词境，提交 Token
 验证今日词汇读取权限。[墨墨 Token 获取页](https://open.maimemo.com/open/api/v1/tokens/openapi) · [墨墨 OIDC 发现文档](https://accounts.maimemo.com/oidc/.well-known/openid-configuration)
 
-公网接入在[墨墨开放平台](https://open.maimemo.com/app)创建「后端应用」，应用名填「词境」，主页填 `https://momo.nifawh.xyz/`，回调填 `https://momo.nifawh.xyz/api/auth/maimemo/callback`。申请学习数据权限 `open.memo.study`，以审核结果为准。审核通过后将客户端凭证填入服务器的 `.env`，重建公网 API 后从邮箱账号的「账号设置」发起授权。[墨墨开放平台接入说明](https://memodocs.maimemo.com/docs/open/)
+公网接入在[墨墨开放平台](https://open.maimemo.com/app)创建「后端应用」，应用名填「词境」，主页填 `https://<your-domain>/`，回调填 `https://<your-domain>/api/auth/maimemo/callback`。申请学习数据权限 `open.memo.study`，以审核结果为准。审核通过后将客户端凭证填入服务器的 `.env`，重建公网 API 后从邮箱账号的「账号设置」发起授权。[墨墨开放平台接入说明](https://memodocs.maimemo.com/docs/open/)
 
 真实 Token 通过 `TOKEN_ENCRYPTION_KEY` 在后端加密保存。联调前生成 32 字节随机密钥并以 64 位十六进制填入本机 `.env`，然后重建
 API 容器。账号页验证新 Token 的今日词汇读取权限后更新凭证，原邮箱账号及其历史继续可用。凭证过期时，从账号页重新连接墨墨。
@@ -196,7 +196,7 @@ ID。同一 ID 配不同答案时返回 409。
 
 随附 YAML 的生产基址为 `https://open.maimemo.com/open`，测试基址为 `https://open-dev.maimemo.com/open`。实际路径是在基址后拼接
 `/api/v1/...`。词境 API 用后端持有的 Token 发送 `Authorization: Bearer <token>`。本机联调也可从墨墨背单词 App 的「我的 →
-更多设置 → 实验功能 → 开放 API」获取 Token。[墨墨 OpenAPI v1](/Users/shen/Desktop/document.yaml:1)
+更多设置 → 实验功能 → 开放 API」获取 Token。[墨墨官方 OpenAPI](https://open.maimemo.com/api_bundle.yaml)
 
 | 上游请求                                      | 开发约定                                                                                                                                                                                                                                                             |
 |-----------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -215,7 +215,7 @@ upsert。若请求跨越北京时间午夜，重新取数以确认快照所属�
 
 按文档设置请求节流，适用窗口同时满足 10 秒 20 次、60 秒 40 次，以及背单词 5 小时 2000 次或记忆卡 5 小时 8000
 次。只读请求遇限流、超时或可恢复的服务端错误时有界退避，有 `Retry-After`
-时遵从。联调确认凭证权限、真实响应字段、公测数据可用性和限流响应。[学习接口](/Users/shen/Desktop/document.yaml:2589) · [学习数据结构](/Users/shen/Desktop/document.yaml:3863)
+时遵从。联调确认凭证权限、真实响应字段、公测数据可用性和限流响应。[墨墨官方 OpenAPI](https://open.maimemo.com/api_bundle.yaml)
 
 ## 6. Markji 写入与核对
 
@@ -239,7 +239,7 @@ Token。[墨墨记忆卡官方说明](https://memodocs.maimemo.com/docs/markji-h
 
 核对可通过 `GET /api/v1/markji/decks/{deck}/chapters/{chapter}?with_cards=true` 查询章节卡片，对比新增卡片
 ID、内容和语法版本。已知卡片 ID
-时可直接查卡片详情。能确认对应卡片时标记成功。其余情况保留待核对状态，由用户查验后决定是否重试原任务。当前契约未声明远端幂等键，也未给出读写一致性保证。[章节查询](/Users/shen/Desktop/document.yaml:1142) · [卡片查询](/Users/shen/Desktop/document.yaml:1326)
+时可直接查卡片详情。能确认对应卡片时标记成功。其余情况保留待核对状态，由用户查验后决定是否重试原任务。当前契约未声明远端幂等键，也未给出读写一致性保证。
 
 ## 7. 本地验收清单
 

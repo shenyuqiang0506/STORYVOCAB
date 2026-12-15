@@ -28,7 +28,11 @@ function EmailForm({intent, next, canKeepHistory}: {
         setBusy(true);
         try {
             await api(registering ? '/auth/email/register' : '/auth/email/login', {
-                body: {email: fields.get('email'), password: fields.get('password'), keep_history: intent === 'upgrade' || fields.has('keep_history')}
+                body: {
+                    email: fields.get('email'),
+                    password: fields.get('password'),
+                    keep_history: intent === 'upgrade' || fields.has('keep_history')
+                }
             });
             window.location.assign(next);
         } catch (error) {
@@ -39,8 +43,9 @@ function EmailForm({intent, next, canKeepHistory}: {
 
     return <form className="form-stack" onSubmit={submit}>
         <label>邮箱<input name="email" type="email" autoComplete="username" maxLength={254} required/></label>
-        <label>密码<input name="password" type="password" autoComplete={registering ? 'new-password' : 'current-password'}
-                        minLength={registering ? 12 : undefined} maxLength={128} required/></label>
+        <label>密码<input name="password" type="password"
+                          autoComplete={registering ? 'new-password' : 'current-password'}
+                          minLength={registering ? 12 : undefined} maxLength={128} required/></label>
         {registering && <p className="muted small">密码至少 12 个字符。</p>}
         {intent === 'register' && canKeepHistory && <label className="check-row">
             <input type="checkbox" name="keep_history"/>将此浏览器原有的练习记录保留到新账号
@@ -94,12 +99,14 @@ export function Login({session, next}: { session: Session; next: string }) {
         <div className="login-intro">
             <h1>把今天的单词<br/>写进一篇短文</h1>
             <p>从墨墨的「忘记」和「模糊」里挑选需要复习的词。读一遍，再试着填回去。</p>
-            <div className="login-example" aria-hidden><p lang="en">Art helps Mia <span>02</span> a quiet Saturday.</p></div>
+            <div className="login-example" aria-hidden><p lang="en">Art helps Mia <span>02</span> a quiet Saturday.</p>
+            </div>
         </div>
         <section className="surface login-card">
             <h2>进入词境</h2>
             <div className="switches" aria-label="登录方式">
-                <button type="button" aria-pressed={!registering} onClick={() => setRegistering(false)}>邮箱登录</button>
+                <button type="button" aria-pressed={!registering} onClick={() => setRegistering(false)}>邮箱登录
+                </button>
                 <button type="button" aria-pressed={registering} onClick={() => setRegistering(true)}>
                     {session.mode ? '绑定邮箱' : '注册账号'}
                 </button>
@@ -167,8 +174,10 @@ export function Account({session}: { session: Session }) {
                 <p className="muted small">学习历史归这个账号，更换墨墨 Token 后仍可查看。</p>
                 <h2>墨墨连接</h2>
                 <p className="muted small">{maimemoConnected ? '已连接墨墨。可在此验证并更换 Token。' : '连接后可同步墨墨的今日词汇。'}</p>
-                <TokenForm legacy={false} connected={maimemoConnected} envToken={session.env_token} next="/study/today"/>
-                <a className="button subtle" href={session.token_page} target="_blank" rel="noreferrer">打开墨墨官方 Token 页面 ↗</a>
+                <TokenForm legacy={false} connected={maimemoConnected} envToken={session.env_token}
+                           next="/study/today"/>
+                <a className="button subtle" href={session.token_page} target="_blank" rel="noreferrer">打开墨墨官方
+                    Token 页面 ↗</a>
                 {(session.auth_mode === 'oidc' || (!maimemoConnected && session.mode !== 'fixture')) &&
                     <a className="button subtle" href="/api/auth/maimemo/start">
                         {session.auth_mode === 'oidc' ? '前往墨墨授权' : '使用模拟墨墨词表'}
@@ -177,12 +186,13 @@ export function Account({session}: { session: Session }) {
                     <summary>管理连接与学习数据</summary>
                     <div className="form-stack inset">
                         {maimemoConnected && <button className="button subtle" type="button" disabled={pending}
-                                                   onClick={() => void manage('maimemo')}>解绑墨墨背单词</button>}
+                                                     onClick={() => void manage('maimemo')}>解绑墨墨背单词</button>}
                         {!removed.includes('markji') && session.can_disconnect_markji &&
                             <button className="button subtle" type="button" disabled={pending}
                                     onClick={() => void manage('markji')}>移除记忆卡凭证</button>}
                         <button className="button subtle" type="button" disabled={pending}
-                                onClick={() => void manage('history')}>清空学习数据</button>
+                                onClick={() => void manage('history')}>清空学习数据
+                        </button>
                         <p className="muted small">清空只影响词境保存的学习记录。已写入墨墨的卡片可在墨墨管理。</p>
                     </div>
                 </details>

@@ -30,8 +30,10 @@ test('admin key is only for enrollment, later logins require a fresh Google Auth
     const client = new MongoClient(uri.toString());
     const db = client.db();
     const access_key = randomBytes(32).toString('hex');
-    const env = {TOKEN_ENCRYPTION_KEY: randomBytes(32).toString('hex'), ADMIN_ACCESS_KEY: access_key,
-        SESSION_COOKIE_PREFIX: 'test'};
+    const env = {
+        TOKEN_ENCRYPTION_KEY: randomBytes(32).toString('hex'), ADMIN_ACCESS_KEY: access_key,
+        SESSION_COOKIE_PREFIX: 'test'
+    };
     for (const [key, value] of Object.entries(env)) {
         const old = process.env[key];
         process.env[key] = value;
@@ -57,6 +59,7 @@ test('admin key is only for enrollment, later logins require a fresh Google Auth
     await once(server, 'listening');
     await createIndexes(db);
     const origin = 'http://127.0.0.1:' + server.address().port;
+
     async function request(path, body, cookie = '', source = '192.0.2.1') {
         const response = await fetch(origin + '/api/admin/' + path, {
             headers: {'Content-Type': 'application/json', 'X-Real-IP': source, cookie}, method: body ? 'POST' : 'GET',
@@ -67,17 +70,22 @@ test('admin key is only for enrollment, later logins require a fresh Google Auth
         if (path === 'challenge' || response.status !== 200) assert.equal(header, null);
         return {status: response.status, result, header, cookie: header?.split(';')[0]};
     }
+
     async function begin() {
         const {status, result} = await request('challenge', {access_key});
         assert.equal(status, 200);
         return result;
     }
+
     const enroll = (proof, code) => request('login', {challenge: proof.challenge, code});
     const login = (code, source) => request('login', {code}, '', source);
     const session = async cookie => (await request('session', undefined, cookie)).result;
     const access = async cookie => (await request('overview', undefined, cookie)).status;
     const legacy = randomBytes(32).toString('base64url');
-    await db.collection('admin_sessions').insertOne({_id: hash(access_key + ':' + legacy), expires_at: new Date(Date.now() + 3600000)});
+    await db.collection('admin_sessions').insertOne({
+        _id: hash(access_key + ':' + legacy),
+        expires_at: new Date(Date.now() + 3600000)
+    });
     assert.equal(await access('test_admin=' + legacy), 401);
     assert.equal((await request('login', {access_key})).status, 401);
     assert.equal((await request('challenge', {access_key: 'incorrect'})).status, 401);

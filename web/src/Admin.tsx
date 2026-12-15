@@ -2,7 +2,14 @@ import {useEffect, useState, type FormEvent} from 'react';
 import {api, ApiError, message} from './api';
 import './admin.css';
 
-const accountTypes = {guest: '访客', fixture: '模拟墨墨', token: '墨墨 Token', oidc: '墨墨登录', email: '邮箱账号', other: '未知'};
+const accountTypes = {
+    guest: '访客',
+    fixture: '模拟墨墨',
+    token: '墨墨 Token',
+    oidc: '墨墨登录',
+    email: '邮箱账号',
+    other: '未知'
+};
 const modelModes = {fixture: '样例模式', compatible: '已配置', unavailable: '不可用'};
 const dateFormat = new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
@@ -11,19 +18,19 @@ const clockFormat = new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai',
 const number = new Intl.NumberFormat('zh-CN');
 const chartColors = ['#216955', '#77b5a1', '#e3b768', '#64829c', '#aa8880', '#a5b685'];
 
-type AdminSession = {enabled: boolean; enrolled: boolean; authenticated: boolean};
+type AdminSession = { enabled: boolean; enrolled: boolean; authenticated: boolean };
 type AdminOverview = {
     users: {
         total: number;
         page: number;
         has_more: boolean;
-        items: Array<{id: string; type: keyof typeof accountTypes; created_at: string | null}>;
+        items: Array<{ id: string; type: keyof typeof accountTypes; created_at: string | null }>;
     };
     ai: {
         mode: keyof typeof modelModes;
         model: string | null;
         deep_thinking_model: string | null;
-        history: Array<{name: string; generations: number}>;
+        history: Array<{ name: string; generations: number }>;
     };
 };
 

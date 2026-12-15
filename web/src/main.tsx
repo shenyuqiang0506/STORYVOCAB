@@ -46,7 +46,8 @@ function Shell({session, children}: { session: Session | null; children: ReactNo
             </div>
         </header>
         <main className="wrap">{error && <p className="error" role="alert">{error}</p>}{children}</main>
-        <footer className="footer"><span>词境 · STORYVOCAB</span><span>从每日反馈开始复习</span><a href="/admin">管理后台</a></footer>
+        <footer className="footer"><span>词境 · STORYVOCAB</span><span>从每日反馈开始复习</span><a
+            href="/admin">管理后台</a></footer>
     </>;
 }
 
@@ -100,7 +101,8 @@ function HistoryPage() {
                 <p className="empty">{history ? '当前页暂无短文。' : '正在加载历史…'}</p>}
             {!!history?.items.length && <ul className="history-list">{history.items.map(item => <li key={item.id}>
                 <a href={`/stories/${item.id}`}>
-                    <div><strong>{item.title}</strong><span className="muted small">{item.input_words.join(' · ')}</span></div>
+                    <div><strong>{item.title}</strong><span
+                        className="muted small">{item.input_words.join(' · ')}</span></div>
                     <span className="muted small">{formatTime(item.created_at)}</span>
                 </a>
                 <button className="text-button history-delete" type="button" aria-label={`删除 ${item.title}`}
@@ -139,9 +141,10 @@ function App() {
         return <Shell session={session}><Account session={session}/></Shell>;
     }
     return <Shell session={session}>
-        {path === '/' || path === '/study/today' ? <Study session={session}/> : path === '/history' ? <HistoryPage/> : story ?
-            <Practice id={story[1]} canBrowseCards={session.can_browse_cards} canWrite={session.can_write}/> :
-            <p className="empty">找不到这个页面。<a href="/study/today">返回今日选词</a></p>}
+        {path === '/' || path === '/study/today' ? <Study session={session}/> : path === '/history' ?
+            <HistoryPage/> : story ?
+                <Practice id={story[1]} canBrowseCards={session.can_browse_cards} canWrite={session.can_write}/> :
+                <p className="empty">找不到这个页面。<a href="/study/today">返回今日选词</a></p>}
     </Shell>;
 }
 

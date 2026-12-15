@@ -71,7 +71,7 @@ function MarkjiPanel({storyId, canWrite}: { storyId: string; canWrite: boolean }
         setJobs(previous => [value, ...previous.filter(item => item.id !== value.id)]);
     }
 
-    function showSubmittedJobs(value: Job & {items: Job[]}) {
+    function showSubmittedJobs(value: Job & { items: Job[] }) {
         setJob(value);
         const ids = new Set(value.items.map(item => item.id));
         setJobs(previous => [...value.items, ...previous.filter(item => !ids.has(item.id))]);
@@ -119,7 +119,7 @@ function MarkjiPanel({storyId, canWrite}: { storyId: string; canWrite: boolean }
         event.preventDefault();
         if (!canWrite || busy || !chapter) return;
         setConfirmed(false);
-        void run(async () => showSubmittedJobs(await api<Job & {items: Job[]}>('/cards/create', {
+        void run(async () => showSubmittedJobs(await api<Job & { items: Job[] }>('/cards/create', {
             body: {
                 generation_id: storyId,
                 deck_id: deck,
@@ -184,7 +184,9 @@ function MarkjiPanel({storyId, canWrite}: { storyId: string; canWrite: boolean }
                                                     onChange={event => setConfirmed(event.target.checked)}/>我已在墨墨检查目标章节，确认没有创建卡片</label>
                 <button className="button subtle" type="button" disabled={busy || !confirmed}
                         onClick={() => void run(async () => {
-                            showSubmittedJobs(await api<Job & {items: Job[]}>(`/jobs/${job.id}/retry`, {body: {confirmed: true}}));
+                            showSubmittedJobs(await api<Job & {
+                                items: Job[]
+                            }>(`/jobs/${job.id}/retry`, {body: {confirmed: true}}));
                             setConfirmed(false);
                         })}>重试原任务
                 </button>
@@ -197,7 +199,7 @@ function MarkjiPanel({storyId, canWrite}: { storyId: string; canWrite: boolean }
 const modes = [['reading', '精读'], ['cloze', '做题']] as const;
 type Mode = typeof modes[number][0];
 
-function Translation({text, error, load}: {text?: string; error?: string; load: () => void}) {
+function Translation({text, error, load}: { text?: string; error?: string; load: () => void }) {
     const [revealed, setRevealed] = useState(false);
 
     function toggle() {
@@ -214,7 +216,8 @@ function Translation({text, error, load}: {text?: string; error?: string; load: 
             </span>
             {!revealed && <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"
                                fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-                <path d="M3 3l18 18M9 5.5c5-1.6 10 1 13 6.5a17 17 0 0 1-3 4M6 7C4.4 8.2 3 10 2 12c4 7 10 9 16 5M10 10a3 3 0 0 0 4 4"/>
+                <path
+                    d="M3 3l18 18M9 5.5c5-1.6 10 1 13 6.5a17 17 0 0 1-3 4M6 7C4.4 8.2 3 10 2 12c4 7 10 9 16 5M10 10a3 3 0 0 0 4 4"/>
             </svg>}
         </button>
         {revealed && !text && error &&
@@ -223,7 +226,7 @@ function Translation({text, error, load}: {text?: string; error?: string; load: 
 }
 
 export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowseCards: boolean; canWrite: boolean }) {
-    const [lookup, setLookup] = useState<{word: string; meaning?: string} | null>(null);
+    const [lookup, setLookup] = useState<{ word: string; meaning?: string } | null>(null);
     const [record, setRecord] = useState<StoryRecord | null>(null);
     const [past, setPast] = useState<Result[]>([]);
     const [mode, setMode] = useState<Mode>('reading');
@@ -267,12 +270,17 @@ export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowse
         translating.current.add(index);
         setTranslationErrors(previous => ({...previous, [index]: ''}));
         try {
-            const {sentences} = await api<{sentences: Sentence[]}>(`/generations/${id}/paragraphs/${index}/translate`, {body: {}});
+            const {sentences} = await api<{
+                sentences: Sentence[]
+            }>(`/generations/${id}/paragraphs/${index}/translate`, {body: {}});
             setRecord(previous => previous?.id === id ? {
                 ...previous,
                 story: {
                     ...previous.story,
-                    paragraphs: previous.story.paragraphs.map((paragraph, i) => i === index ? {...paragraph, sentences} : paragraph)
+                    paragraphs: previous.story.paragraphs.map((paragraph, i) => i === index ? {
+                        ...paragraph,
+                        sentences
+                    } : paragraph)
                 }
             } : previous);
         } catch (error) {
@@ -383,33 +391,39 @@ export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowse
                 </header>
                 <form onSubmit={check}>
                     <div key={mode} className="reading-text" role="region" aria-label="短文正文" tabIndex={0}>
-                        {paragraphs.map(({segments, lines}, index) => <section key={index} className="reading-paragraph">
+                        {paragraphs.map(({segments, lines}, index) => <section key={index}
+                                                                               className="reading-paragraph">
                             <h2 className="paragraph-number" aria-label={`第 ${index + 1} 段`}>P{index + 1}</h2>
                             {mode === 'reading' ? <>
-                                {lines.map((line, sentenceIndex) => <div className="reading-sentence" key={sentenceIndex}>
+                                {lines.map((line, sentenceIndex) => <div className="reading-sentence"
+                                                                         key={sentenceIndex}>
                                     <p className="english" lang="en">{renderWords(line.segments)}</p>
-                                    <Translation text={line.zh} error={translationErrors[index]} load={() => void translate(index)}/>
+                                    <Translation text={line.zh} error={translationErrors[index]}
+                                                 load={() => void translate(index)}/>
                                 </div>)}
-                                {translationErrors[index] && story.paragraphs[index].zh && <details className="translation-details">
-                                    <summary>查看原有段落译文</summary>
-                                    <p className="translation">{story.paragraphs[index].zh}</p>
-                                </details>}
+                                {translationErrors[index] && story.paragraphs[index].zh &&
+                                    <details className="translation-details">
+                                        <summary>查看原有段落译文</summary>
+                                        <p className="translation">{story.paragraphs[index].zh}</p>
+                                    </details>}
                             </> : <p className="english" lang="en">{renderWords(segments)}</p>}
                         </section>)}
                         {mode === 'reading' && story.extra_zh && story.extra_zh.length > 0 &&
                             <details className="translation-details">
                                 <summary>其余译文</summary>
-                                {story.extra_zh.map((paragraph, index) => <p className="translation" key={index}>{paragraph}</p>)}
+                                {story.extra_zh.map((paragraph, index) => <p className="translation"
+                                                                             key={index}>{paragraph}</p>)}
                             </details>}
                     </div>
                     <div className="button-row">
                         {filling && <button className="button primary" type="submit"
-                                                                disabled={busy}>{busy ? '检查中…' : '检查答案'}</button>}
+                                            disabled={busy}>{busy ? '检查中…' : '检查答案'}</button>}
                         <button className="button subtle" type="button" aria-pressed={hints}
                                 onClick={() => setHints(!hints)}>{hints ? '隐藏提示' : '显示提示'}</button>
                         {mode === 'cloze' && <button className="button subtle" type="button" disabled={busy}
                                                      onClick={() => setReveal(!reveal)}>{reveal ? '隐藏答案' : '查看答案'}</button>}
-                        {mode === 'cloze' && <button className="text-button" type="button" disabled={busy} onClick={reset}>重新作答</button>}
+                        {mode === 'cloze' && <button className="text-button" type="button" disabled={busy}
+                                                     onClick={reset}>重新作答</button>}
                     </div>
                 </form>
                 {error && <p className="error" role="alert">{error}</p>}
