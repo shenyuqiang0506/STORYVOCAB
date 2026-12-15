@@ -103,7 +103,50 @@ function TokenForm({legacy, connected, envToken, next}: {
     </form>;
 }
 
+function ResetPasswordForm({initialEmail, initialToken, next}: {
+    initialEmail: string; initialToken: string; next: string;
+}) {
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+
+    async function submit(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        const fields = new FormData(event.currentTarget);
+        setError('');
+        setBusy(true);
+        try {
+            await api('/auth/email/reset-password', {
+                body: {
+                    email: fields.get('email'),
+                    reset_token: fields.get('reset_token'),
+                    new_password: fields.get('new_password'),
+                }
+            });
+            window.location.assign(next);
+        } catch (error) {
+            setError(message(error));
+            setBusy(false);
+        }
+    }
+
+    return <form className="form-stack inset" onSubmit={submit}>
+        <label>邮箱<input name="email" type="email" defaultValue={initialEmail} autoComplete="username"
+                          maxLength={254} required/></label>
+        <label>一次性重置口令<input name="reset_token" defaultValue={initialToken} autoComplete="off"
+                                    maxLength={128} required placeholder="svrst_..."/></label>
+        <label>新密码<input name="new_password" type="password" autoComplete="new-password"
+                            minLength={12} maxLength={128} required placeholder="至少 12 个字符"/></label>
+        <button className="button primary" type="submit" disabled={busy}>
+            {busy ? '正在重置…' : '确认重置并登录'}
+        </button>
+        {error && <p className="error" role="alert">{error}</p>}
+    </form>;
+}
+
 export function Login({session, next}: { session: Session; next: string }) {
+    const params = new URLSearchParams(window.location.search);
+    const presetResetToken = params.get('reset_token') ?? '';
+    const presetEmail = params.get('email') ?? '';
     const [registering, setRegistering] = useState(false);
     const intent = registering ? session.mode ? 'upgrade' : 'register' : 'login';
 
@@ -127,6 +170,10 @@ export function Login({session, next}: { session: Session; next: string }) {
             <EmailForm key={intent} intent={intent} canKeepHistory={session.can_keep_history}
                        registrationMode={session.registration_mode}
                        next={intent === 'login' ? next : '/account'}/>
+            {!session.mode && <details open={Boolean(presetResetToken)}>
+                <summary>使用管理员重置口令修改密码</summary>
+                <ResetPasswordForm initialEmail={presetEmail} initialToken={presetResetToken} next={next}/>
+            </details>}
             {!session.mode && <details>
                 <summary>找回旧账号的学习历史</summary>
                 <div className="form-stack inset">

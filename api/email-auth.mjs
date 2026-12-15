@@ -93,4 +93,38 @@ export function registerEmailAuth(app, db, origin, {current, legacyHistory, setS
         await setSession(req, res, user._id, 'email');
         res.json({ok: true});
     });
+
+    app.post('/api/auth/email/reset-password', async (req, res) => {
+        const {email, password} = credentials({email: req.body?.email, password: req.body?.new_password}, true);
+        await limit(req, email, 'reset');
+        const rawToken = typeof req.body?.reset_token === 'string' ? req.body.reset_token.trim() : '';
+        if (!rawToken || rawToken.length > 128) {
+            throw badInput('请输入有效的一次性重置口令。');
+        }
+        const consumed = await db.collection('password_reset_tokens').findOneAndDelete({
+            _id: hash(`reset:${rawToken}`),
+            email,
+            expires_at: {$gt: new Date()},
+        });
+        if (!consumed) {
+            throw new HttpError(401, 'invalid_reset_token', '重置口令无效、已过期或已使用。');
+        }
+        const user = await users.findOne({_id: consumed.user_id, email});
+        if (!user) throw new HttpError(404, 'user_not_found', '找不到对应邮箱账号。');
+        if (user.disabled_at) {
+            throw new HttpError(403, 'account_disabled', '该账号已被停用，请联系站点管理员。');
+        }
+        const salt = randomBytes(16);
+        const key = await deriveKey(password, salt, 32, scryptOptions);
+        await users.updateOne({_id: user._id}, {
+            $set: {
+                password_salt: salt.toString('hex'),
+                password_hash: key.toString('hex'),
+                last_active_at: new Date(),
+            }
+        });
+        await db.collection('sessions').deleteMany({user_id: user._id});
+        await setSession(req, res, user._id, 'email');
+        res.json({ok: true});
+    });
 }

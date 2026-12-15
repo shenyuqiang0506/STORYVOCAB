@@ -8,8 +8,11 @@ import express from 'express';
 import {MongoClient} from 'mongodb';
 import {Secret} from 'otpauth';
 import {registerAdmin} from '../api/admin.mjs';
+import {registerAuth} from '../api/auth.mjs';
 import {createIndexes} from '../api/database.mjs';
+import {HttpError} from '../api/errors.mjs';
 import {hash} from '../api/maimemo.mjs';
+import {registerStories} from '../api/stories.mjs';
 
 const mongoUri = process.env.TEST_MONGODB_URI;
 const step = 30_000;
@@ -164,4 +167,206 @@ test('admin key is only for enrollment, later logins require a fresh Google Auth
     const previousStep = codeFor(fresh.setup.secret, Date.now() - step);
     assert.equal((await login(previousStep)).status, 200);
     assert.equal((await login(previousStep)).status, 401);
+});
+
+test('admin 4-tab APIs cover token analytics, user controls, dynamic site settings, invite codes, one-time password reset, and audit logs', {
+    skip: !mongoUri, timeout: 25_000
+}, async t => {
+    const uri = new URL(mongoUri);
+    uri.pathname = '/storyvocab_admin_full_' + randomBytes(8).toString('hex');
+    const client = new MongoClient(uri.toString());
+    const db = client.db();
+    const access_key = randomBytes(32).toString('hex');
+    const env = {
+        TOKEN_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
+        ADMIN_ACCESS_KEY: access_key,
+        SESSION_COOKIE_PREFIX: 'admfull',
+        AI_MODE: 'fixture',
+    };
+    for (const [key, value] of Object.entries(env)) {
+        const old = process.env[key];
+        process.env[key] = value;
+        t.after(() => {
+            if (old === undefined) delete process.env[key];
+            else process.env[key] = old;
+        });
+    }
+
+    await createIndexes(db);
+    const app = express();
+    app.use(express.json());
+    const server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const originUrl = new URL(`http://127.0.0.1:${server.address().port}`);
+    const authorize = registerAuth(app, db, originUrl);
+    registerStories(app, db, authorize);
+    registerAdmin(app, db, originUrl);
+    app.use((error, _req, res, _next) => {
+        if (error instanceof HttpError) return res.status(error.status).json({code: error.code, message: error.message});
+        res.status(500).json({code: 'internal', message: error.message});
+    });
+
+    t.after(async () => {
+        await new Promise(resolve => server.close(resolve));
+        try {
+            await db.dropDatabase();
+        } finally {
+            await client.close();
+        }
+    });
+
+    function clientAgent() {
+        const jar = new Map();
+        return {
+            async call(path, {body, status = 200} = {}) {
+                const response = await fetch(`${originUrl.origin}/api${path}`, {
+                    method: body === undefined ? 'GET' : 'POST',
+                    headers: {'Content-Type': 'application/json', Cookie: [...jar.values()].join('; ')},
+                    body: body === undefined ? undefined : JSON.stringify(body),
+                });
+                for (const header of response.headers.getSetCookie()) {
+                    const pair = header.split(';', 1)[0];
+                    jar.set(pair.slice(0, pair.indexOf('=')), pair);
+                }
+                const payload = await response.json();
+                assert.equal(response.status, status, `${path}: expected ${status}, got ${response.status} (${payload.code})`);
+                return payload;
+            }
+        };
+    }
+
+    const alice = clientAgent();
+    const bob = clientAgent();
+    const password = 'test-password-1234';
+    await alice.call('/auth/email/register', {status: 201, body: {email: 'alice@example.test', password}});
+    await bob.call('/auth/email/register', {status: 201, body: {email: 'bob@example.test', password}});
+
+    // Seed AI generation with usage + manual import + practice session.
+    const aliceDoc = await db.collection('users').findOne({email: 'alice@example.test'});
+    await db.collection('generations').insertOne({
+        user_id: aliceDoc._id,
+        source: 'ai',
+        model: 'deepseek-v3',
+        style: '考研英语阅读',
+        level: '高级',
+        deep_thinking: true,
+        input_words: ['art', 'recall', 'scene'],
+        story: {title: 'Seeded AI Story', paragraphs: [{en: 'Art recall scene.'}], vocabulary: [{word: 'art'}, {word: 'recall'}, {word: 'scene'}]},
+        usage: {prompt_tokens: 150, completion_tokens: 250, total_tokens: 400},
+        created_at: new Date(),
+    });
+    const imported = await alice.call('/stories/import', {
+        status: 201,
+        body: {title: 'Alice Import', en_paragraphs: ['Art helps recall.'], vocabulary: [{word: 'art'}, {word: 'recall'}]}
+    });
+    await alice.call(`/generations/${imported.id}/practice`, {
+        body: {attempt_id: 'attempt-alice-001', answers: {1: 'art', 2: 'wrong'}}
+    });
+
+    // Enroll admin and sign in on two admin browsers to test revoking other sessions.
+    const admin1 = clientAgent();
+    const admin2 = clientAgent();
+    const challenge = await admin1.call('/admin/challenge', {body: {access_key}});
+    await admin1.call('/admin/login', {body: {challenge: challenge.challenge, code: codeFor(challenge.setup.secret)}});
+    t.mock.timers.enable({apis: ['Date'], now: Date.now() + step});
+    await admin2.call('/admin/login', {body: {code: codeFor(challenge.setup.secret)}});
+
+    // 1. Overview analytics: tokens, 30-day trends, content preferences
+    const overview = await admin1.call('/admin/overview');
+    assert.equal(overview.users.total, 2);
+    assert.equal(overview.tokens.total.total_tokens, 400);
+    assert.equal(overview.tokens.by_model[0].model, 'deepseek-v3');
+    assert.equal(overview.trends.daily.length, 30);
+    assert.equal(overview.preferences.total_stories, 2);
+    assert.equal(overview.preferences.total_practices, 1);
+
+    // 2. Server-side user search & per-user quota override + reset
+    const searchRes = await admin1.call('/admin/users?q=alice@example.test&type=email');
+    assert.equal(searchRes.total, 1);
+    assert.equal(searchRes.items[0].email, 'alice@example.test');
+    assert.equal(searchRes.items[0].stories_count, 2);
+    assert.equal(searchRes.items[0].practices_count, 1);
+    const aliceUid = searchRes.items[0].uid;
+
+    await admin1.call('/admin/users/quota', {body: {uid: aliceUid, daily_generation_limit: 1}});
+    await alice.call('/generate', {status: 201, body: {words: ['art', 'recall']}});
+    await alice.call('/generate', {status: 429, body: {words: ['art', 'recall']}});
+    await admin1.call('/admin/users/quota', {body: {uid: aliceUid, reset_today: true}});
+    await alice.call('/generate', {status: 201, body: {words: ['art', 'recall']}});
+
+    // 3. Dynamic site settings: pause AI, announcement banner, invite-only registration & invite codes
+    await admin1.call('/admin/settings', {
+        body: {
+            registration_mode: 'invite',
+            daily_user_ai_limit: 15,
+            daily_global_ai_limit: 50,
+            daily_global_token_limit: 100000,
+            ai_paused: true,
+            announcement: '今晚维护通知',
+            announcement_expires_at: null,
+        }
+    });
+    const publicSession = await bob.call('/auth/session');
+    assert.equal(publicSession.announcement, '今晚维护通知');
+    assert.equal(publicSession.registration_mode, 'invite');
+    assert.equal(publicSession.generation.mode, 'unavailable');
+    assert.equal(publicSession.generation.paused, true);
+    await bob.call('/generate', {status: 503, body: {words: ['art', 'recall']}});
+    // Pasted import continues to work while AI is paused!
+    await bob.call('/stories/import', {
+        status: 201,
+        body: {title: 'Bob Import During Pause', en_paragraphs: ['Art and recall.'], vocabulary: [{word: 'art'}, {word: 'recall'}]}
+    });
+
+    const createdInvite = await admin1.call('/admin/invites', {status: 201, body: {max_uses: 2, note: '内测群'}});
+    const charlie = clientAgent();
+    await charlie.call('/auth/email/register', {
+        status: 201,
+        body: {email: 'charlie@example.test', password, invite_code: createdInvite.code}
+    });
+    await admin1.call('/admin/invites/revoke', {body: {id: createdInvite.item.id}});
+    const dave = clientAgent();
+    await dave.call('/auth/email/register', {
+        status: 403,
+        body: {email: 'dave@example.test', password, invite_code: createdInvite.code}
+    });
+
+    // 4. Disable & re-enable user account + one-time password reset token
+    await admin1.call('/admin/users/status', {body: {uid: aliceUid, disabled: true}});
+    await alice.call('/generations', {status: 401});
+    await alice.call('/auth/email/login', {status: 403, body: {email: 'alice@example.test', password}});
+    await admin1.call('/admin/users/status', {body: {uid: aliceUid, disabled: false}});
+
+    const resetIssued = await admin1.call('/admin/users/reset-password-token', {status: 201, body: {uid: aliceUid}});
+    assert.ok(resetIssued.token.startsWith('svrst_'));
+    const newPassword = 'alice-new-password-5678';
+    await alice.call('/auth/email/reset-password', {
+        body: {email: 'alice@example.test', reset_token: resetIssued.token, new_password: newPassword}
+    });
+    // Single-use token cannot be reused, and old password no longer works.
+    await alice.call('/auth/email/reset-password', {
+        status: 401,
+        body: {email: 'alice@example.test', reset_token: resetIssued.token, new_password: 'another-password-9999'}
+    });
+    await alice.call('/auth/logout', {body: {}});
+    await alice.call('/auth/email/login', {status: 401, body: {email: 'alice@example.test', password}});
+    await alice.call('/auth/email/login', {status: 200, body: {email: 'alice@example.test', password: newPassword}});
+
+    // 5. System health, revoke other admin sessions, and audit logs
+    const sys = await admin1.call('/admin/system');
+    assert.equal(sys.health.mongo, 'ok');
+    assert.equal(sys.security.admin_sessions.length, 2);
+    const revoked = await admin1.call('/admin/sessions/revoke-others', {body: {}});
+    assert.equal(revoked.deleted_count, 1);
+    await admin2.call('/admin/overview', {status: 401});
+
+    const audits = await admin1.call('/admin/audit-logs');
+    const actions = new Set(audits.items.map(item => item.action));
+    for (const expected of [
+        'admin.enroll', 'admin.login', 'user.quota', 'settings.update',
+        'invite.create', 'invite.revoke', 'user.disable', 'user.enable',
+        'user.reset_token', 'admin.revoke_other_sessions',
+    ]) {
+        assert.ok(actions.has(expected), `Missing audit action: ${expected}`);
+    }
 });

@@ -2,13 +2,38 @@ import {useEffect, useState, type FormEvent} from 'react';
 import {api, ApiError, message} from './api';
 import './admin.css';
 
-const accountTypes = {
+const accountTypes: Record<string, string> = {
     guest: '访客',
     fixture: '模拟墨墨',
     token: '墨墨 Token',
-    oidc: '墨墨登录',
+    oidc: '墨墨授权',
     email: '邮箱账号',
-    other: '未知'
+    other: '其他'
+};
+const maimemoLabels: Record<string, string> = {
+    token: 'Token 已连',
+    oidc: 'OIDC 已连',
+    fixture: '模拟词表',
+    none: '未连接',
+};
+const registrationLabels: Record<string, string> = {
+    open: '开放注册',
+    invite: '仅邀请码注册',
+    closed: '关闭注册',
+};
+const auditLabels: Record<string, string> = {
+    'admin.enroll': '绑定验证器并登录',
+    'admin.login': '管理员动态码登录',
+    'admin.logout': '管理员退出登录',
+    'admin.revoke_other_sessions': '踢出其他管理员会话',
+    'settings.update': '更新站点动态配置',
+    'invite.create': '生成注册邀请码',
+    'invite.revoke': '作废注册邀请码',
+    'user.quota': '调整用户 AI 配额',
+    'user.force_logout': '强制用户下线',
+    'user.disable': '停用用户账号',
+    'user.enable': '恢复用户账号',
+    'user.reset_token': '签发一次性重置密码口令',
 };
 const modelModes = {fixture: '样例模式', compatible: '已配置', unavailable: '不可用'};
 const dateFormat = new Intl.DateTimeFormat('zh-CN', {
@@ -18,13 +43,29 @@ const clockFormat = new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai',
 const number = new Intl.NumberFormat('zh-CN');
 const chartColors = ['#216955', '#77b5a1', '#e3b768', '#64829c', '#aa8880', '#a5b685'];
 
+type AdminTab = 'overview' | 'users' | 'settings' | 'system';
 type AdminSession = { enabled: boolean; enrolled: boolean; authenticated: boolean };
+
+type TokenBucket = { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+type TrendDay = {
+    date: string;
+    new_users: number;
+    active_users: number;
+    stories_ai: number;
+    stories_import: number;
+    stories_regular: number;
+    stories_deep_thinking: number;
+    practice_count: number;
+    avg_accuracy: number | null;
+};
+
 type AdminOverview = {
     users: {
         total: number;
+        disabled_count?: number;
         page: number;
         has_more: boolean;
-        items: Array<{ id: string; type: keyof typeof accountTypes; created_at: string | null }>;
+        items: Array<{ id: string; type: string; created_at: string | null }>;
     };
     ai: {
         mode: keyof typeof modelModes;
@@ -32,6 +73,153 @@ type AdminOverview = {
         deep_thinking_model: string | null;
         history: Array<{ name: string; generations: number }>;
     };
+    tokens: {
+        today: TokenBucket;
+        days_7: TokenBucket;
+        total: TokenBucket;
+        missing_usage_count: number;
+        by_model: Array<{
+            model: string;
+            generations: number;
+            with_usage: number;
+            prompt_tokens: number;
+            completion_tokens: number;
+            total_tokens: number;
+            avg_tokens: number;
+        }>;
+    };
+    trends: {
+        daily: TrendDay[];
+    };
+    preferences: {
+        total_stories: number;
+        ai_stories: number;
+        import_stories: number;
+        avg_target_words: number;
+        total_practices: number;
+        overall_accuracy: number | null;
+        by_style: Array<{ style: string; count: number }>;
+        by_level: Array<{ level: string; count: number }>;
+    };
+};
+
+type AdminUserItem = {
+    uid: string;
+    id: string;
+    email: string | null;
+    type: string;
+    maimemo_status: string;
+    stories_count: number;
+    practices_count: number;
+    today_ai_used: number;
+    daily_generation_limit: number | null;
+    effective_daily_limit: number;
+    active_sessions: number;
+    disabled_at: string | null;
+    last_active_at: string | null;
+    created_at: string | null;
+};
+
+type AdminUsersResponse = {
+    total: number;
+    page: number;
+    page_size: number;
+    has_more: boolean;
+    default_daily_limit: number;
+    items: AdminUserItem[];
+};
+
+type SiteSettingsPayload = {
+    settings: {
+        registration_mode: 'open' | 'invite' | 'closed';
+        daily_user_ai_limit: number;
+        daily_global_ai_limit: number;
+        daily_global_token_limit: number;
+        ai_paused: boolean;
+        announcement: string;
+        active_announcement: string;
+        announcement_expires_at: string | null;
+    };
+    defaults: {
+        registration_mode: string;
+        daily_user_ai_limit: number;
+        daily_global_ai_limit: number;
+        daily_global_token_limit: number;
+        ai_paused: boolean;
+    };
+    today_usage: {
+        study_date: string;
+        global_ai_calls: number;
+        global_tokens: number;
+    };
+};
+
+type InviteItem = {
+    id: string;
+    code_hint: string;
+    note: string;
+    max_uses: number;
+    used_count: number;
+    expires_at: string | null;
+    revoked_at: string | null;
+    last_used_at: string | null;
+    created_at: string | null;
+};
+
+type SystemPayload = {
+    health: {
+        mongo: string;
+        ping_ms: number;
+        database: string;
+        uptime_seconds: number;
+        node_version: string;
+    };
+    collections: Array<{
+        name: string;
+        count: number;
+        size_bytes: number;
+        storage_bytes: number;
+    }>;
+    config: {
+        ai_mode: keyof typeof modelModes;
+        ai_model: string | null;
+        deep_thinking_model: string | null;
+        maimemo_oidc_ready: boolean;
+        token_encryption_key_ready: boolean;
+        admin_ip_allowlist: string | null;
+    };
+    security: {
+        totp_enrolled_at: string | null;
+        rates: {
+            email_auth_windows: number;
+            email_auth_attempts: number;
+            email_rate_throttled: number;
+            admin_auth_windows: number;
+            admin_auth_attempts: number;
+            admin_rate_throttled: number;
+            upstream_token_buckets: number;
+            upstream_recent_calls: number;
+        };
+        admin_sessions: Array<{
+            id_prefix: string;
+            created_at: string | null;
+            expires_at: string;
+            current: boolean;
+        }>;
+    };
+};
+
+type AuditLogResponse = {
+    total: number;
+    page: number;
+    has_more: boolean;
+    items: Array<{
+        id: string;
+        action: string;
+        target: string | null;
+        details: Record<string, unknown> | null;
+        created_at: string;
+    }>;
 };
 
 const icons = {
@@ -45,39 +233,35 @@ const icons = {
     users: 'M13 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM2 20a7 5 0 0 1 14 0M16 4a4 4 0 0 1 0 8m2 3q4 1 4 5',
     book: 'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
     layers: 'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
+    shield: 'M12 3l8 3v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6l8-3z',
 };
 
-function Icon({name}: {name: keyof typeof icons}) {
+function Icon({name}: { name: keyof typeof icons }) {
     return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                 strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d={icons[name]}/>
     </svg>;
 }
 
-function Summary({data, total}: {data: AdminOverview; total: number}) {
-    const {users, ai} = data;
-    return <div className="admin-panel admin-summary">
-        <div className="admin-metric">
-            <span><Icon name="users"/>用户总数</span>
-            <strong>{number.format(users.total)}<small>位</small></strong>
-        </div>
-        <div className="admin-metric">
-            <span><Icon name="book"/>已保存 AI 短文</span>
-            <strong>{number.format(total)}<small>篇</small></strong>
-        </div>
-        <section className="admin-models" aria-labelledby="admin-models">
-            <h2 id="admin-models"><Icon name="layers"/>AI 模型
-                <span className="admin-mode" data-mode={ai.mode}>{modelModes[ai.mode]}</span>
-            </h2>
-            <dl>
-                <dt>当前模型</dt><dd>{ai.model ?? '未配置'}</dd>
-                {ai.deep_thinking_model && <><dt>深度思考</dt><dd>{ai.deep_thinking_model}</dd></>}
-            </dl>
-        </section>
-    </div>;
+function formatBytes(bytes: number) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function ModelUsage({history, total}: {history: AdminOverview['ai']['history']; total: number}) {
+function formatUptime(seconds: number) {
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    if (hours >= 24) return `${Math.floor(hours / 24)} 天 ${hours % 24} 小时`;
+    if (hours > 0) return `${hours} 小时 ${minutes} 分`;
+    return `${minutes} 分 ${seconds % 60} 秒`;
+}
+
+function formatDate(value: string | null) {
+    return value ? dateFormat.format(new Date(value)) : '—';
+}
+
+function ModelUsage({history, total}: { history: AdminOverview['ai']['history']; total: number }) {
     let offset = 0;
     const segments = history.map(({name, generations}, index) => {
         const share = generations / total * 100;
@@ -87,7 +271,7 @@ function ModelUsage({history, total}: {history: AdminOverview['ai']['history']; 
     });
 
     return <section className="admin-panel admin-usage" aria-labelledby="admin-usage">
-        <h2 id="admin-usage">短文生成分布</h2>
+        <h2 id="admin-usage">AI 模型分布</h2>
         {total ? <>
             <div className="admin-ring" aria-hidden="true">
                 <svg viewBox="0 0 100 100">
@@ -112,51 +296,9 @@ function ModelUsage({history, total}: {history: AdminOverview['ai']['history']; 
     </section>;
 }
 
-function UserList({users}: {users: AdminOverview['users']}) {
-    const [query, setQuery] = useState('');
-    const filter = query.trim().toLowerCase();
-    const items = users.items.filter(user => user.id.slice(0, 12).includes(filter));
-
-    return <section className="admin-panel admin-users" aria-labelledby="admin-users">
-        <div className="admin-panel-head">
-            <h2 id="admin-users">用户列表</h2>
-            <div className="admin-search">
-                <Icon name="search"/>
-                <input type="search" placeholder="查找本页用户编号" aria-label="查找本页用户编号"
-                       value={query} onChange={event => setQuery(event.target.value)}/>
-            </div>
-        </div>
-        {items.length ? <div className="admin-records" role="region" aria-label="用户记录" tabIndex={0}>
-            <table className="admin-table" aria-labelledby="admin-users">
-                <thead>
-                <tr>
-                    <th scope="col">用户编号</th>
-                    <th scope="col">账户类型</th>
-                    <th scope="col">创建时间<small>（北京时间）</small></th>
-                </tr>
-                </thead>
-                <tbody>{items.map(user => <tr key={user.id}>
-                    <td><code>{user.id.slice(0, 12)}</code></td>
-                    <td><span className="admin-type" data-type={user.type}>{accountTypes[user.type]}</span></td>
-                    <td>{user.created_at ? <time
-                        dateTime={user.created_at}>{dateFormat.format(new Date(user.created_at))}</time> : '—'}</td>
-                </tr>)}</tbody>
-            </table>
-        </div> : <div className="admin-empty" role="status">
-            {filter ? <>本页未找到匹配的编号。<button type="button" onClick={() => setQuery('')}>清除搜索</button></>
-                : users.page > 1 ? <a href="/admin">本页暂无用户，返回首页</a> : '暂无用户。'}
-        </div>}
-        <div className="admin-pager" role="group" aria-label="用户分页">
-            <span aria-live="polite">{filter ? '本页匹配' : '本页'} {items.length} 位</span>
-            {users.page > 1 ? <a href={`/admin?page=${users.page - 1}`}>上一页</a> : <button disabled>上一页</button>}
-            <span>第 {users.page} 页</span>
-            {users.has_more ? <a href={`/admin?page=${users.page + 1}`}>下一页</a> : <button disabled>下一页</button>}
-        </div>
-    </section>;
-}
-
-function Overview() {
+function OverviewTab() {
     const [overview, setOverview] = useState<AdminOverview | null>(null);
+    const [range, setRange] = useState<7 | 30>(7);
     const [updated, setUpdated] = useState('');
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
@@ -164,8 +306,7 @@ function Overview() {
     useEffect(() => {
         if (!loading) return;
         const controller = new AbortController();
-        const page = new URLSearchParams(window.location.search).get('page') ?? '1';
-        void api<AdminOverview>(`/admin/overview?page=${encodeURIComponent(page)}`, {signal: controller.signal})
+        void api<AdminOverview>('/admin/overview', {signal: controller.signal})
             .then(data => {
                 setOverview(data);
                 setUpdated(clockFormat.format(new Date()));
@@ -181,33 +322,887 @@ function Overview() {
         return () => controller.abort();
     }, [loading]);
 
-    const total = overview?.ai.history.reduce((sum, model) => sum + model.generations, 0) ?? 0;
+    if (!overview) {
+        return loading ? <div className="admin-loading" role="status" aria-label="正在读取管理数据"/>
+            : <p className="error" role="alert">{error}</p>;
+    }
+
+    const aiTotal = overview.ai.history.reduce((sum, model) => sum + model.generations, 0);
+    const {users, ai, tokens, preferences, trends} = overview;
+    const days = trends.daily.slice(-range);
+    const maxStories = Math.max(1, ...days.map(item => item.stories_ai + item.stories_import));
+
     return <>
         <div className="admin-heading">
             <h1>数据概览</h1>
-            <span aria-live="polite">{overview && `更新于 ${updated}`}</span>
+            <span aria-live="polite">{updated && `更新于 ${updated}`}</span>
             <button type="button" disabled={loading} onClick={() => setLoading(true)}>
                 <Icon name="refresh"/>{loading ? '刷新中' : '刷新'}
             </button>
         </div>
-        {overview ? <>
-            <Summary data={overview} total={total}/>
-            <div className="admin-grid">
-                <UserList users={overview.users}/>
-                <ModelUsage history={overview.ai.history} total={total}/>
+
+        <div className="admin-panel admin-summary admin-summary-4">
+            <div className="admin-metric">
+                <span><Icon name="users"/>用户总数</span>
+                <strong>{number.format(users.total)}<small>位</small></strong>
+                {Boolean(users.disabled_count) && <small className="admin-subnote">已停用 {users.disabled_count} 位</small>}
             </div>
-        </> : loading ? <div className="admin-loading" role="status" aria-label="正在读取管理数据"/>
-            : <p className="error" role="alert">{error} <a href="/admin">返回管理后台</a></p>}
+            <div className="admin-metric">
+                <span><Icon name="book"/>短文总量</span>
+                <strong>{number.format(preferences.total_stories)}<small>篇</small></strong>
+                <small className="admin-subnote">AI {number.format(preferences.ai_stories)} · 导入 {number.format(preferences.import_stories)}</small>
+            </div>
+            <div className="admin-metric">
+                <span><Icon name="shield"/>累计练习</span>
+                <strong>{number.format(preferences.total_practices)}<small>次</small></strong>
+                <small className="admin-subnote">
+                    平均正确率 {preferences.overall_accuracy !== null ? `${Math.round(preferences.overall_accuracy * 100)}%` : '—'}
+                </small>
+            </div>
+            <section className="admin-models" aria-labelledby="admin-models">
+                <h2 id="admin-models"><Icon name="layers"/>AI 模型
+                    <span className="admin-mode" data-mode={ai.mode}>{modelModes[ai.mode]}</span>
+                </h2>
+                <dl>
+                    <dt>常规模型</dt><dd>{ai.model ?? '未配置'}</dd>
+                    {ai.deep_thinking_model && <><dt>深度思考</dt><dd>{ai.deep_thinking_model}</dd></>}
+                </dl>
+            </section>
+        </div>
+
+        <section className="admin-panel admin-pad admin-mt" aria-labelledby="admin-tokens-heading">
+            <div className="admin-flex-between">
+                <h2 id="admin-tokens-heading">Token 消耗监控</h2>
+                {tokens.missing_usage_count > 0 &&
+                    <span className="admin-subnote">{tokens.missing_usage_count} 篇旧记录无 usage 字段</span>}
+            </div>
+            <div className="admin-stat-cards">
+                <div className="admin-stat-card">
+                    <span>今日总消耗</span>
+                    <strong>{number.format(tokens.today.total_tokens)}</strong>
+                    <small>输入 {number.format(tokens.today.prompt_tokens)} · 输出 {number.format(tokens.today.completion_tokens)}</small>
+                </div>
+                <div className="admin-stat-card">
+                    <span>近 7 天总消耗</span>
+                    <strong>{number.format(tokens.days_7.total_tokens)}</strong>
+                    <small>输入 {number.format(tokens.days_7.prompt_tokens)} · 输出 {number.format(tokens.days_7.completion_tokens)}</small>
+                </div>
+                <div className="admin-stat-card">
+                    <span>累计总消耗</span>
+                    <strong>{number.format(tokens.total.total_tokens)}</strong>
+                    <small>输入 {number.format(tokens.total.prompt_tokens)} · 输出 {number.format(tokens.total.completion_tokens)}</small>
+                </div>
+            </div>
+            {tokens.by_model.length > 0 && <div className="admin-table-scroll">
+                <table className="admin-data-table">
+                    <thead>
+                    <tr>
+                        <th>模型</th>
+                        <th>总篇数</th>
+                        <th>含统计篇数</th>
+                        <th>输入 Token</th>
+                        <th>输出 Token</th>
+                        <th>总 Token</th>
+                        <th>单篇均值</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    {tokens.by_model.map(row => <tr key={row.model}>
+                        <td><code>{row.model}</code></td>
+                        <td>{number.format(row.generations)}</td>
+                        <td>{number.format(row.with_usage)}</td>
+                        <td>{number.format(row.prompt_tokens)}</td>
+                        <td>{number.format(row.completion_tokens)}</td>
+                        <td><strong>{number.format(row.total_tokens)}</strong></td>
+                        <td>{row.with_usage ? number.format(row.avg_tokens) : '—'}</td>
+                    </tr>)}
+                    </tbody>
+                </table>
+            </div>}
+        </section>
+
+        <div className="admin-grid">
+            <section className="admin-panel admin-pad" aria-labelledby="admin-trends-heading">
+                <div className="admin-flex-between">
+                    <h2 id="admin-trends-heading">活跃与使用趋势</h2>
+                    <div className="admin-pill-group" role="group" aria-label="趋势时间范围">
+                        <button type="button" aria-pressed={range === 7} onClick={() => setRange(7)}>近 7 天</button>
+                        <button type="button" aria-pressed={range === 30} onClick={() => setRange(30)}>近 30 天</button>
+                    </div>
+                </div>
+                <div className="admin-table-scroll admin-records">
+                    <table className="admin-data-table">
+                        <thead>
+                        <tr>
+                            <th>日期</th>
+                            <th>新增/活跃</th>
+                            <th>短文（AI / 导入）</th>
+                            <th>深度思考</th>
+                            <th>练习 / 正确率</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        {days.slice().reverse().map(day => {
+                            const totalDayStories = day.stories_ai + day.stories_import;
+                            const barWidth = Math.round((totalDayStories / maxStories) * 100);
+                            return <tr key={day.date}>
+                                <td><code>{day.date.slice(5)}</code></td>
+                                <td>{day.new_users} / <strong>{day.active_users}</strong></td>
+                                <td>
+                                    <div className="admin-bar-cell">
+                                        <span>{day.stories_ai} / {day.stories_import}</span>
+                                        {totalDayStories > 0 && <i style={{width: `${Math.max(8, barWidth)}%`}}/>}
+                                    </div>
+                                </td>
+                                <td>{day.stories_deep_thinking} / {day.stories_regular} 常规</td>
+                                <td>
+                                    {day.practice_count} 次
+                                    {day.avg_accuracy !== null && ` · ${Math.round(day.avg_accuracy * 100)}%`}
+                                </td>
+                            </tr>;
+                        })}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <div className="admin-stack">
+                <ModelUsage history={ai.history} total={aiTotal}/>
+                <section className="admin-panel admin-pad" aria-labelledby="admin-pref-heading">
+                    <h2 id="admin-pref-heading">内容偏好分布</h2>
+                    <p className="admin-subnote">单篇平均目标词：<strong>{preferences.avg_target_words}</strong> 词</p>
+                    <div className="admin-pref-cols">
+                        <div>
+                            <h3>短文风格</h3>
+                            {preferences.by_style.length ? <ul className="admin-kv-list">
+                                {preferences.by_style.map(item => <li key={item.style}>
+                                    <span>{item.style}</span><strong>{number.format(item.count)}</strong>
+                                </li>)}
+                            </ul> : <p className="admin-subnote">暂无数据</p>}
+                        </div>
+                        <div>
+                            <h3>难度分布</h3>
+                            {preferences.by_level.length ? <ul className="admin-kv-list">
+                                {preferences.by_level.map(item => <li key={item.level}>
+                                    <span>{item.level}</span><strong>{number.format(item.count)}</strong>
+                                </li>)}
+                            </ul> : <p className="admin-subnote">暂无数据</p>}
+                        </div>
+                    </div>
+                </section>
+            </div>
+        </div>
+    </>;
+}
+
+function UsersTab() {
+    const [page, setPage] = useState(1);
+    const [qInput, setQInput] = useState('');
+    const [q, setQ] = useState('');
+    const [type, setType] = useState('all');
+    const [maimemo, setMaimemo] = useState('all');
+    const [status, setStatus] = useState('all');
+    const [data, setData] = useState<AdminUsersResponse | null>(null);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState('');
+    const [notice, setNotice] = useState('');
+    const [selectedUid, setSelectedUid] = useState<string | null>(null);
+    const [customLimit, setCustomLimit] = useState('');
+    const [actionBusy, setActionBusy] = useState(false);
+    const [issuedReset, setIssuedReset] = useState<{ email: string; token: string; link: string; expires_at: string } | null>(null);
+    const [reloadTick, setReloadTick] = useState(0);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        setLoading(true);
+        const params = new URLSearchParams({
+            page: String(page),
+            q,
+            type,
+            maimemo,
+            status,
+        });
+        void api<AdminUsersResponse>(`/admin/users?${params.toString()}`, {signal: controller.signal})
+            .then(result => {
+                setData(result);
+                setError('');
+            })
+            .catch(err => {
+                if (!controller.signal.aborted) setError(message(err));
+            })
+            .finally(() => {
+                if (!controller.signal.aborted) setLoading(false);
+            });
+        return () => controller.abort();
+    }, [page, q, type, maimemo, status, reloadTick]);
+
+    const selectedUser = data?.items.find(item => item.uid === selectedUid) ?? null;
+
+    function selectUser(user: AdminUserItem) {
+        if (selectedUid === user.uid) {
+            setSelectedUid(null);
+            return;
+        }
+        setSelectedUid(user.uid);
+        setCustomLimit(user.daily_generation_limit !== null ? String(user.daily_generation_limit) : '');
+        setIssuedReset(null);
+        setNotice('');
+        setError('');
+    }
+
+    async function runUserAction(confirmText: string, fn: () => Promise<string>) {
+        if (actionBusy || !window.confirm(confirmText)) return;
+        setActionBusy(true);
+        setError('');
+        setNotice('');
+        try {
+            const msg = await fn();
+            setNotice(msg);
+            setReloadTick(value => value + 1);
+        } catch (err) {
+            setError(message(err));
+        } finally {
+            setActionBusy(false);
+        }
+    }
+
+    function submitSearch(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        setPage(1);
+        setQ(qInput.trim());
+    }
+
+    return <>
+        <div className="admin-heading">
+            <h1>用户管理</h1>
+            <span>{data ? `共 ${number.format(data.total)} 位匹配用户` : ''}</span>
+            <button type="button" disabled={loading} onClick={() => setReloadTick(value => value + 1)}>
+                <Icon name="refresh"/>{loading ? '刷新中' : '刷新'}
+            </button>
+        </div>
+
+        <section className="admin-panel">
+            <form className="admin-filter-bar" onSubmit={submitSearch}>
+                <div className="admin-search admin-search-wide">
+                    <Icon name="search"/>
+                    <input type="search" placeholder="按完整邮箱或用户编号跨页搜索"
+                           aria-label="按完整邮箱或用户编号跨页搜索"
+                           value={qInput} onChange={event => setQInput(event.target.value)}/>
+                </div>
+                <select aria-label="账户类型" value={type} onChange={event => { setType(event.target.value); setPage(1); }}>
+                    <option value="all">全部账户类型</option>
+                    <option value="email">邮箱账号</option>
+                    <option value="token">墨墨 Token</option>
+                    <option value="oidc">墨墨授权</option>
+                    <option value="fixture">模拟墨墨</option>
+                    <option value="guest">旧访客</option>
+                </select>
+                <select aria-label="墨墨连接状态" value={maimemo} onChange={event => { setMaimemo(event.target.value); setPage(1); }}>
+                    <option value="all">全部墨墨状态</option>
+                    <option value="token">Token 已连</option>
+                    <option value="oidc">OIDC 已连</option>
+                    <option value="fixture">模拟词表</option>
+                    <option value="none">未连接</option>
+                </select>
+                <select aria-label="账号状态" value={status} onChange={event => { setStatus(event.target.value); setPage(1); }}>
+                    <option value="all">全部账号状态</option>
+                    <option value="active">正常</option>
+                    <option value="disabled">已停用</option>
+                </select>
+                <button type="submit">检索</button>
+                {(q || type !== 'all' || maimemo !== 'all' || status !== 'all') &&
+                    <button type="button" onClick={() => {
+                        setQInput('');
+                        setQ('');
+                        setType('all');
+                        setMaimemo('all');
+                        setStatus('all');
+                        setPage(1);
+                    }}>重置</button>}
+            </form>
+
+            {notice && <p className="admin-notice" role="status">{notice}</p>}
+            {error && <p className="admin-error-box" role="alert">{error}</p>}
+
+            {issuedReset && <div className="admin-secret-box" role="region" aria-label="一次性重置密码口令">
+                <div>
+                    <strong>已为 {issuedReset.email} 生成一次性重置口令</strong>
+                    <p className="admin-subnote">有效期至 {formatDate(issuedReset.expires_at)}，单次使用后立即失效。</p>
+                    <code>{issuedReset.token}</code>
+                    <code>{issuedReset.link}</code>
+                </div>
+                <div className="admin-btn-row">
+                    <button type="button" onClick={() => void navigator.clipboard?.writeText(issuedReset.link)}>复制重置链接</button>
+                    <button type="button" onClick={() => void navigator.clipboard?.writeText(issuedReset.token)}>复制口令</button>
+                    <button type="button" onClick={() => setIssuedReset(null)}>关闭</button>
+                </div>
+            </div>}
+
+            {selectedUser && <div className="admin-drawer" role="region" aria-label="用户精细操作">
+                <div className="admin-flex-between">
+                    <div>
+                        <strong>管控目标：{selectedUser.email ?? `编号 ${selectedUser.id.slice(0, 12)}`}</strong>
+                        <span className="admin-subnote">
+                            {' '}· 活跃会话 {selectedUser.active_sessions} 个 · 今日额度 {selectedUser.today_ai_used} / {selectedUser.effective_daily_limit}
+                        </span>
+                    </div>
+                    <button type="button" onClick={() => setSelectedUid(null)}>收起</button>
+                </div>
+                <div className="admin-action-grid">
+                    <div className="admin-inline-control">
+                        <label>自定义日配额（空=全局默认 {data?.default_daily_limit ?? 20}）
+                            <input type="number" min={0} max={500} placeholder="默认"
+                                   value={customLimit} onChange={event => setCustomLimit(event.target.value)}/>
+                        </label>
+                        <button type="button" disabled={actionBusy} onClick={() => void runUserAction(
+                            `确认保存用户「${selectedUser.email ?? selectedUser.id.slice(0, 12)}」的自定义每日配额？此操作将写入审计日志。`,
+                            async () => {
+                                await api('/admin/users/quota', {
+                                    body: {
+                                        uid: selectedUser.uid,
+                                        daily_generation_limit: customLimit.trim() === '' ? null : Number(customLimit),
+                                    }
+                                });
+                                return '已更新该用户的每日 AI 配额上限。';
+                            }
+                        )}>保存上限</button>
+                    </div>
+                    <div className="admin-btn-row">
+                        <button type="button" disabled={actionBusy} onClick={() => void runUserAction(
+                            `确认重置「${selectedUser.email ?? selectedUser.id.slice(0, 12)}」今日已用 AI 额度？`,
+                            async () => {
+                                await api('/admin/users/quota', {body: {uid: selectedUser.uid, reset_today: true}});
+                                return '已清零该用户今日已用 AI 额度。';
+                            }
+                        )}>重置今日额度</button>
+                        <button type="button" disabled={actionBusy} onClick={() => void runUserAction(
+                            `确认强制下线「${selectedUser.email ?? selectedUser.id.slice(0, 12)}」的全部活跃会话？`,
+                            async () => {
+                                const res = await api<{ deleted_sessions: number }>('/admin/users/logout', {
+                                    body: {uid: selectedUser.uid}
+                                });
+                                return `已清理 ${res.deleted_sessions} 个活跃会话。`;
+                            }
+                        )}>强制下线</button>
+                        <button type="button" className={selectedUser.disabled_at ? '' : 'admin-danger-btn'}
+                                disabled={actionBusy} onClick={() => void runUserAction(
+                            selectedUser.disabled_at
+                                ? `确认恢复账号「${selectedUser.email ?? selectedUser.id.slice(0, 12)}」？`
+                                : `确认停用账号「${selectedUser.email ?? selectedUser.id.slice(0, 12)}」并清空其当前会话？`,
+                            async () => {
+                                await api('/admin/users/status', {
+                                    body: {uid: selectedUser.uid, disabled: !selectedUser.disabled_at}
+                                });
+                                return selectedUser.disabled_at ? '账号已恢复正常。' : '账号已停用并清理全部会话。';
+                            }
+                        )}>{selectedUser.disabled_at ? '恢复账号' : '停用账号'}</button>
+                        {selectedUser.email && <button type="button" disabled={actionBusy} onClick={() => void runUserAction(
+                            `确认为「${selectedUser.email}」签发 30 分钟有效的一次性密码重置口令？`,
+                            async () => {
+                                const res = await api<{ email: string; token: string; link: string; expires_at: string }>(
+                                    '/admin/users/reset-password-token',
+                                    {body: {uid: selectedUser.uid}}
+                                );
+                                setIssuedReset(res);
+                                return '已生成一次性密码重置口令。';
+                            }
+                        )}>生成重置密码口令</button>}
+                    </div>
+                </div>
+            </div>}
+
+            {data && data.items.length > 0 ? <div className="admin-table-scroll">
+                <table className="admin-data-table">
+                    <thead>
+                    <tr>
+                        <th>邮箱 / 编号</th>
+                        <th>类型 / 墨墨</th>
+                        <th>短文 / 练习</th>
+                        <th>今日 AI 额度</th>
+                        <th>最近活跃</th>
+                        <th>状态</th>
+                        <th>创建时间</th>
+                        <th>操作</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    {data.items.map(user => <tr key={user.uid} data-selected={selectedUid === user.uid || undefined}>
+                        <td>
+                            <div className="admin-user-cell">
+                                <strong>{user.email ?? '未绑定邮箱'}</strong>
+                                <code>{user.id.slice(0, 12)}</code>
+                            </div>
+                        </td>
+                        <td>
+                            <span className="admin-type" data-type={user.type}>{accountTypes[user.type] ?? user.type}</span>
+                            <div className="admin-subnote">{maimemoLabels[user.maimemo_status] ?? user.maimemo_status}</div>
+                        </td>
+                        <td>{user.stories_count} 篇 / {user.practices_count} 次</td>
+                        <td>
+                            {user.today_ai_used} / {user.effective_daily_limit}
+                            {user.daily_generation_limit !== null && <span className="admin-badge">自定义</span>}
+                        </td>
+                        <td>{formatDate(user.last_active_at)}</td>
+                        <td>
+                            <span className="admin-status-badge" data-disabled={Boolean(user.disabled_at)}>
+                                {user.disabled_at ? '已停用' : '正常'}
+                            </span>
+                        </td>
+                        <td>{formatDate(user.created_at)}</td>
+                        <td>
+                            <button type="button" onClick={() => selectUser(user)}>
+                                {selectedUid === user.uid ? '收起' : '管理'}
+                            </button>
+                        </td>
+                    </tr>)}
+                    </tbody>
+                </table>
+            </div> : <p className="admin-empty">{loading ? '正在检索用户…' : '没有符合筛选条件的用户。'}</p>}
+
+            <div className="admin-pager" role="group" aria-label="用户分页">
+                <span>第 {page} 页 · 本页 {data?.items.length ?? 0} 位</span>
+                <button type="button" disabled={page <= 1 || loading} onClick={() => setPage(p => p - 1)}>上一页</button>
+                <button type="button" disabled={!data?.has_more || loading} onClick={() => setPage(p => p + 1)}>下一页</button>
+            </div>
+        </section>
+    </>;
+}
+
+function SettingsTab() {
+    const [payload, setPayload] = useState<SiteSettingsPayload | null>(null);
+    const [invites, setInvites] = useState<InviteItem[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const [notice, setNotice] = useState('');
+    const [createdCode, setCreatedCode] = useState<string | null>(null);
+
+    const [regMode, setRegMode] = useState<'open' | 'invite' | 'closed'>('open');
+    const [userLimit, setUserLimit] = useState(20);
+    const [globalLimit, setGlobalLimit] = useState(0);
+    const [globalTokenLimit, setGlobalTokenLimit] = useState(0);
+    const [aiPaused, setAiPaused] = useState(false);
+    const [announcement, setAnnouncement] = useState('');
+    const [expiresAt, setExpiresAt] = useState('');
+
+    const [inviteUses, setInviteUses] = useState(5);
+    const [inviteDays, setInviteDays] = useState('30');
+    const [inviteNote, setInviteNote] = useState('');
+    const [customCode, setCustomCode] = useState('');
+    const [reloadTick, setReloadTick] = useState(0);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        setLoading(true);
+        Promise.all([
+            api<SiteSettingsPayload>('/admin/settings', {signal: controller.signal}),
+            api<{ items: InviteItem[] }>('/admin/invites', {signal: controller.signal}),
+        ]).then(([settingsData, invitesData]) => {
+            setPayload(settingsData);
+            setInvites(invitesData.items);
+            const s = settingsData.settings;
+            setRegMode(s.registration_mode);
+            setUserLimit(s.daily_user_ai_limit);
+            setGlobalLimit(s.daily_global_ai_limit);
+            setGlobalTokenLimit(s.daily_global_token_limit);
+            setAiPaused(s.ai_paused);
+            setAnnouncement(s.announcement);
+            setExpiresAt(s.announcement_expires_at ? new Date(s.announcement_expires_at).toISOString().slice(0, 16) : '');
+            setError('');
+        }).catch(err => {
+            if (!controller.signal.aborted) setError(message(err));
+        }).finally(() => {
+            if (!controller.signal.aborted) setLoading(false);
+        });
+        return () => controller.abort();
+    }, [reloadTick]);
+
+    async function saveSettings(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        if (busy || !window.confirm('确认保存站点动态配置？新配置将立即生效。')) return;
+        setBusy(true);
+        setError('');
+        setNotice('');
+        try {
+            await api('/admin/settings', {
+                body: {
+                    registration_mode: regMode,
+                    daily_user_ai_limit: Number(userLimit),
+                    daily_global_ai_limit: Number(globalLimit),
+                    daily_global_token_limit: Number(globalTokenLimit),
+                    ai_paused: aiPaused,
+                    announcement,
+                    announcement_expires_at: expiresAt ? new Date(expiresAt).toISOString() : null,
+                }
+            });
+            setNotice('站点动态配置已保存并生效。');
+            setReloadTick(v => v + 1);
+        } catch (err) {
+            setError(message(err));
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    async function createInvite(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        if (busy) return;
+        setBusy(true);
+        setError('');
+        setNotice('');
+        try {
+            const res = await api<{ code: string; item: InviteItem }>('/admin/invites', {
+                body: {
+                    max_uses: Number(inviteUses),
+                    expires_in_days: inviteDays.trim() === '' ? null : Number(inviteDays),
+                    note: inviteNote,
+                    custom_code: customCode.trim() || undefined,
+                }
+            });
+            setCreatedCode(res.code);
+            setInviteNote('');
+            setCustomCode('');
+            setInvites(prev => [res.item, ...prev]);
+            setNotice('已生成新邀请码，请及时复制保存。');
+        } catch (err) {
+            setError(message(err));
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    async function revokeInvite(item: InviteItem) {
+        if (busy || !window.confirm(`确认作废邀请码「${item.code_hint}」？`)) return;
+        setBusy(true);
+        setError('');
+        try {
+            await api('/admin/invites/revoke', {body: {id: item.id}});
+            setReloadTick(v => v + 1);
+            setNotice(`邀请码 ${item.code_hint} 已作废。`);
+        } catch (err) {
+            setError(message(err));
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    return <>
+        <div className="admin-heading">
+            <h1>站点设置</h1>
+            <span>{payload ? `今日全站 AI 调用 ${payload.today_usage.global_ai_calls} 次 · Token ${number.format(payload.today_usage.global_tokens)}` : ''}</span>
+            <button type="button" disabled={loading} onClick={() => setReloadTick(v => v + 1)}>
+                <Icon name="refresh"/>{loading ? '刷新中' : '刷新'}
+            </button>
+        </div>
+
+        {notice && <p className="admin-notice" role="status">{notice}</p>}
+        {error && <p className="admin-error-box" role="alert">{error}</p>}
+
+        <div className="admin-grid">
+            <form className="admin-panel admin-pad admin-form-stack" onSubmit={saveSettings}>
+                <h2>运营开关与配额保护</h2>
+                <label>注册策略
+                    <select value={regMode} onChange={e => setRegMode(e.target.value as 'open' | 'invite' | 'closed')}>
+                        {Object.entries(registrationLabels).map(([key, label]) =>
+                            <option key={key} value={key}>{label}</option>)}
+                    </select>
+                </label>
+                <div className="admin-form-cols">
+                    <label>单用户每日 AI 上限（1–500）
+                        <input type="number" min={1} max={500} required value={userLimit}
+                               onChange={e => setUserLimit(Number(e.target.value))}/>
+                    </label>
+                    <label>全站每日 AI 总次数上限（0=不限）
+                        <input type="number" min={0} max={100000} required value={globalLimit}
+                               onChange={e => setGlobalLimit(Number(e.target.value))}/>
+                    </label>
+                </div>
+                <label>全站每日总 Token 上限（0=不限）
+                    <input type="number" min={0} max={100000000} required value={globalTokenLimit}
+                           onChange={e => setGlobalTokenLimit(Number(e.target.value))}/>
+                </label>
+                <label className="admin-check">
+                    <input type="checkbox" checked={aiPaused} onChange={e => setAiPaused(e.target.checked)}/>
+                    <span><strong>暂停全站 AI 生成与补译</strong>（应急开关，学习端仍可粘贴导入与做题）</span>
+                </label>
+                <hr className="admin-divider"/>
+                <h2>学习端顶部公告横幅</h2>
+                <label>公告内容（留空即关闭横幅，最多 300 字）
+                    <textarea rows={2} maxLength={300} placeholder="例如：今晚 23:00 进行例行维护，粘贴导入不受影响。"
+                              value={announcement} onChange={e => setAnnouncement(e.target.value)}/>
+                </label>
+                <label>自动过期时间（可选）
+                    <input type="datetime-local" value={expiresAt} onChange={e => setExpiresAt(e.target.value)}/>
+                </label>
+                <div className="admin-btn-row">
+                    <button type="submit" className="admin-primary-btn" disabled={busy}>
+                        {busy ? '保存中…' : '保存站点设置'}
+                    </button>
+                    {announcement && <button type="button" disabled={busy} onClick={() => {
+                        setAnnouncement('');
+                        setExpiresAt('');
+                    }}>清空公告草稿</button>}
+                </div>
+            </form>
+
+            <section className="admin-panel admin-pad admin-form-stack" aria-labelledby="admin-invites-heading">
+                <h2 id="admin-invites-heading">注册邀请码管理</h2>
+                <p className="admin-subnote">当注册策略设为「仅邀请码注册」时，新用户须凭有效邀请码注册。</p>
+                {createdCode && <div className="admin-secret-box">
+                    <div>
+                        <strong>新邀请码（仅本次完整显示）</strong>
+                        <code>{createdCode}</code>
+                    </div>
+                    <div className="admin-btn-row">
+                        <button type="button" onClick={() => void navigator.clipboard?.writeText(createdCode)}>复制</button>
+                        <button type="button" onClick={() => setCreatedCode(null)}>隐藏</button>
+                    </div>
+                </div>}
+                <form className="admin-form-stack" onSubmit={createInvite}>
+                    <div className="admin-form-cols">
+                        <label>可用次数（1–1000）
+                            <input type="number" min={1} max={1000} required value={inviteUses}
+                                   onChange={e => setInviteUses(Number(e.target.value))}/>
+                        </label>
+                        <label>有效天数（空=长期有效）
+                            <input type="number" min={1} max={365} placeholder="长期" value={inviteDays}
+                                   onChange={e => setInviteDays(e.target.value)}/>
+                        </label>
+                    </div>
+                    <div className="admin-form-cols">
+                        <label>自定义编码（可选）
+                            <input placeholder="留空自动生成" maxLength={40} value={customCode}
+                                   onChange={e => setCustomCode(e.target.value)}/>
+                        </label>
+                        <label>备注（可选）
+                            <input placeholder="例如：内测同学群" maxLength={80} value={inviteNote}
+                                   onChange={e => setInviteNote(e.target.value)}/>
+                        </label>
+                    </div>
+                    <button type="submit" disabled={busy}>生成新邀请码</button>
+                </form>
+
+                {invites.length > 0 ? <div className="admin-table-scroll admin-records">
+                    <table className="admin-data-table">
+                        <thead>
+                        <tr>
+                            <th>标识 / 备注</th>
+                            <th>已用 / 上限</th>
+                            <th>状态 / 过期</th>
+                            <th>操作</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        {invites.map(item => {
+                            const expired = Boolean(item.expires_at && new Date(item.expires_at) <= new Date());
+                            const exhausted = item.used_count >= item.max_uses;
+                            const active = !item.revoked_at && !expired && !exhausted;
+                            return <tr key={item.id}>
+                                <td>
+                                    <code>{item.code_hint}</code>
+                                    {item.note && <div className="admin-subnote">{item.note}</div>}
+                                </td>
+                                <td>{item.used_count} / {item.max_uses}</td>
+                                <td>
+                                    <span className="admin-status-badge" data-disabled={!active}>
+                                        {item.revoked_at ? '已作废' : expired ? '已过期' : exhausted ? '已用尽' : '有效'}
+                                    </span>
+                                    {item.expires_at && <div className="admin-subnote">{formatDate(item.expires_at)}</div>}
+                                </td>
+                                <td>
+                                    {!item.revoked_at ? <button type="button" disabled={busy}
+                                                                onClick={() => void revokeInvite(item)}>作废</button> : '—'}
+                                </td>
+                            </tr>;
+                        })}
+                        </tbody>
+                    </table>
+                </div> : <p className="admin-subnote">暂无邀请码记录。</p>}
+            </section>
+        </div>
+    </>;
+}
+
+function SystemTab() {
+    const [system, setSystem] = useState<SystemPayload | null>(null);
+    const [logs, setLogs] = useState<AuditLogResponse | null>(null);
+    const [logPage, setLogPage] = useState(1);
+    const [loading, setLoading] = useState(true);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const [notice, setNotice] = useState('');
+    const [reloadTick, setReloadTick] = useState(0);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        setLoading(true);
+        Promise.all([
+            api<SystemPayload>('/admin/system', {signal: controller.signal}),
+            api<AuditLogResponse>(`/admin/audit-logs?page=${logPage}`, {signal: controller.signal}),
+        ]).then(([sysData, logData]) => {
+            setSystem(sysData);
+            setLogs(logData);
+            setError('');
+        }).catch(err => {
+            if (!controller.signal.aborted) setError(message(err));
+        }).finally(() => {
+            if (!controller.signal.aborted) setLoading(false);
+        });
+        return () => controller.abort();
+    }, [logPage, reloadTick]);
+
+    async function revokeOthers() {
+        if (busy || !window.confirm('确认踢出除当前浏览器以外的所有活跃管理员会话？')) return;
+        setBusy(true);
+        setError('');
+        setNotice('');
+        try {
+            const res = await api<{ deleted_count: number }>('/admin/sessions/revoke-others', {body: {}});
+            setNotice(`已清理 ${res.deleted_count} 个其他管理员会话。`);
+            setReloadTick(v => v + 1);
+        } catch (err) {
+            setError(message(err));
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    return <>
+        <div className="admin-heading">
+            <h1>系统与安全</h1>
+            <span>{system ? `MongoDB 延迟 ${system.health.ping_ms} ms` : ''}</span>
+            <button type="button" disabled={loading} onClick={() => setReloadTick(v => v + 1)}>
+                <Icon name="refresh"/>{loading ? '刷新中' : '刷新'}
+            </button>
+        </div>
+
+        {notice && <p className="admin-notice" role="status">{notice}</p>}
+        {error && <p className="admin-error-box" role="alert">{error}</p>}
+
+        {system && <>
+            <div className="admin-stat-cards">
+                <div className="admin-stat-card admin-panel">
+                    <span>MongoDB 状态</span>
+                    <strong>{system.health.ping_ms} ms</strong>
+                    <small>库名 {system.health.database} · 状态 {system.health.mongo}</small>
+                </div>
+                <div className="admin-stat-card admin-panel">
+                    <span>API 进程运行</span>
+                    <strong>{formatUptime(system.health.uptime_seconds)}</strong>
+                    <small>Node {system.health.node_version}</small>
+                </div>
+                <div className="admin-stat-card admin-panel">
+                    <span>关键密钥与外部连接</span>
+                    <strong>{system.config.token_encryption_key_ready ? '加密就绪' : '缺少加密密钥'}</strong>
+                    <small>
+                        模型 {modelModes[system.config.ai_mode]} · OIDC {system.config.maimemo_oidc_ready ? '已配置' : '模拟授权'}
+                    </small>
+                </div>
+            </div>
+
+            <div className="admin-grid">
+                <section className="admin-panel admin-pad" aria-labelledby="admin-coll-heading">
+                    <h2 id="admin-coll-heading">数据库集合体量</h2>
+                    <div className="admin-table-scroll">
+                        <table className="admin-data-table">
+                            <thead>
+                            <tr>
+                                <th>集合名</th>
+                                <th>文档数</th>
+                                <th>数据大小</th>
+                                <th>存储占用</th>
+                            </tr>
+                            </thead>
+                            <tbody>
+                            {system.collections.map(col => <tr key={col.name}>
+                                <td><code>{col.name}</code></td>
+                                <td>{number.format(col.count)}</td>
+                                <td>{formatBytes(col.size_bytes)}</td>
+                                <td>{formatBytes(col.storage_bytes)}</td>
+                            </tr>)}
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+
+                <section className="admin-panel admin-pad admin-form-stack" aria-labelledby="admin-sec-heading">
+                    <div className="admin-flex-between">
+                        <h2 id="admin-sec-heading">安全与活跃管理员会话</h2>
+                        {system.security.admin_sessions.length > 1 &&
+                            <button type="button" disabled={busy} onClick={() => void revokeOthers()}>
+                                踢出其他会话
+                            </button>}
+                    </div>
+                    <ul className="admin-kv-list">
+                        <li><span>TOTP 验证器绑定时间</span><strong>{formatDate(system.security.totp_enrolled_at)}</strong></li>
+                        <li>
+                            <span>邮箱认证活跃限流窗口</span>
+                            <strong>{system.security.rates.email_auth_windows} 个（共 {system.security.rates.email_auth_attempts} 次尝试）</strong>
+                        </li>
+                        <li>
+                            <span>管理后台活跃限流窗口</span>
+                            <strong>{system.security.rates.admin_auth_windows} 个（共 {system.security.rates.admin_auth_attempts} 次验证）</strong>
+                        </li>
+                        <li>
+                            <span>墨墨上游近期请求桶</span>
+                            <strong>{system.security.rates.upstream_token_buckets} 个（{system.security.rates.upstream_recent_calls} 次调用）</strong>
+                        </li>
+                    </ul>
+                    <h3>活跃管理员会话（{system.security.admin_sessions.length}）</h3>
+                    <ul className="admin-kv-list">
+                        {system.security.admin_sessions.map(sess => <li key={sess.id_prefix}>
+                            <span>
+                                <code>{sess.id_prefix}</code>
+                                {sess.current && <span className="admin-badge">当前会话</span>}
+                            </span>
+                            <span className="admin-subnote">过期于 {formatDate(sess.expires_at)}</span>
+                        </li>)}
+                    </ul>
+                </section>
+            </div>
+        </>}
+
+        <section className="admin-panel admin-mt" aria-labelledby="admin-audit-heading">
+            <div className="admin-panel-head">
+                <h2 id="admin-audit-heading">管理员操作审计日志</h2>
+                <span className="admin-subnote">共 {number.format(logs?.total ?? 0)} 条记录</span>
+            </div>
+            {logs && logs.items.length > 0 ? <div className="admin-table-scroll">
+                <table className="admin-data-table">
+                    <thead>
+                    <tr>
+                        <th>时间（北京时间）</th>
+                        <th>动作类型</th>
+                        <th>目标摘要</th>
+                        <th>附加详情</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    {logs.items.map(item => <tr key={item.id}>
+                        <td>{formatDate(item.created_at)}</td>
+                        <td><strong>{auditLabels[item.action] ?? item.action}</strong></td>
+                        <td><code>{item.target ?? '—'}</code></td>
+                        <td className="admin-subnote">{item.details ? JSON.stringify(item.details) : '—'}</td>
+                    </tr>)}
+                    </tbody>
+                </table>
+            </div> : <p className="admin-empty">{loading ? '正在加载审计日志…' : '暂无操作审计记录。'}</p>}
+            <div className="admin-pager" role="group" aria-label="审计日志分页">
+                <span>第 {logPage} 页</span>
+                <button type="button" disabled={logPage <= 1 || loading} onClick={() => setLogPage(p => p - 1)}>上一页</button>
+                <button type="button" disabled={!logs?.has_more || loading} onClick={() => setLogPage(p => p + 1)}>下一页</button>
+            </div>
+        </section>
     </>;
 }
 
 type AdminChallenge = {
     challenge: string;
     expires_in: number;
-    setup: {qr: string; secret: string};
+    setup: { qr: string; secret: string };
 };
 
-function Login({enrolled, onLogin}: {enrolled: boolean; onLogin: () => void}) {
+function Login({enrolled, onLogin}: { enrolled: boolean; onLogin: () => void }) {
     const [visible, setVisible] = useState(false);
     const [pending, setPending] = useState<AdminChallenge | null>(null);
     const [busy, setBusy] = useState(false);
@@ -308,8 +1303,19 @@ function Login({enrolled, onLogin}: {enrolled: boolean; onLogin: () => void}) {
     </form>;
 }
 
+const tabs: Array<[AdminTab, string]> = [
+    ['overview', '数据概览'],
+    ['users', '用户管理'],
+    ['settings', '站点设置'],
+    ['system', '系统与安全'],
+];
+
 export function Admin() {
     const [session, setSession] = useState<AdminSession | null>(null);
+    const [tab, setTab] = useState<AdminTab>(() => {
+        const raw = new URLSearchParams(window.location.search).get('tab');
+        return raw === 'users' || raw === 'settings' || raw === 'system' ? raw : 'overview';
+    });
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
 
@@ -321,6 +1327,14 @@ export function Admin() {
         });
         return () => controller.abort();
     }, []);
+
+    function switchTab(next: AdminTab) {
+        setTab(next);
+        const url = new URL(window.location.href);
+        if (next === 'overview') url.searchParams.delete('tab');
+        else url.searchParams.set('tab', next);
+        window.history.replaceState(null, '', url);
+    }
 
     async function logout() {
         setError('');
@@ -340,7 +1354,12 @@ export function Admin() {
             <div className="admin-width">
                 <a href="/" className="brand"><span className="brand-mark" aria-hidden>词</span>词境</a>
                 <span>管理后台</span>
-                <a href="/study/today">返回学习端</a>
+                {session?.authenticated && <nav className="admin-tabs" aria-label="管理后台视图">
+                    {tabs.map(([key, label]) => <button key={key} type="button"
+                                                        aria-pressed={tab === key}
+                                                        onClick={() => switchTab(key)}>{label}</button>)}
+                </nav>}
+                <a href="/study/today" className="admin-return">返回学习端</a>
                 {session?.authenticated && <button type="button" disabled={busy} onClick={() => void logout()}>
                     <Icon name="exit"/>退出管理
                 </button>}
@@ -348,9 +1367,13 @@ export function Admin() {
         </header>
         {session?.authenticated ? <main className="admin-width admin-dashboard">
             {error && <p className="error" role="alert">{error}</p>}
-            <Overview/>
+            {tab === 'overview' && <OverviewTab/>}
+            {tab === 'users' && <UsersTab/>}
+            {tab === 'settings' && <SettingsTab/>}
+            {tab === 'system' && <SystemTab/>}
         </main> : <main className="admin-auth">
-            {session?.enabled ? <Login enrolled={session.enrolled} onLogin={() => setSession({...session, enrolled: true, authenticated: true})}/> :
+            {session?.enabled ? <Login enrolled={session.enrolled}
+                                       onLogin={() => setSession({...session, enrolled: true, authenticated: true})}/> :
                 session ? <p className="empty">管理后台尚未启用。</p> :
                     error ? <p className="error" role="alert">{error} <a href="/admin">重新连接</a></p> :
                         <p role="status">正在检查管理员会话…</p>}
