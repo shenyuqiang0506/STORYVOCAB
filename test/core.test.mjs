@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { scoreAnswers, segmentText } from '../shared/cloze.mjs';
+import { missingWords, scoreAnswers, segmentText } from '../shared/cloze.mjs';
 import { importStory, generateStory, generationAvailability, ownStory, translateReadingParagraph } from '../api/stories.mjs';
 import { configureMaimemo, readToday } from '../api/maimemo.mjs';
 import { studyDate } from '../api/study.mjs';
@@ -22,6 +22,30 @@ test('import checks coverage and preserves unmatched Chinese paragraphs', () => 
   assert.equal(story.paragraphs[1].zh, undefined);
   assert.deepEqual(story.extra_zh, ['附注。']);
   assert.throws(() => importStory({ en_paragraphs: ['Partial; don’t.'], vocabulary }), /缺少目标词 art/);
+});
+
+test('declared inflections share one blank and only forms used in the text become answers', () => {
+  const vocabulary = [{word: 'run', forms: ['ran', 'RAN', 'running', 'runs']}, {word: 'race', forms: ['races']}];
+  const story = importStory({en_paragraphs: ['I ran two races.', 'Running is fun.'], vocabulary});
+  assert.deepEqual(story.vocabulary[0], {word: 'run', forms: ['ran', 'running']});
+  assert.deepEqual(segmentText('RAN, races, running!', story.vocabulary).filter(s => s.group_id).map(s => s.group_id), [1, 2, 1]);
+  assert.deepEqual(missingWords([{en: 'outran racing ran-away'}], vocabulary), ['run', 'race']);
+  assert.equal(scoreAnswers(story.vocabulary, {1: ' run ', 2: 'race'}).correct_count, 2);
+  assert.equal(scoreAnswers(story.vocabulary, {1: 'RUNNING', 2: 'Races'}).correct_count, 2);
+  assert.equal(scoreAnswers(story.vocabulary, {1: 'runs', 2: ''}).correct_count, 0);
+  assert.throws(() => importStory({en_paragraphs: ['Run a race.'], vocabulary: [
+    {word: 'run', forms: ['ran away']}, {word: 'race'}
+  ]}), /词形/);
+});
+
+test('ambiguous inflections never count twice and an explicit headword owns its spelling', () => {
+  const vocabulary = [{word: 'axis', forms: ['axes']}, {word: 'axe', forms: ['Axes']}];
+  assert.deepEqual(missingWords([{en: 'Axes.'}], vocabulary), ['axis', 'axe']);
+  assert.equal(scoreAnswers(vocabulary, {1: 'axes', 2: 'axes'}).correct_count, 0);
+  const explicit = [...vocabulary, {word: 'axes'}];
+  assert.equal(segmentText('Axes', explicit)[0].group_id, 3);
+  assert.deepEqual(scoreAnswers(explicit, {1: 'axes', 2: 'axes', 3: 'axes'}).answer_items.map(a => a.correct),
+    [false, false, true]);
 });
 
 test('saved AI exercises remove bold markers around blanks, sentences, and ordinary words', async () => {
@@ -129,7 +153,7 @@ test('exam reading can use the regular model or DeepSeek Pro with thinking', asy
   assert.equal(calls[0].model, 'deepseek-flash');
   assert.deepEqual(calls[0].thinking, { type: 'disabled' });
   assert.equal(deep.model, 'deepseek-v4-pro');
-  assert.equal(deep.prompt_version, 'postgraduate-reading-v5');
+  assert.equal(deep.prompt_version, 'postgraduate-reading-v6');
   assert.equal(deep.deep_thinking, true);
   assert.equal(calls[1].url, 'https://api.deepseek.com/v1/chat/completions');
   assert.equal(calls[1].model, 'deepseek-v4-pro');
@@ -145,7 +169,7 @@ test('exam reading can use the regular model or DeepSeek Pro with thinking', asy
   assert.equal(calls.length, 2);
 });
 
-test('exam generation names missing exact spellings and revises the first draft', async t => {
+test('exam generation retries undeclared forms and preserves valid forms from draft and supplement', async t => {
   const env = {AI_MODE: 'compatible', AI_MODEL: 'test-model', AI_API_KEY: 'fixture', AI_BASE_URL: 'https://test.invalid/v1'};
   const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
   Object.assign(process.env, env);
@@ -159,10 +183,11 @@ test('exam generation names missing exact spellings and revises the first draft'
     'constraint nuance threshold adaptive emerge sustain insight deliberate infer preserve assess coherent subtle conscience initiative').split(' ');
   const vocabulary = words.map(word => ({word, meaning: '测试释义'}));
   const draft = {
-    title: 'A test passage', vocabulary,
+    title: 'A test passage', vocabulary: vocabulary.map(item =>
+      item.word === 'feather' ? {...item, forms: ['feathers', 'invalid form', null]} : item),
     paragraphs: [{sentences: [
       {en: 'Opponents and swarms.', zh: '测试译文。'},
-      {en: words.filter(word => !['opponent', 'swarm'].includes(word)).join(', ') + '.', zh: '词表译文。'}
+      {en: words.filter(word => !['opponent', 'swarm'].includes(word)).join(', ').replace('feather', 'feathers') + '.', zh: '词表译文。'}
     ]}]
   };
   const requests = [];
@@ -171,8 +196,8 @@ test('exam generation names missing exact spellings and revises the first draft'
     requests.push(payload);
     const answer = requests.length === 1 ? draft : {
       title: 'A supporting example',
-      vocabulary: vocabulary.filter(({word}) => ['opponent', 'swarm'].includes(word)),
-      paragraphs: [{sentences: [{en: 'An opponent could see a swarm.', zh: '修正后的测试译文。'}]}]
+      vocabulary: [{word: 'opponent', meaning: '对手', forms: ['opponents']}, {word: 'swarm', meaning: '群'}],
+      paragraphs: [{sentences: [{en: 'The opponents could see a swarm.', zh: '修正后的测试译文。'}]}]
     };
     return Response.json({choices: [{message: {content: JSON.stringify(answer)}, finish_reason: 'stop'}]});
   });
@@ -189,7 +214,9 @@ test('exam generation names missing exact spellings and revises the first draft'
   const {paragraphs} = story.story;
   assert.deepEqual(paragraphs[0].sentences, draft.paragraphs[0].sentences);
   const en_paragraphs = paragraphs.map(({en}) => en);
-  const imported = importStory({en_paragraphs, vocabulary});
+  assert.deepEqual(story.story.vocabulary[0].forms, ['opponents']);
+  assert.deepEqual(story.story.vocabulary.find(item => item.word === 'feather').forms, ['feathers']);
+  const imported = importStory({en_paragraphs, vocabulary: story.story.vocabulary});
   assert.equal(imported.vocabulary.length, 30);
   assert.equal(scoreAnswers(imported.vocabulary, {30: 'initiative'}).correct_count, 1);
   assert.throws(() => importStory({

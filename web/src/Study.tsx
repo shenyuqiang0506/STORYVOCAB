@@ -8,6 +8,7 @@ import {
     message,
     type Session,
     type Snapshot,
+    type StudyItem,
     type Statistics,
     type StoryRecord
 } from './api';
@@ -18,6 +19,7 @@ const filters = [
 
 const splitParagraphs = (value: string) => value.trim() ? value.trim().split(/\r?\n\s*\r?\n/) : [];
 const reviewOrder = new Map([['FORGET', 0], ['VAGUE', 1]]);
+const selectable = (word: string) => word.length <= 60 && isTargetWord(word);
 const beijingDay = () => new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'
 }).format(new Date());
@@ -38,7 +40,7 @@ function loadDraft(key: string): StudyDraft {
         if (!raw) return {};
         const parsed = JSON.parse(raw) as StudyDraft;
         const validWords = Array.isArray(parsed.words)
-            ? parsed.words.filter(item => typeof item?.word === 'string' && isTargetWord(item.word) && item.word.length <= 60)
+            ? parsed.words.filter(item => typeof item?.word === 'string' && selectable(item.word))
                 .slice(0, maxTargetWords)
             : undefined;
         return {...parsed, words: validWords};
@@ -47,14 +49,46 @@ function loadDraft(key: string): StudyDraft {
     }
 }
 
+type Review = {key: string; words: string[]};
+
 export function Study({session}: { session: Session }) {
+    const key = new URLSearchParams(window.location.search).get('review') ?? '';
+    const [review, setReview] = useState<Review | null>(null);
+    const [error, setError] = useState('');
+
+    useEffect(() => {
+        if (!key) return;
+        const match = /^([a-f0-9]{24})\.([a-z0-9-]{8,80})$/i.exec(key);
+        if (!match) {
+            setError('错题链接无效。');
+            return;
+        }
+        const controller = new AbortController();
+        void api<{words: string[]}>(`/generations/${match[1]}/practice/${match[2]}/mistakes`,
+            {signal: controller.signal}).then(({words}) => {
+            if (words.length) setReview({key, words});
+            else setError('这次练习已全部答对。');
+        }).catch(error => {
+            if (!controller.signal.aborted) setError(message(error));
+        });
+        return () => controller.abort();
+    }, [key]);
+
+    if (error) return <p className="notice" role="alert">{error} <a href="/study/today">返回今日选词</a></p>;
+    if (key && !review) return <p className="empty" role="status">正在读取本轮错词…</p>;
+    return <StudyForm session={session} review={review}/>;
+}
+
+function StudyForm({session, review}: {session: Session; review: Review | null}) {
     const connected = session.mode !== 'email' && session.mode !== null;
     const {generation} = session;
     const sample = generation.mode === 'fixture' ? generation.sample_words : null;
     const deepThinkingModel = generation.mode === 'compatible' ? generation.deep_thinking_model : null;
-    const defaultForm: 'ai' | 'import' = connected && (generation.mode === 'compatible' ||
-        (sample && session.mode === 'fixture')) ? 'ai' : 'import';
-    const draftKey = `storyvocab:study:${session.email ?? session.mode ?? 'user'}:${beijingDay()}`;
+    const preferAI = review ? generation.mode === 'compatible'
+        : connected && (generation.mode === 'compatible' || (sample && session.mode === 'fixture'));
+    const defaultForm = preferAI ? 'ai' : 'import';
+    const draftKey = `storyvocab:study:${session.email ?? session.mode ?? 'user'}:${beijingDay()}` +
+        (review ? `:review:${review.key}` : '');
     const [initialDraft] = useState(() => loadDraft(draftKey));
 
     const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -62,7 +96,11 @@ export function Study({session}: { session: Session }) {
     const [studyError, setStudyError] = useState('');
     const [filter, setFilter] = useState('focus');
     const [search, setSearch] = useState('');
-    const [words, setWords] = useState<Vocabulary[]>(() => initialDraft.words ?? []);
+    const [words, setWords] = useState<Vocabulary[]>(() =>
+        initialDraft.words ?? review?.words.map(word => ({word})) ?? []);
+    const [skipRecent, setSkipRecent] = useState(false);
+    const [selectionNote, setSelectionNote] = useState('');
+    const prepare = useRef<HTMLElement>(null);
     const [lookup, setLookup] = useState<string | null>(null);
     const [manual, setManual] = useState('');
     const [title, setTitle] = useState(() => initialDraft.title ?? '');
@@ -80,6 +118,10 @@ export function Study({session}: { session: Session }) {
     const [stats, setStats] = useState<Statistics | null>(null);
     const [statsError, setStatsError] = useState('');
     const generateAbort = useRef<AbortController | null>(null);
+
+    useEffect(() => {
+        if (review) prepare.current?.scrollIntoView({block: 'start'});
+    }, [review]);
 
     useEffect(() => {
         try {
@@ -128,6 +170,9 @@ export function Study({session}: { session: Session }) {
         return matchesFeedback && normalizeWord(item.spelling).includes(query);
     });
     const selected = new Set(words.map(({word}) => normalizeWord(word)));
+    const recent = new Set(snapshot?.recent_words);
+    const candidates = visible.filter(item => reviewOrder.has(item.first_response ?? '') &&
+        selectable(item.spelling) && !(skipRecent && recent.has(normalizeWord(item.spelling))));
     const onlySampleWords = sample !== null && [...selected].every(word => sample.includes(word));
     const canGenerate = generation.mode === 'compatible' || (onlySampleWords && selected.size === sample.length);
     const englishParagraphs = form === 'import' ? splitParagraphs(en) : [];
@@ -150,7 +195,8 @@ export function Study({session}: { session: Session }) {
     }
 
     function addWords(values: string[]) {
-        const invalid = values.find(word => !isTargetWord(word) || word.length > 60);
+        setSelectionNote('');
+        const invalid = values.find(word => !selectable(word));
         if (invalid) {
             setError(`「${invalid}」须为单个英文词。`);
             return false;
@@ -166,12 +212,29 @@ export function Study({session}: { session: Session }) {
         return true;
     }
 
+    function selectBatch(items: StudyItem[], limit = items.length) {
+        const unique = new Map<string, string>();
+        for (const {spelling} of items) {
+            const key = normalizeWord(spelling);
+            if (!unique.has(key)) unique.set(key, spelling);
+            if (unique.size === limit) break;
+        }
+        const additions = [...unique].filter(([key]) => !selected.has(key)).map(([, spelling]) => spelling);
+        const available = maxTargetWords - words.length;
+        addWords(additions.slice(0, available));
+        setSelectionNote(additions.length > available
+            ? `已选满 ${maxTargetWords} 个，保留了原有选词。`
+            : additions.length ? `已添加 ${additions.length} 个词。` : '这些词都已选中。');
+    }
+
     function addManual(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
         if (addWords(manual.trim().split(/[\s,，]+/).filter(Boolean))) setManual('');
     }
 
     function toggleWord(word: string) {
+        setSelectionNote('');
+        setError('');
         const key = normalizeWord(word);
         if (selected.has(key)) setWords(words.filter(item => normalizeWord(item.word) !== key));
         else addWords([word]);
@@ -229,22 +292,26 @@ export function Study({session}: { session: Session }) {
         }
     }
 
+    const clearSelection = <button className="text-button small" type="button" disabled={busy || !words.length}
+        onClick={() => { setWords([]); setError(''); setSelectionNote(''); }}>清空已选</button>;
+
     return <>
         <header className="page-header">
             <p className="eyebrow">DAILY REVIEW</p>
-            <h1>今日选词</h1>
-            <p>从墨墨的当天首次反馈中挑选目标词，把它们放进一篇短文里练习。</p>
+            <h1>{review ? '错词复练' : '今日选词'}</h1>
+            <p>{review ? '用本轮错词再练一篇，也可以从今日反馈中补充目标词。'
+                : '从墨墨的当天首次反馈中挑选目标词，把它们放进一篇短文里练习。'}</p>
         </header>
-        <div className="columns">
+        <div className={review ? 'columns reviewing' : 'columns'}>
             <section className="surface" aria-labelledby="study-heading">
                 <div className="section-head">
-                    <div><p className="eyebrow">01 / 词汇</p><h2 id="study-heading">今日反馈</h2></div>
+                    <div>{!review && <p className="eyebrow">01 / 词汇</p>}<h2 id="study-heading">今日反馈</h2></div>
                     {connected && <button className="button subtle" type="button" onClick={() => void refresh()}
                                           disabled={loading}>{loading ? '同步中…' : '刷新'}</button>}
                 </div>
                 {session.mode === 'fixture' && <p className="notice">当前显示模拟墨墨反馈。</p>}
                 {!connected &&
-                    <p className="empty">可在右侧手动添加词汇。<a
+                    <p className="empty">可在「准备练习」中手动添加词汇。<a
                         href="/account">{session.email ? '连接墨墨' : '绑定邮箱'}</a>后可同步每日反馈。</p>}
                 {studyError && <p className="error" role="alert">{studyError}{session.email && <> <a
                     href="/account">管理墨墨连接</a></>}</p>}
@@ -254,23 +321,54 @@ export function Study({session}: { session: Session }) {
                         <p className="notice">本次达到墨墨接口上限，今日词汇可能不完整。</p>}
                     <div className="switches" aria-label="反馈筛选">
                         {filters.map(([key, label]) => <button key={key} type="button" aria-pressed={key === filter}
-                                                               onClick={() => setFilter(key)}>{label}</button>)}
+                                                               onClick={() => { setFilter(key); setSelectionNote(''); }}>{label}</button>)}
                     </div>
                     <label>搜索今日词汇<input type="search" autoComplete="off" placeholder="在当前反馈筛选中按拼写搜索"
-                                              value={search} onChange={event => setSearch(event.target.value)}/></label>
+                                              value={search} onChange={event => { setSearch(event.target.value); setSelectionNote(''); }}/></label>
+                    <div className="quick-pick" role="group" aria-label="快捷选词">
+                        <div className="section-head small">
+                            <span className="muted">批量选择待复习词</span>
+                            <div className="button-row">
+                                <a href="#prepare">已选 {words.length} / {maxTargetWords}</a>
+                                {clearSelection}
+                            </div>
+                        </div>
+                        <div className="quick-actions">
+                            <button className="button subtle" type="button"
+                                    disabled={busy || !candidates.some(item => item.first_response === 'FORGET')}
+                                    onClick={() => selectBatch(candidates.filter(item => item.first_response === 'FORGET'))}>
+                                全选忘记词
+                            </button>
+                            {[15, maxTargetWords].map(limit => <button key={limit} className="button subtle" type="button"
+                                disabled={busy || !candidates.length} onClick={() => selectBatch(candidates, limit)}>
+                                选前 {limit} 个
+                            </button>)}
+                        </div>
+                        {recent.size > 0 && <label className="check-row small muted">
+                            <input type="checkbox" checked={skipRecent} onChange={event => {
+                                setSkipRecent(event.target.checked);
+                                setSelectionNote('');
+                            }}/>
+                            批量选词时跳过近 7 天已练词
+                        </label>}
+                        {selectionNote && <p className="small muted" role="status">{selectionNote}</p>}
+                    </div>
                     {visible.length ? <ul className="study-list">
                         {visible.map(item => {
-                            const validWord = isTargetWord(item.spelling) && item.spelling.length <= 60;
+                            const validWord = selectable(item.spelling);
                             return <li key={item.voc_id}>
                                 <div className="study-row">
                                     <input type="checkbox"
-                                           disabled={!validWord}
+                                           disabled={!validWord || busy}
                                            checked={validWord && selected.has(normalizeWord(item.spelling))}
                                            aria-label={validWord ? `选择 ${item.spelling}` : `${item.spelling}（仅支持单个英文词）`}
                                            onChange={() => validWord && toggleWord(item.spelling)}/>
-                                    {validWord ? <button type="button" className="study-word word-lookup"
+                                    {validWord ? <span className="study-spelling"><button type="button" className="study-word word-lookup"
                                                          onClick={() => setLookup(item.spelling)}
                                                          aria-label={`查询 ${item.spelling}`}>{item.spelling}</button>
+                                        {recent.has(normalizeWord(item.spelling)) &&
+                                            <small className="recent-word" title="近 7 天内已用于生成或导入短文">近期已练</small>}
+                                    </span>
                                         : <span className="study-word study-word-disabled">
                                             <span>{item.spelling}</span>
                                             <small className="phrase-hint">仅支持单个英文词</small>
@@ -298,21 +396,31 @@ export function Study({session}: { session: Session }) {
                     </div>}
                 </>}
             </section>
-            <section className="surface" aria-labelledby="create-heading">
+            <section className="surface" id="prepare" ref={prepare} aria-labelledby="create-heading">
                 <div className="section-head">
-                    <div><p className="eyebrow">02 / 短文</p><h2 id="create-heading">准备练习</h2></div>
-                    <span className="count">{words.length} / {maxTargetWords}</span></div>
+                    <div>{!review && <p className="eyebrow">02 / 短文</p>}<h2 id="create-heading">准备练习</h2></div>
+                    <div className="button-row">
+                        {!connected && clearSelection}
+                        <span className="count">{words.length} / {maxTargetWords}</span>
+                    </div>
+                </div>
+                {review && <div className="notice">
+                    <p>本轮错词 {review.words.length} 个。{words.length < 2
+                        ? `再选 ${2 - words.length} 个词就能开始练习。`
+                        : form === 'ai' ? '确认选词后再生成新短文。' : '可粘贴包含这些词的新短文。'}</p>
+                    <a href="/study/today">返回原选词草稿</a>
+                </div>}
                 <form className="inline-form" onSubmit={addManual}>
-                    <label><span>手动补词</span><input placeholder="例如 art, recall" value={manual}
+                    <label><span>手动补词</span><input placeholder="例如 art, recall" value={manual} disabled={busy}
                                                        onChange={event => setManual(event.target.value)}/></label>
-                    <button className="button subtle" type="submit">添加</button>
+                    <button className="button subtle" type="submit" disabled={busy}>添加</button>
                 </form>
                 <div className="word-tray" aria-label="已选目标词">
                     {words.length === 0 && <span className="muted small">选择 2–{maxTargetWords} 个目标词</span>}
                     {words.map(({word}) => <span key={word} className="word-chip">
                         <button type="button" className="word-lookup" onClick={() => setLookup(word)}
                                 aria-label={`查询 ${word}`}>{word}</button>
-                        <button type="button" className="word-remove" onClick={() => toggleWord(word)}
+                        <button type="button" className="word-remove" disabled={busy} onClick={() => toggleWord(word)}
                                 aria-label={`移除 ${word}`}>×</button>
                     </span>)}
                 </div>

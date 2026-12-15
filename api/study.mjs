@@ -1,3 +1,4 @@
+import {normalizeWord} from '../shared/cloze.mjs';
 import {HttpError} from './errors.mjs';
 import {feedbackNames, hash, readToday} from './maimemo.mjs';
 import {keepHistoryWrite} from './account-data.mjs';
@@ -65,19 +66,30 @@ export function createStudyService(db) {
 
     async function today(userId, mode) {
         const date = studyDate();
-        const snapshot = await snapshots.findOne({user_id: userId, study_date: date}, {
-            projection: {
-                _id: 0,
-                user_id: 0,
-                connection_key: 0,
-                history_version: 0
-            }
-        });
+        const recentCutoff = new Date(Date.now() - 7 * 86_400_000);
+        const [snapshot, recentWords] = await Promise.all([
+            snapshots.findOne({user_id: userId, study_date: date}, {
+                projection: {
+                    _id: 0,
+                    user_id: 0,
+                    connection_key: 0,
+                    history_version: 0
+                }
+            }),
+            db.collection('generations').distinct('input_words', {user_id: userId, created_at: {$gte: recentCutoff}}),
+        ]);
+        const recentSet = new Set(recentWords.filter(word => typeof word === 'string').map(normalizeWord));
         const failed = failures.get(userId);
         const status = mode === 'email' ? 'disconnected' : failed?.date === date ? 'error' : snapshot ? 'ready' : 'idle';
         return {
-            study_date: date, items: [], synced_at: null, possibly_incomplete: false, ...snapshot,
-            status, error: status === 'error' ? failed.message : undefined
+            study_date: date,
+            items: [],
+            synced_at: null,
+            possibly_incomplete: false,
+            ...snapshot,
+            recent_words: [...recentSet],
+            status,
+            error: status === 'error' ? failed.message : undefined
         };
     }
 

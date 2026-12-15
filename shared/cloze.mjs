@@ -34,12 +34,33 @@ export function isTargetWord(word) {
     return targetPattern.test(word);
 }
 
+function buildWordGroups(vocabulary) {
+    const groups = new Map();
+    vocabulary.forEach(({word}, index) => {
+        groups.set(normalizeWord(word), index + 1);
+    });
+    // A headword wins over any inflection. A form shared by two other groups is ambiguous.
+    const headwords = new Set(groups.keys());
+    vocabulary.forEach(({forms}, index) => {
+        if (!Array.isArray(forms)) return;
+        for (const form of forms) {
+            if (typeof form === 'string' && isTargetWord(form.trim())) {
+                const key = normalizeWord(form);
+                if (headwords.has(key)) continue;
+                if (!groups.has(key)) groups.set(key, index + 1);
+                else if (groups.get(key) !== index + 1) groups.set(key, null);
+            }
+        }
+    });
+    return groups;
+}
+
 export function segmentText(text, vocabulary, {includeWords = false} = {}) {
-    const groups = new Map(vocabulary.map(({word}, index) => [normalizeWord(word), index + 1]));
+    const groups = buildWordGroups(vocabulary);
     const segments = [];
     let cursor = 0;
     for (const {0: word, index} of text.matchAll(wordPattern)) {
-        const groupId = groups.get(normalizeWord(word));
+        const groupId = groups.get(normalizeWord(word)) ?? undefined;
         if (groupId === undefined && !(includeWords && isTargetWord(word))) continue;
         if (index > cursor) segments.push({text: text.slice(cursor, index)});
         segments.push({text: word, group_id: groupId});
@@ -49,16 +70,25 @@ export function segmentText(text, vocabulary, {includeWords = false} = {}) {
     return segments;
 }
 
+export function wordCoverage(paragraphs, vocabulary) {
+    const found = vocabulary.map(() => new Set());
+    for (const {text, group_id} of segmentText(paragraphs.map(({en}) => en).join('\n'), vocabulary)) {
+        if (group_id !== undefined) found[group_id - 1].add(normalizeWord(text));
+    }
+    const missing = vocabulary.filter((_, index) => !found[index].size).map(({word}) => word);
+    return {found, missing};
+}
+
 export function missingWords(paragraphs, vocabulary) {
-    const found = new Set(paragraphs.flatMap(({en}) => segmentText(en, vocabulary).map(segment => segment.group_id)));
-    return vocabulary.filter((_, index) => !found.has(index + 1)).map(({word}) => word);
+    return wordCoverage(paragraphs, vocabulary).missing;
 }
 
 export function scoreAnswers(vocabulary, answers) {
-    const answer_items = vocabulary.map(({word}, index) => {
+    const groups = buildWordGroups(vocabulary);
+    const answer_items = vocabulary.map((_, index) => {
         const group_id = index + 1;
         const answer = answers[group_id] ?? '';
-        return {group_id, answer, correct: normalizeWord(answer) === normalizeWord(word)};
+        return {group_id, answer, correct: groups.get(normalizeWord(answer)) === group_id};
     });
     const correct_count = answer_items.filter(item => item.correct).length;
     const total_count = answer_items.length;

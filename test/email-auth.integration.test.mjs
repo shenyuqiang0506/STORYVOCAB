@@ -105,13 +105,18 @@ test('email accounts keep legacy history and isolate it after replacing a Maimem
         await client.request('/auth/maimemo/token', {body: {token: originalToken}});
     }
     const story = await current.request('/stories/import', {status: 201, body: {
-        title: 'Preserved story', en_paragraphs: ['Art helps me recall a quiet day.'],
-        vocabulary: [{word: 'art'}, {word: 'recall'}]
+        title: 'Preserved story', en_paragraphs: ['Art recalls a quiet day.'],
+        vocabulary: [{word: 'Art'}, {word: 'recall', forms: ['recalls']}]
     }});
     const practice = `/generations/${story.id}/practice`;
-    const attempt = await current.request(practice, {body: {attempt_id: randomUUID(), answers: {1: 'Art', 2: 'recall'}}});
+    const attempt = await current.request(practice, {body: {attempt_id: randomUUID(), answers: {1: 'Art', 2: 'recalls'}}});
     assert.equal(attempt.correct_count, 2);
-    assert.equal((await current.request('/study/sync', {body: {}})).items[0].spelling, 'original');
+    const synced = await current.request('/study/sync', {body: {}});
+    assert.equal(synced.items[0].spelling, 'original');
+    assert.deepEqual(synced.recent_words.sort(), ['art', 'recall']);
+    await db.collection('generations').insertOne({user_id: legacyId, created_at: new Date(Date.now() - 8 * 86400000),
+        input_words: ['expired'], story: {title: 'Old story'}});
+    assert.deepEqual((await current.request('/study/today')).recent_words.sort(), ['art', 'recall']);
 
     const email = 'reader@example.test';
     await current.request('/auth/email/register', {status: 201, body: {email: email.toUpperCase(), password, keep_history: true}});
@@ -141,7 +146,20 @@ test('email accounts keep legacy history and isolate it after replacing a Maimem
     await other.request('/auth/email/register', {status: 201, body: {email: 'other@example.test', password}});
     assert.equal((await other.request('/auth/session')).mode, 'email');
     assert.deepEqual((await other.request('/generations')).items, []);
+    assert.deepEqual((await other.request('/study/today')).recent_words, []);
     await other.request(practice, {status: 404});
+
+    const missed = {attempt_id: randomUUID(), answers: {1: 'Art', 2: 'miss'}};
+    const mistakes = `${practice}/${missed.attempt_id}/mistakes`;
+    await current.request(mistakes, {status: 404});
+    for (let i = 0; i < 2; i++) {
+        const result = await current.request(practice, {body: missed});
+        assert.equal(result.correct_count, 1);
+    }
+    assert.equal((await current.request(practice)).items.length, 2);
+    assert.deepEqual((await current.request(mistakes)).words, ['recall']);
+    assert.deepEqual((await current.request(`${practice}/${attempt.attempt_id}/mistakes`)).words, []);
+    await other.request(mistakes, {status: 404});
 
     await current.request('/account/disconnect', {body: {service: 'maimemo'}});
     assert.equal((await current.request('/auth/session')).email, email);
@@ -197,6 +215,8 @@ test('email accounts keep legacy history and isolate it after replacing a Maimem
     await current.request('/account/history/clear', {body: {confirmed: true}});
     await current.request('/account/history/clear', {body: {confirmed: true}});
     assert.deepEqual((await current.request('/generations')).items, []);
+    assert.deepEqual((await current.request('/study/today')).recent_words, []);
+    await current.request(mistakes, {status: 404});
     assert.equal((await current.request('/stats/forget')).sample_count, 0);
     assert.equal(await db.collection('practice_sessions').countDocuments({user_id: legacyId}), 0);
     assert.equal((await other.request('/generations')).items.length, 1);

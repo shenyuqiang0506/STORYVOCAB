@@ -1,26 +1,49 @@
 import {ObjectId} from 'mongodb';
-import {isTargetWord, maxTargetWords, missingWords, normalizeWord, readingSentences, scoreAnswers} from '../shared/cloze.mjs';
+import {isTargetWord, maxTargetWords, normalizeWord, readingSentences, scoreAnswers, wordCoverage} from '../shared/cloze.mjs';
 import {HttpError, badInput, text} from './errors.mjs';
 import {hash} from './maimemo.mjs';
 import {recordGlobalTokens, reserveDailyQuota} from './quotas.mjs';
 import {keepHistoryWrite} from './account-data.mjs';
 
+function cleanForms(rawForms, reservedKeys) {
+    if (rawForms === undefined) return undefined;
+    if (!Array.isArray(rawForms)) throw badInput('词形变化须为数组。');
+    if (rawForms.length > 12) throw badInput('单个目标词的词形变化最多 12 项。');
+    const seen = new Set(reservedKeys);
+    const cleaned = [];
+    for (const raw of rawForms) {
+        const form = text(raw, 60, '词形变化');
+        if (!isTargetWord(form)) throw badInput(`词形「${form}」须为单个英文词。`);
+        const key = normalizeWord(form);
+        if (!seen.has(key)) {
+            seen.add(key);
+            cleaned.push(form);
+        }
+    }
+    return cleaned.length ? cleaned : undefined;
+}
+
 export function targetVocabulary(values, minimum = 2) {
     if (!Array.isArray(values) || values.length > 50) throw badInput(`请选择 2–${maxTargetWords} 个目标词。`);
-    const vocabulary = new Map();
+    const rawItems = new Map();
     for (const item of values) {
         const word = text(item?.word, 60, '目标词');
         if (!isTargetWord(word)) throw badInput(`「${word}」须为单个英文词，可以包含词内连字符或撇号。`);
         const key = normalizeWord(word);
-        if (!vocabulary.has(key)) vocabulary.set(key, {
-            word,
-            meaning: text(item.meaning, 300, '释义', true) || undefined
-        });
+        if (!rawItems.has(key)) rawItems.set(key, {word, item});
     }
-    if (vocabulary.size < minimum || vocabulary.size > maxTargetWords) {
+    if (rawItems.size < minimum || rawItems.size > maxTargetWords) {
         throw badInput(`去重后须有 2–${maxTargetWords} 个目标词。`);
     }
-    return [...vocabulary.values()];
+    return [...rawItems.values()].map(({word, item}) => {
+        const meaning = text(item.meaning, 300, '释义', true) || undefined;
+        const forms = cleanForms(item.forms, rawItems.keys());
+        return {
+            word,
+            ...(meaning ? {meaning} : {}),
+            ...(forms ? {forms} : {}),
+        };
+    });
 }
 
 function paragraphs(values, label, optional = false) {
@@ -30,9 +53,14 @@ function paragraphs(values, label, optional = false) {
 }
 
 function assertCoverage(story) {
-    const missing = missingWords(story.paragraphs, story.vocabulary);
+    const {found, missing} = wordCoverage(story.paragraphs, story.vocabulary);
     if (missing.length) throw badInput(`英文原文缺少目标词 ${missing.join('、')}。`, {missing});
-    return story;
+    // Score only inflections actually used in this story, including any supplemental paragraphs.
+    const vocabulary = story.vocabulary.map(({forms, ...entry}, i) => {
+        const used = forms?.filter(form => found[i].has(normalizeWord(form)));
+        return used?.length ? {...entry, forms: used} : entry;
+    });
+    return {...story, vocabulary};
 }
 
 export function importStory(body) {
@@ -97,25 +125,44 @@ function modelParagraph(paragraph) {
 function modelStory(result, targets) {
     if (!Array.isArray(result?.paragraphs) || !result.paragraphs.length || result.paragraphs.length > 15 ||
         !Array.isArray(result.vocabulary) || result.vocabulary.length !== targets.length) throw badInput('模型输出结构有误。');
-    const vocabulary = targetVocabulary(result.vocabulary, Math.min(targets.length, 2));
-    const meanings = new Map(vocabulary.map(item => [normalizeWord(item.word), item.meaning]));
+    const sanitizedVocabulary = result.vocabulary.map(entry => ({
+        ...entry,
+        forms: Array.isArray(entry?.forms)
+            ? entry.forms.filter(f => typeof f === 'string' && f.trim().length <= 60 && isTargetWord(f.trim())).slice(0, 8)
+            : undefined,
+    }));
+    const vocabulary = targetVocabulary(sanitizedVocabulary, Math.min(targets.length, 2));
+    const entriesByWord = new Map(vocabulary.map(item => [normalizeWord(item.word), item]));
     return {
         title: text(result.title, 150, '标题'),
         paragraphs: result.paragraphs.map(modelParagraph),
-        vocabulary: targets.map(({word}) => ({
-            word,
-            meaning: text(meanings.get(normalizeWord(word)), 300, '模型词义')
-        })),
+        vocabulary: targets.map(({word}) => {
+            const matched = entriesByWord.get(normalizeWord(word));
+            return {
+                word,
+                meaning: text(matched?.meaning, 300, '模型词义'),
+                ...(matched?.forms?.length ? {forms: matched.forms} : {}),
+            };
+        }),
     };
 }
 
 function mergeSupplement(story, supplement) {
     const position = Math.max(1, story.paragraphs.length - 1);
-    const meanings = new Map(supplement.vocabulary.map(item => [normalizeWord(item.word), item]));
+    const entries = new Map(supplement.vocabulary.map(item => [normalizeWord(item.word), item]));
     return {
         ...story,
         paragraphs: [...story.paragraphs.slice(0, position), ...supplement.paragraphs, ...story.paragraphs.slice(position)],
-        vocabulary: story.vocabulary.map(item => meanings.get(normalizeWord(item.word)) ?? item)
+        vocabulary: targetVocabulary(story.vocabulary.map(item => {
+            const added = entries.get(normalizeWord(item.word));
+            if (!added) return item;
+            const mergedForms = [...(added.forms ?? []), ...(item.forms ?? [])].slice(0, 12);
+            return {
+                ...item,
+                meaning: added.meaning ?? item.meaning,
+                ...(mergedForms.length ? {forms: mergedForms} : {}),
+            };
+        }))
     };
 }
 
@@ -129,13 +176,13 @@ const examPrompt = [
     'Match the requested difficulty using appropriate vocabulary, transitions and complex sentences. Do not include exam questions or answers.',
 ].join(' ');
 const outputPrompt = [
-    'Include each target spelling as a standalone word at least once in the English paragraphs, ignoring case only. Plurals, conjugations, spelling variants, and entries in the vocabulary list do not count. Check the English paragraphs against the full word list before returning.',
+    'Include each target word as a standalone word at least once in the English paragraphs (prefer the exact spelling; if a natural grammatical inflection is needed, declare every inflected spelling used in that word\'s optional "forms" array in vocabulary). Keep each vocabulary word in its original target spelling. Do not assign the same form to two targets or use another target as a form.',
     'Within each paragraph, separate the English into complete sentences in reading order. Pair each English sentence with its own Chinese translation in the same object. List only the target words, with concise Chinese meanings in context.',
     'Use plain text in the JSON strings. Do not add Markdown or bold markers around words.',
-    'Return only JSON in this shape: {"title":"...","paragraphs":[{"sentences":[{"en":"...","zh":"..."}]}],"vocabulary":[{"word":"...","meaning":"..."}]}.',
+    'Return only JSON in this shape: {"title":"...","paragraphs":[{"sentences":[{"en":"...","zh":"..."}]}],"vocabulary":[{"word":"...","meaning":"...","forms":["..."]}]}.',
 ].join(' ');
-const groupedPrompt = 'Write one paragraph per group in paragraph_targets, in that order. Before moving to the next paragraph, check that every exact spelling assigned to the current paragraph appears in its English sentences. Make the paragraphs connect naturally.';
-const supplementPrompt = 'Write one or two short paragraphs that fit into the supplied draft, before its conclusion if it has one. Return only the new paragraphs and the vocabulary for the supplied words. Do not rewrite the draft. Before returning, check that every supplied spelling occurs in the new English sentences.';
+const groupedPrompt = 'Write one paragraph per group in paragraph_targets, in that order. Before moving to the next paragraph, check that each assigned word or its declared inflection appears in the English sentences. Make the paragraphs connect naturally.';
+const supplementPrompt = 'Write one or two short paragraphs that fit into the supplied draft, before its conclusion if it has one. Return only the new paragraphs and the vocabulary for the supplied words. Do not rewrite the draft. Before returning, check that each supplied word or its declared inflection occurs in the new English sentences.';
 
 export function generationAvailability() {
     const {AI_MODE: mode = 'fixture', AI_BASE_URL: base, AI_MODEL: model, AI_API_KEY: key} = process.env;
@@ -211,7 +258,7 @@ export async function generateStory(body, request = fetch, reserve = async () =>
     if (typeof deep_thinking !== 'boolean') throw badInput('深度思考设置无效。');
     const generation = generationAvailability();
     const exam = style === examStyle;
-    const metadata = {prompt_version: exam ? 'postgraduate-reading-v5' : 'story-v6', level, style, deep_thinking};
+    const metadata = {prompt_version: exam ? 'postgraduate-reading-v6' : 'story-v7', level, style, deep_thinking};
     if (deep_thinking && !generation.deep_thinking_model) {
         throw new HttpError(503, 'deep_thinking_unavailable', '深度思考需要配置 DeepSeek 官方 API。');
     }
@@ -275,7 +322,7 @@ export async function generateStory(body, request = fetch, reserve = async () =>
                 continue;
             }
             correction = missing.length ? {
-                instruction: 'Revise the English sentences to include the missing exact spellings as standalone words while retaining all other target words. Update each corresponding Chinese sentence translation and return the complete JSON object.',
+                instruction: 'Revise the English sentences to include the missing words or their declared inflections as standalone words while retaining all other target words. Update each corresponding Chinese sentence translation and return the complete JSON object.',
                 missing,
                 draft: choiceDraft(draft)
             } : {instruction: 'Return the complete JSON object with a Chinese translation for each English sentence and one Chinese meaning per target word.'};
@@ -295,6 +342,8 @@ function storyId(id) {
     if (!/^[0-9a-f]{24}$/i.test(id)) throw new HttpError(404, 'story_not_found', '找不到这篇短文。');
     return new ObjectId(id);
 }
+
+const attemptKey = (userId, generationId, attemptId) => hash(JSON.stringify([userId, generationId, attemptId]));
 
 export async function ownStory(db, userId, id) {
     const result = await db.collection('generations').findOne({_id: storyId(id), user_id: userId});
@@ -405,6 +454,18 @@ export function registerStories(app, db, authorize) {
         res.json({items});
     });
 
+    app.get('/api/generations/:id/practice/:attempt/mistakes', authorize, async (req, res) => {
+        const {user_id} = req.session;
+        const {_id, story} = await ownStory(db, user_id, req.params.id);
+        const saved = await attempts.findOne({
+            _id: attemptKey(user_id, _id, req.params.attempt), user_id, generation_id: _id
+        }, {projection: {answer_items: 1}});
+        if (!saved) throw new HttpError(404, 'practice_not_found', '找不到这次练习记录。');
+        const words = saved.answer_items.filter(item => !item.correct)
+            .map(item => story.vocabulary[item.group_id - 1].word);
+        res.json({words});
+    });
+
     app.post('/api/generations/:id/practice', authorize, async (req, res) => {
         const {user_id, history_version} = req.session;
         const {_id: generation_id, story} = await ownStory(db, user_id, req.params.id);
@@ -419,7 +480,7 @@ export function registerStories(app, db, authorize) {
         }
         const score = scoreAnswers(story.vocabulary, answers);
         const answer_hash = hash(JSON.stringify(score.answer_items.map(item => item.answer)));
-        const _id = hash(JSON.stringify([user_id, generation_id, attempt_id]));
+        const _id = attemptKey(user_id, generation_id, attempt_id);
         const record = {user_id, history_version, generation_id, attempt_id, answer_hash, ...score, checked_at: new Date()};
         const saved = await attempts.findOneAndUpdate({_id}, {$setOnInsert: record}, {
             upsert: true,

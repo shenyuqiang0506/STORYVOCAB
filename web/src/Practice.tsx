@@ -48,6 +48,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
     const translating = useRef(new Set<number>());
     const attempt = useRef<string | null>(null);
     const submitting = useRef(false);
+    const reading = useRef<HTMLDivElement>(null);
     const paragraphs = useMemo(() => {
         if (!record) return [];
         const {story} = record;
@@ -126,12 +127,24 @@ export function Practice({id, session}: { id: string; session: Session }) {
         attempt.current = null;
     }
 
-    function reset() {
-        setAnswers({});
+    function reset(onlyMistakes = false) {
+        const kept: Record<number, string> = {};
+        if (onlyMistakes && score) {
+            for (const item of score.answer_items) {
+                if (item.correct) kept[item.group_id] = item.answer;
+            }
+        }
+        setAnswers(kept);
         setScore(null);
         setReveal(false);
+        setError('');
         setMode('cloze');
         attempt.current = null;
+        requestAnimationFrame(() => {
+            const first = reading.current?.querySelector<HTMLInputElement>('input.blank:placeholder-shown');
+            first?.focus();
+            first?.scrollIntoView({block: 'center'});
+        });
     }
 
     if (!record) return <p className={error ? 'error' : 'empty'}
@@ -178,7 +191,9 @@ export function Practice({id, session}: { id: string; session: Session }) {
                                 onClick={() => setMode(key)}>{label}</button>)}</div>
                 </header>
                 <form onSubmit={check}>
-                    <div key={mode} className="reading-text" role="region" aria-label="短文正文" tabIndex={0}>
+                    {filling && story.vocabulary.some(item => item.forms?.length) &&
+                        <p className="muted small">同一编号只需填一次，可填目标词原形或文中对应的词形。</p>}
+                    <div key={mode} ref={reading} className="reading-text" role="region" aria-label="短文正文" tabIndex={0}>
                         {paragraphs.map(({segments, lines}, index) => {
                             const hasMissingSentenceZh = lines.some(line => !line.zh);
                             return <section key={index} className="reading-paragraph">
@@ -214,14 +229,22 @@ export function Practice({id, session}: { id: string; session: Session }) {
                         {mode === 'cloze' && <button className="button subtle" type="button" disabled={busy}
                                                      onClick={() => setReveal(!reveal)}>{reveal ? '隐藏答案' : '查看答案'}</button>}
                         {mode === 'cloze' && <button className="text-button" type="button" disabled={busy}
-                                                     onClick={reset}>重新作答</button>}
+                                                     onClick={() => reset()}>重新作答</button>}
                     </div>
                 </form>
                 {error && <p className="error" role="alert">{error}</p>}
                 {lookup && <Dictionary key={lookup.word} word={lookup.word} context={lookup.meaning}
                                        close={() => setLookup(null)}/>}
-                {score && <p className="notice" role="status">答对 {score.correct_count} / {score.total_count} 题
-                    · {Math.round(score.ratio * 100)}%</p>}
+                {score && <div className="notice score-actions">
+                    <strong role="status">答对 {score.correct_count} / {score.total_count} 题 · {Math.round(score.ratio * 100)}%</strong>
+                    {score.correct_count < score.total_count && <div className="button-row">
+                        <button className="button subtle" type="button" disabled={busy}
+                                onClick={() => reset(true)}>仅重做错题</button>
+                        <a className="button primary" href={`/study/today?review=${id}.${score.attempt_id}`}>
+                            {aiAvailable ? '用错词生成新短文' : '用错词练新短文'}
+                        </a>
+                    </div>}
+                </div>}
             </section>
             <aside className="practice-tools">
                 <section className="surface">

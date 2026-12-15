@@ -1,4 +1,4 @@
-export type Vocabulary = { word: string; meaning?: string };
+export type Vocabulary = { word: string; meaning?: string; forms?: string[] };
 export type Sentence = { en: string; zh: string };
 export type Paragraph = { en: string; zh?: string; sentences?: Sentence[] };
 export type Story = { title: string; paragraphs: Paragraph[]; vocabulary: Vocabulary[]; extra_zh?: string[] };
@@ -15,6 +15,8 @@ export function isTargetWord(word: string): boolean;
 
 export function segmentText(text: string, vocabulary: Vocabulary[], options?: {includeWords?: boolean}):
     { text: string; group_id?: number }[];
+
+export function wordCoverage(paragraphs: Paragraph[], vocabulary: Vocabulary[]): {found: Set<string>[]; missing: string[]};
 
 export function missingWords(paragraphs: Paragraph[], vocabulary: Vocabulary[]): string[];
 

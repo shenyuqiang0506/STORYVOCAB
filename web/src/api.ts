@@ -24,6 +24,7 @@ export type StudyItem = {
 export type Snapshot = {
     study_date: string;
     items: StudyItem[];
+    recent_words: string[];
     synced_at: string | null;
     possibly_incomplete: boolean;
     error?: string
