@@ -14,12 +14,19 @@ function authError() {
     return authErrors.get(code ?? '');
 }
 
-function EmailForm({intent, next, canKeepHistory}: {
-    intent: 'login' | 'register' | 'upgrade'; next: string; canKeepHistory?: boolean
+function EmailForm({intent, next, canKeepHistory, registrationMode = 'open'}: {
+    intent: 'login' | 'register' | 'upgrade';
+    next: string;
+    canKeepHistory?: boolean;
+    registrationMode?: 'open' | 'invite' | 'closed';
 }) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const registering = intent !== 'login';
+
+    if (registering && registrationMode === 'closed') {
+        return <p className="notice" role="status">当前站点已关闭新用户注册，请使用已有邮箱账号登录。</p>;
+    }
 
     async function submit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
@@ -27,10 +34,12 @@ function EmailForm({intent, next, canKeepHistory}: {
         setError('');
         setBusy(true);
         try {
+            const inviteCode = fields.get('invite_code');
             await api(registering ? '/auth/email/register' : '/auth/email/login', {
                 body: {
                     email: fields.get('email'),
                     password: fields.get('password'),
+                    ...(registering && typeof inviteCode === 'string' && inviteCode.trim() ? {invite_code: inviteCode.trim()} : {}),
                     keep_history: intent === 'upgrade' || fields.has('keep_history')
                 }
             });
@@ -47,6 +56,9 @@ function EmailForm({intent, next, canKeepHistory}: {
                           autoComplete={registering ? 'new-password' : 'current-password'}
                           minLength={registering ? 12 : undefined} maxLength={128} required/></label>
         {registering && <p className="muted small">密码至少 12 个字符。</p>}
+        {registering && registrationMode === 'invite' &&
+            <label>邀请码<input name="invite_code" autoComplete="off" maxLength={64} required
+                                placeholder="请输入邀请码"/></label>}
         {intent === 'register' && canKeepHistory && <label className="check-row">
             <input type="checkbox" name="keep_history"/>将此浏览器原有的练习记录保留到新账号
         </label>}
@@ -113,6 +125,7 @@ export function Login({session, next}: { session: Session; next: string }) {
             </div>
             {intent === 'upgrade' && <p>绑定新邮箱后，当前账号的学习历史会随邮箱账号保留。</p>}
             <EmailForm key={intent} intent={intent} canKeepHistory={session.can_keep_history}
+                       registrationMode={session.registration_mode}
                        next={intent === 'login' ? next : '/account'}/>
             {!session.mode && <details>
                 <summary>找回旧账号的学习历史</summary>
@@ -130,16 +143,16 @@ export function Login({session, next}: { session: Session; next: string }) {
     </div>;
 }
 
-export function Account({session}: { session: Session }) {
-    const connected = session.mode === 'token' || session.mode === 'oidc';
+export function Account({session, onRefresh}: { session: Session; onRefresh?: () => Promise<void> }) {
+    const maimemoConnected = session.mode === 'token' || session.mode === 'oidc';
+    const isFixture = session.mode === 'fixture';
     const [pending, setPending] = useState(false);
     const [result, setResult] = useState('');
     const [error, setError] = useState('');
-    const [removed, setRemoved] = useState<string[]>([]);
 
     async function manage(action: 'maimemo' | 'history') {
         const descriptions = {
-            maimemo: '解绑墨墨背单词并删除词境保存的 Token？',
+            maimemo: isFixture ? '退出模拟墨墨词表并回到普通邮箱账号状态？' : '解绑墨墨背单词并删除词境保存的 Token？',
             history: '永久清空词境里的短文、答题记录和词汇快照？'
         };
         if (pending || !window.confirm(descriptions[action])) return;
@@ -152,8 +165,8 @@ export function Account({session}: { session: Session }) {
                 setResult('学习数据已清空。');
             } else {
                 await api('/account/disconnect', {body: {service: action}});
-                setRemoved(previous => [...previous, action]);
-                setResult('墨墨背单词已解绑。');
+                await onRefresh?.();
+                setResult(isFixture ? '已退出模拟墨墨词表。' : '墨墨背单词已解绑。');
             }
         } catch (error) {
             setError(message(error));
@@ -161,8 +174,6 @@ export function Account({session}: { session: Session }) {
             setPending(false);
         }
     }
-
-    const maimemoConnected = connected && !removed.includes('maimemo');
 
     return <>
         <header className="page-header"><h1>账号设置</h1></header>
@@ -172,20 +183,25 @@ export function Account({session}: { session: Session }) {
                 <p className="account-email">{session.email}</p>
                 <p className="muted small">学习历史归这个账号，更换墨墨 Token 后仍可查看。</p>
                 <h2>墨墨连接</h2>
-                <p className="muted small">{maimemoConnected ? '已连接墨墨。可在此验证并更换 Token。' : '连接后可同步墨墨的今日词汇。'}</p>
+                <p className="muted small">{maimemoConnected ? '已连接墨墨。可在此验证并更换 Token。'
+                    : isFixture ? '当前正在使用模拟墨墨词表。可连接真实 Token，或在下方退出模拟状态。'
+                        : '连接后可同步墨墨的今日词汇。'}</p>
                 <TokenForm legacy={false} connected={maimemoConnected} envToken={session.env_token}
                            next="/study/today"/>
                 <a className="button subtle" href={session.token_page} target="_blank" rel="noreferrer">打开墨墨官方
                     Token 页面 ↗</a>
-                {(session.auth_mode === 'oidc' || (!maimemoConnected && session.mode !== 'fixture')) &&
+                {(session.auth_mode === 'oidc' || (!maimemoConnected && !isFixture)) &&
                     <a className="button subtle" href="/api/auth/maimemo/start">
                         {session.auth_mode === 'oidc' ? '前往墨墨授权' : '使用模拟墨墨词表'}
                     </a>}
                 <details>
                     <summary>管理连接与学习数据</summary>
                     <div className="form-stack inset">
-                        {maimemoConnected && <button className="button subtle" type="button" disabled={pending}
-                                                     onClick={() => void manage('maimemo')}>解绑墨墨背单词</button>}
+                        {(maimemoConnected || isFixture) &&
+                            <button className="button subtle" type="button" disabled={pending}
+                                    onClick={() => void manage('maimemo')}>
+                                {isFixture ? '退出模拟墨墨词表' : '解绑墨墨背单词'}
+                            </button>}
                         <button className="button subtle" type="button" disabled={pending}
                                 onClick={() => void manage('history')}>清空学习数据
                         </button>
@@ -197,7 +213,7 @@ export function Account({session}: { session: Session }) {
             </> : <>
                 <h2>绑定邮箱</h2>
                 <p>为当前账号注册邮箱和密码，保留现有学习历史。</p>
-                <EmailForm intent="upgrade" next="/account"/>
+                <EmailForm intent="upgrade" registrationMode={session.registration_mode} next="/account"/>
                 <a href="/login">登录已有邮箱账号</a>
             </>}
             {authError() && <p className="error" role="alert">{authError()}</p>}

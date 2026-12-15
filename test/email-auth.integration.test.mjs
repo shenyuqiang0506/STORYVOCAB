@@ -156,8 +156,38 @@ test('email accounts keep legacy history and isolate it after replacing a Maimem
         reserveDailyQuota(db, legacyId, 'generation', dailyTime)));
     assert.equal(reservations.filter(item => item.status === 'fulfilled').length, 20);
     for (const item of reservations.filter(item => item.status === 'rejected')) assert.equal(item.reason.status, 429);
+    // Translation uses its own daily quota bucket without consuming story generation quota.
+    await reserveDailyQuota(db, legacyId, 'translation', dailyTime);
     await reserveDailyQuota(db, legacyId, 'generation', new Date('2040-11-13T16:00:00.000Z'));
     await reserveDailyQuota(db, 'other-user', 'generation', dailyTime);
+
+    // Site registration policies (closed / invite) and global AI cap protection.
+    await db.collection('site_settings').insertOne({_id: 'default', registration_mode: 'closed'});
+    const blockedVisitor = browser();
+    assert.equal((await blockedVisitor.request('/auth/session')).registration_mode, 'closed');
+    await blockedVisitor.request('/auth/email/register', {status: 403, body: {email: 'blocked@example.test', password}});
+
+    await db.collection('site_settings').updateOne({_id: 'default'}, {$set: {registration_mode: 'invite'}});
+    await db.collection('invite_codes').insertOne({
+        code_hash: hash('invite:TESTCODE2026'),
+        max_uses: 1,
+        used_count: 0,
+        revoked_at: null,
+        expires_at: null,
+        created_at: new Date()
+    });
+    await blockedVisitor.request('/auth/email/register', {status: 400, body: {email: 'invited@example.test', password}});
+    await blockedVisitor.request('/auth/email/register', {
+        status: 403, body: {email: 'invited@example.test', password, invite_code: 'WRONGCODE'}
+    });
+    await blockedVisitor.request('/auth/email/register', {
+        status: 201, body: {email: 'invited@example.test', password, invite_code: 'testcode2026'}
+    });
+    const secondVisitor = browser();
+    await secondVisitor.request('/auth/email/register', {
+        status: 403, body: {email: 'second@example.test', password, invite_code: 'TESTCODE2026'}
+    });
+    await db.collection('site_settings').deleteOne({_id: 'default'});
 
     for (let i = 0; i < 20; i++) {
         await current.request('/generate', {status: 201, body: {words: ['art', 'recall']}});

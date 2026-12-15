@@ -14,7 +14,24 @@ const modeNames = {email: '邮箱账号', fixture: '模拟墨墨', token: '已�
 function Shell({session, children}: { session: Session | null; children: ReactNode }) {
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
+    const announcement = session?.announcement ?? null;
+    const dismissKey = announcement ? `storyvocab:banner:${announcement}` : '';
+    const [dismissed, setDismissed] = useState(() => {
+        try {
+            return Boolean(dismissKey && sessionStorage.getItem(dismissKey) === '1');
+        } catch {
+            return false;
+        }
+    });
     const mode = session?.mode;
+
+    useEffect(() => {
+        try {
+            setDismissed(Boolean(dismissKey && sessionStorage.getItem(dismissKey) === '1'));
+        } catch {
+            setDismissed(false);
+        }
+    }, [dismissKey]);
 
     async function logout() {
         setBusy(true);
@@ -45,6 +62,17 @@ function Shell({session, children}: { session: Session | null; children: ReactNo
                 </div>}
             </div>
         </header>
+        {announcement && !dismissed && <div className="site-banner" role="region" aria-label="站点公告">
+            <div className="site-banner-inner">
+                <span>{announcement}</span>
+                <button type="button" className="text-button" onClick={() => {
+                    setDismissed(true);
+                    try {
+                        sessionStorage.setItem(dismissKey, '1');
+                    } catch {}
+                }}>关闭</button>
+            </div>
+        </div>}
         <main className="wrap">{error && <p className="error" role="alert">{error}</p>}{children}</main>
         <footer className="footer"><span>词境 · STORYVOCAB</span><span>从每日反馈开始复习</span><a
             href="/admin">管理后台</a></footer>
@@ -55,7 +83,7 @@ function MockLogin() {
     const state = query.get('state');
     const callback = `/api/auth/maimemo/callback?state=${encodeURIComponent(state ?? '')}`;
     return <section className="surface login-card centered">
-        <p className="eyebrow">LOCAL AUTHORIZATION</p><h1>模拟墨墨授权</h1>
+        <p className="eyebrow">SAMPLE AUTHORIZATION</p><h1>模拟墨墨授权</h1>
         <p>词境将使用示例数据展示今日词汇和首次反馈。</p>
         <a className="button primary" href={`${callback}&code=fixture`}>同意并返回词境</a>
         <a className="button subtle" href={`${callback}&error=access_denied`}>取消授权</a>
@@ -120,6 +148,11 @@ function HistoryPage() {
 function App() {
     const [session, setSession] = useState<Session | null>(null);
     const [error, setError] = useState('');
+
+    async function refreshSession() {
+        setSession(await api<Session>('/auth/session'));
+    }
+
     useEffect(() => {
         const controller = new AbortController();
         void api<Session>('/auth/session', {signal: controller.signal}).then(setSession).catch(error => {
@@ -129,7 +162,7 @@ function App() {
     }, []);
 
     if (!session) return <Shell session={null}><p className={error ? 'error' : 'empty'}
-                                                  role={error ? 'alert' : 'status'}>{error || '正在连接本机服务…'}</p>
+                                                  role={error ? 'alert' : 'status'}>{error || '正在连接词境服务…'}</p>
     </Shell>;
     if (path === '/login/mock' && session.email) return <Shell session={session}><MockLogin/></Shell>;
     const story = path.match(/^\/stories\/([0-9a-f]{24})$/);
@@ -138,12 +171,12 @@ function App() {
         return <Shell session={session}><Login session={session} next={next}/></Shell>;
     }
     if (path === '/account' || path === '/login' || (path === '/' && query.has('auth'))) {
-        return <Shell session={session}><Account session={session}/></Shell>;
+        return <Shell session={session}><Account session={session} onRefresh={refreshSession}/></Shell>;
     }
     return <Shell session={session}>
         {path === '/' || path === '/study/today' ? <Study session={session}/> : path === '/history' ?
             <HistoryPage/> : story ?
-                <Practice id={story[1]}/> :
+                <Practice id={story[1]} session={session}/> :
                 <p className="empty">找不到这个页面。<a href="/study/today">返回今日选词</a></p>}
     </Shell>;
 }

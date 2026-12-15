@@ -24,10 +24,13 @@ test('import checks coverage and preserves unmatched Chinese paragraphs', () => 
   assert.throws(() => importStory({ en_paragraphs: ['Partial; don’t.'], vocabulary }), /缺少目标词 art/);
 });
 
-test('saved AI exercises remove bold markers around blanks and ordinary words', async () => {
+test('saved AI exercises remove bold markers around blanks, sentences, and ordinary words', async () => {
   const en = 'The prevailing **Hypothesis** is debated when ease of access **collides** with deep processing.';
   const zh = '当便利性与深度处理发生**冲突**时，这个假设就会受到质疑。';
-  const story = { paragraphs: [{ en, zh }], vocabulary: [{ word: 'hypothesis' }] };
+  const story = {
+    paragraphs: [{ en, zh, sentences: [{ en, zh }] }],
+    vocabulary: [{ word: 'hypothesis' }]
+  };
   const id = '507f1f77bcf86cd799439011';
   const dbFor = source => ({ collection: () => ({ findOne: async () => ({ story, source }) }) });
 
@@ -37,6 +40,8 @@ test('saved AI exercises remove bold markers around blanks and ordinary words', 
     .map(({ text, group_id }) => group_id ? `[blank ${group_id}]` : text).join('');
   assert.equal(visibleCloze, 'The prevailing [blank 1] is debated when ease of access collides with deep processing.');
   assert.equal(paragraph.zh, '当便利性与深度处理发生冲突时，这个假设就会受到质疑。');
+  assert.equal(paragraph.sentences[0].en, 'The prevailing Hypothesis is debated when ease of access collides with deep processing.');
+  assert.equal(paragraph.sentences[0].zh, '当便利性与深度处理发生冲突时，这个假设就会受到质疑。');
   assert.equal((await ownStory(dbFor('import'), 'test-user', id)).story.paragraphs[0].en, en);
 });
 
@@ -217,11 +222,12 @@ test('legacy reading fills missing sentences by index and keeps existing sentenc
   const reserve = () => { reservations++; };
   const sentences = await translateReadingParagraph(paragraph, reserve, async (_url, {body}) => {
     const {messages} = JSON.parse(body);
+    assert.match(messages[0].content, /Do not add Markdown/);
     assert.deepEqual(JSON.parse(messages[1].content), {
       context: paragraph.en, reference: paragraph.zh,
       sentences: [{index: 0, en: 'Dr. Liu saw art.'}, {index: 1, en: 'He remembered it.'}]
     });
-    return modelResponse([{index: 1, zh: '他记得它。'}, {index: 0, zh: '刘博士看到了艺术。'}]);
+    return modelResponse([{index: 1, zh: '他**记得**它。'}, {index: 0, zh: '刘博士看到了**艺术**。'}]);
   });
   assert.deepEqual(sentences, [
     {en: 'Dr. Liu saw art.', zh: '刘博士看到了艺术。'},
@@ -234,9 +240,17 @@ test('legacy reading fills missing sentences by index and keeps existing sentenc
     modelResponse([{index: 0, zh: '刘博士看到了艺术。'}, {index: 0, zh: '重复项。'}])), {code: 'model_invalid_translation'});
 });
 
-test('the bundled dictionary resolves the selected UK spelling without a provider', () => {
+test('the bundled dictionary resolves UK spellings and common inflected word forms', () => {
   const entry = findWord('Mobilise');
   assert.equal(entry.word, 'mobilise');
   assert.match(entry.meaning, /动员/);
+  assert.equal(findWord('Mobilised')?.word, 'mobilise');
+  assert.equal(findWord('Mobilising')?.word, 'mobilise');
+  assert.equal(findWord('theories')?.word, 'theory');
+  assert.equal(findWord('collides')?.word, 'collide');
+  assert.equal(findWord('sidestepped')?.word, 'sidestep');
+  assert.equal(findWord('sidestepping')?.word, 'sidestep');
+  assert.equal(findWord('trendier')?.word, 'trendy');
+  assert.equal(findWord('slimmest')?.word, 'slim');
   assert.equal(findWord('zzznotaword'), null);
 });

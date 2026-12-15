@@ -1,7 +1,7 @@
 import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
 import {isTargetWord, readingSentences, segmentText, type Sentence} from '../../shared/cloze.mjs';
 import {Dictionary} from './Dictionary';
-import {api, formatTime, message, type Practice as Result, type StoryRecord} from './api';
+import {api, formatTime, message, type Practice as Result, type Session, type StoryRecord} from './api';
 
 const modes = [['reading', '精读'], ['cloze', '做题']] as const;
 type Mode = typeof modes[number][0];
@@ -32,7 +32,8 @@ function Translation({text, error, load}: { text?: string; error?: string; load:
     </>;
 }
 
-export function Practice({id}: { id: string }) {
+export function Practice({id, session}: { id: string; session: Session }) {
+    const aiAvailable = session.generation.mode === 'compatible';
     const [lookup, setLookup] = useState<{ word: string; meaning?: string } | null>(null);
     const [record, setRecord] = useState<StoryRecord | null>(null);
     const [past, setPast] = useState<Result[]>([]);
@@ -178,23 +179,26 @@ export function Practice({id}: { id: string }) {
                 </header>
                 <form onSubmit={check}>
                     <div key={mode} className="reading-text" role="region" aria-label="短文正文" tabIndex={0}>
-                        {paragraphs.map(({segments, lines}, index) => <section key={index}
-                                                                               className="reading-paragraph">
-                            <h2 className="paragraph-number" aria-label={`第 ${index + 1} 段`}>P{index + 1}</h2>
-                            {mode === 'reading' ? <>
-                                {lines.map((line, sentenceIndex) => <div className="reading-sentence"
-                                                                         key={sentenceIndex}>
-                                    <p className="english" lang="en">{renderWords(line.segments)}</p>
-                                    <Translation text={line.zh} error={translationErrors[index]}
-                                                 load={() => void translate(index)}/>
-                                </div>)}
-                                {translationErrors[index] && story.paragraphs[index].zh &&
-                                    <details className="translation-details">
-                                        <summary>查看原有段落译文</summary>
-                                        <p className="translation">{story.paragraphs[index].zh}</p>
-                                    </details>}
-                            </> : <p className="english" lang="en">{renderWords(segments)}</p>}
-                        </section>)}
+                        {paragraphs.map(({segments, lines}, index) => {
+                            const hasMissingSentenceZh = lines.some(line => !line.zh);
+                            return <section key={index} className="reading-paragraph">
+                                <h2 className="paragraph-number" aria-label={`第 ${index + 1} 段`}>P{index + 1}</h2>
+                                {mode === 'reading' ? <>
+                                    {lines.map((line, sentenceIndex) => <div className="reading-sentence"
+                                                                             key={sentenceIndex}>
+                                        <p className="english" lang="en">{renderWords(line.segments)}</p>
+                                        {(Boolean(line.zh) || aiAvailable) &&
+                                            <Translation text={line.zh} error={translationErrors[index]}
+                                                         load={() => void translate(index)}/>}
+                                    </div>)}
+                                    {story.paragraphs[index].zh && (hasMissingSentenceZh || Boolean(translationErrors[index])) &&
+                                        <details className="translation-details">
+                                            <summary>查看原有段落译文</summary>
+                                            <p className="translation">{story.paragraphs[index].zh}</p>
+                                        </details>}
+                                </> : <p className="english" lang="en">{renderWords(segments)}</p>}
+                            </section>;
+                        })}
                         {mode === 'reading' && story.extra_zh && story.extra_zh.length > 0 &&
                             <details className="translation-details">
                                 <summary>其余译文</summary>

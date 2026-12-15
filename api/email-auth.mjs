@@ -2,6 +2,7 @@ import {randomBytes, scrypt, timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
 import {HttpError, badInput} from './errors.mjs';
 import {hash} from './maimemo.mjs';
+import {consumeRegistrationAllowance, rollbackInviteConsumption} from './site-settings.mjs';
 
 const deriveKey = promisify(scrypt);
 const scryptOptions = {N: 32768, r: 8, p: 3, maxmem: 48 * 1024 * 1024};
@@ -50,11 +51,13 @@ export function registerEmailAuth(app, db, origin, {current, legacyHistory, setS
         if (req.body.keep_history === true && !history) {
             throw new HttpError(401, 'legacy_session_required', '旧记录凭据已失效。请刷新页面后重试。');
         }
+        const allowance = await consumeRegistrationAllowance(db, req.body?.invite_code);
 
         const salt = randomBytes(16);
         const key = await deriveKey(password, salt, 32, scryptOptions);
         const userId = history?.user_id ?? newAccountId();
-        const account = {email, password_salt: salt.toString('hex'), password_hash: key.toString('hex')};
+        const now = new Date();
+        const account = {email, password_salt: salt.toString('hex'), password_hash: key.toString('hex'), last_active_at: now};
         try {
             if (history) {
                 const claimed = await users.updateOne({_id: userId, email: {$exists: false}}, {
@@ -64,9 +67,10 @@ export function registerEmailAuth(app, db, origin, {current, legacyHistory, setS
                     throw new HttpError(409, 'history_already_linked', '此历史已绑定邮箱，请使用邮箱登录。');
                 }
             } else {
-                await users.insertOne({_id: userId, ...account, created_at: new Date(), settings: {}});
+                await users.insertOne({_id: userId, ...account, created_at: now, settings: {}});
             }
         } catch (error) {
+            await rollbackInviteConsumption(db, allowance);
             if (error.code === 11000) throw new HttpError(409, 'email_in_use', '该邮箱已注册，请直接登录。');
             throw error;
         }
@@ -77,11 +81,14 @@ export function registerEmailAuth(app, db, origin, {current, legacyHistory, setS
     app.post('/api/auth/email/login', async (req, res) => {
         const {email, password} = credentials(req.body, false);
         await limit(req, email, 'login');
-        const user = await users.findOne({email}, {projection: {password_hash: 1, password_salt: 1}});
+        const user = await users.findOne({email}, {projection: {password_hash: 1, password_salt: 1, disabled_at: 1}});
         const key = await deriveKey(password, user ? Buffer.from(user.password_salt, 'hex') : dummySalt, 32, scryptOptions);
         const expected = user ? Buffer.from(user.password_hash, 'hex') : dummyKey;
         if (!timingSafeEqual(key, expected) || !user) {
             throw new HttpError(401, 'email_credentials', '邮箱或密码不正确。');
+        }
+        if (user.disabled_at) {
+            throw new HttpError(403, 'account_disabled', '该账号已被停用，请联系站点管理员。');
         }
         await setSession(req, res, user._id, 'email');
         res.json({ok: true});

@@ -31,7 +31,7 @@ app.use('/api', (req, res, next) => {
     res.set('Referrer-Policy', 'no-referrer');
     if (req.get('Host') !== origin.host || (req.get('Origin') && req.get('Origin') !== origin.origin) ||
         req.get('Sec-Fetch-Site') === 'cross-site' && req.method !== 'GET') {
-        throw new HttpError(403, 'origin_denied', '请通过词境的本机 Web 地址访问。');
+        throw new HttpError(403, 'origin_denied', '请通过词境 Web 地址访问。');
     }
     next();
 });
@@ -75,7 +75,7 @@ app.use((error, _req, res, _next) => {
         return res.status(400).json({code: 'invalid_json', message: '请求内容格式无效或超出大小限制。'});
     }
     console.error('Request failed:', error.name);
-    return res.status(503).json({code: 'service_unavailable', message: '本机服务暂不可用，请稍后重试。'});
+    return res.status(503).json({code: 'service_unavailable', message: '词境服务暂不可用，请稍后重试。'});
 });
 
 const server = app.listen(3000, '0.0.0.0', () => console.log('StoryVocab API listening on :3000'));

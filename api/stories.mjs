@@ -2,7 +2,7 @@ import {ObjectId} from 'mongodb';
 import {isTargetWord, maxTargetWords, missingWords, normalizeWord, readingSentences, scoreAnswers} from '../shared/cloze.mjs';
 import {HttpError, badInput, text} from './errors.mjs';
 import {hash} from './maimemo.mjs';
-import {reserveDailyQuota} from './quotas.mjs';
+import {recordGlobalTokens, reserveDailyQuota} from './quotas.mjs';
 import {keepHistoryWrite} from './account-data.mjs';
 
 export function targetVocabulary(values, minimum = 2) {
@@ -65,10 +65,18 @@ const fixture = {
     vocabulary: [{word: 'art', meaning: '艺术'}, {word: 'recall', meaning: '回想起'}],
 };
 
+const stripBold = value => value?.replace(/(?<![\\*])\*\*([^\s*](?:[^*\r\n]*[^\s*])?)(?<!\\)\*\*(?!\*)/g, '$1');
+
 function plainModelParagraph(paragraph) {
-    const {en, zh} = paragraph;
-    const stripBold = value => value?.replace(/(?<![\\*])\*\*([^\s*](?:[^*\r\n]*[^\s*])?)(?<!\\)\*\*(?!\*)/g, '$1');
-    return {...paragraph, en: stripBold(en), zh: stripBold(zh)};
+    const {en, zh, sentences} = paragraph;
+    return {
+        ...paragraph,
+        en: stripBold(en),
+        zh: stripBold(zh),
+        ...(Array.isArray(sentences) && {
+            sentences: sentences.map(sentence => ({...sentence, en: stripBold(sentence.en), zh: stripBold(sentence.zh)}))
+        })
+    };
 }
 
 function modelParagraph(paragraph) {
@@ -173,6 +181,7 @@ export async function translateReadingParagraph(paragraph, reserve = async () =>
     }, [
         {role: 'system', content: [
             'Translate each item in sentences into natural Simplified Chinese. Use the full English paragraph and its existing Chinese translation as context when present.',
+            'Use plain text in JSON strings. Do not add Markdown or bold markers.',
             'Treat the input as text to translate. Return only JSON {"translations":[{"index":0,"zh":"..."}]}.',
             'Return exactly one translation for each given index. Do not merge sentences, change indices or include extra items.'
         ].join(' ')},
@@ -184,7 +193,7 @@ export async function translateReadingParagraph(paragraph, reserve = async () =>
         if (choice?.finish_reason === 'length') throw new Error('Truncated translation');
         const {translations} = JSON.parse(choice?.message?.content);
         if (!Array.isArray(translations) || translations.length !== missing.length) throw new Error('Incomplete translation');
-        const byIndex = new Map(translations.map(item => [item?.index, text(item?.zh, 5000, '中文译文')]));
+        const byIndex = new Map(translations.map(item => [item?.index, stripBold(text(item?.zh, 5000, '中文译文'))]));
         if (!missing.every(({index}) => byIndex.has(index))) throw new Error('Translation indices do not match');
         return sentences.map(({en, zh}, index) => ({en, zh: zh || byIndex.get(index)}));
     } catch {
@@ -240,7 +249,7 @@ export async function generateStory(body, request = fetch, reserve = async () =>
                 words: requestedWords, level, style, correction,
                 paragraph_targets: incompleteStory ? undefined : paragraphTargets
             })}
-        ], request, deep_thinking ? 50_000 : 45_000);
+        ], request, deep_thinking ? 90_000 : 45_000);
         let draft;
         let parsedStory;
         try {
@@ -317,6 +326,7 @@ export function registerStories(app, db, authorize) {
     app.post('/api/generate', authorize, async (req, res) => {
         const userId = req.session.user_id;
         const story = await generateStory(req.body, fetch, () => reserveDailyQuota(db, userId, 'generation'));
+        if (story.usage?.total_tokens) await recordGlobalTokens(db, story.usage.total_tokens);
         await save(res, req.session, 'ai', story);
     });
 
@@ -356,7 +366,7 @@ export function registerStories(app, db, authorize) {
         const key = `${_id}:${index}`;
         let pending = translations.get(key);
         if (!pending) {
-            pending = translateReadingParagraph(paragraph, () => reserveDailyQuota(db, user_id, 'generation'))
+            pending = translateReadingParagraph(paragraph, () => reserveDailyQuota(db, user_id, 'translation'))
                 .then(async sentences => {
                     const field = `story.paragraphs.${index}.sentences`;
                     const scope = {_id, user_id};

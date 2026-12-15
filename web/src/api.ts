@@ -7,8 +7,11 @@ export type Session = {
     auth_mode: 'fixture' | 'oidc';
     token_page: string;
     env_token: boolean;
+    registration_mode?: 'open' | 'invite' | 'closed';
+    announcement?: string | null;
     generation: { mode: 'fixture'; sample_words: string[] } |
-        { mode: 'compatible'; deep_thinking_model: string | null } | { mode: 'unavailable' }
+        { mode: 'compatible'; deep_thinking_model: string | null } |
+        { mode: 'unavailable'; paused?: boolean }
 };
 export type StudyItem = {
     voc_id: string;
@@ -51,7 +54,7 @@ export async function api<T>(path: string, options: { body?: unknown; signal?: A
         signal: options.signal,
     });
     const payload = await response.json().catch(() => null);
-    if (!response.ok || payload === null) throw new ApiError(payload?.message ?? '无法连接本机服务，请稍后重试。', payload?.code);
+    if (!response.ok || payload === null) throw new ApiError(payload?.message ?? '无法连接词境服务，请稍后重试。', payload?.code);
     return payload as T;
 }
 

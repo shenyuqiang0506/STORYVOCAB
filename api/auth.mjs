@@ -3,6 +3,7 @@ import {registerEmailAuth} from './email-auth.mjs';
 import {HttpError, badInput} from './errors.mjs';
 import {hash, readToday, tokenPage} from './maimemo.mjs';
 import {beginOidc, finishOidc, oidcEnabled} from './oidc.mjs';
+import {getSiteSettings} from './site-settings.mjs';
 import {generationAvailability} from './stories.mjs';
 
 const sessionAge = 30 * 24 * 60 * 60 * 1000;
@@ -18,7 +19,7 @@ export function cookie(req, name) {
 function tokenKey() {
     const hex = process.env.TOKEN_ENCRYPTION_KEY ?? '';
     if (!/^[a-f\d]{64}$/i.test(hex)) {
-        throw new HttpError(503, 'token_key_required', '请在本机 .env 中配置 TOKEN_ENCRYPTION_KEY 后重启 API。');
+        throw new HttpError(503, 'token_key_required', '请在服务端配置 TOKEN_ENCRYPTION_KEY 后重启 API。');
     }
     return Buffer.from(hex, 'hex');
 }
@@ -53,7 +54,7 @@ export async function getStoredToken(db, userId) {
     try {
         return decryptToken(encrypted);
     } catch {
-        throw new HttpError(503, 'maimemo_credentials', '无法读取保存的凭证。请检查本机加密密钥后重新连接墨墨。');
+        throw new HttpError(503, 'maimemo_credentials', '无法读取保存的凭证。请检查服务端加密密钥后重新连接墨墨。');
     }
 }
 
@@ -75,10 +76,10 @@ export function registerAuth(app, db, origin) {
         const session = await sessions.findOne({_id: hash(value), expires_at: {$gt: new Date()}});
         if (!session || !['email', 'token', 'oidc'].includes(session.mode)) return null;
         const user = await users.findOne({_id: session.user_id}, {projection: {
-            email: 1, maimemo_mode: 1, history_version: 1, maimemo_revision: 1
+            email: 1, maimemo_mode: 1, history_version: 1, maimemo_revision: 1, disabled_at: 1
         }});
         const email = user?.email ?? null;
-        if (!user || Boolean(email) !== (session.mode === 'email')) return null;
+        if (!user || user.disabled_at || Boolean(email) !== (session.mode === 'email')) return null;
         return {
             ...session, email,
             history_version: user?.history_version ?? 0,
@@ -108,7 +109,11 @@ export function registerAuth(app, db, origin) {
     async function setSession(req, res, userId, mode) {
         const previous = cookie(req, sessionCookie);
         const sessionId = secret();
-        await users.updateOne({_id: userId}, {$setOnInsert: {created_at: new Date(), settings: {}}}, {upsert: true});
+        const now = new Date();
+        await users.updateOne({_id: userId}, {
+            $set: {last_active_at: now},
+            $setOnInsert: {created_at: now, settings: {}}
+        }, {upsert: true});
         await sessions.insertOne({
             _id: hash(sessionId),
             user_id: userId,
@@ -123,13 +128,16 @@ export function registerAuth(app, db, origin) {
         const session = await current(req);
         if (!session) throw new HttpError(401, 'session_required', '请先登录。');
         req.session = session;
+        if (req.method === 'POST') {
+            void users.updateOne({_id: session.user_id}, {$set: {last_active_at: new Date()}}).catch(() => {});
+        }
         next();
     }
 
     registerEmailAuth(app, db, origin, {current, legacyHistory, setSession, newAccountId: () => `email:${secret()}`});
 
     app.get('/api/auth/session', async (req, res) => {
-        const session = await current(req);
+        const [session, site] = await Promise.all([current(req), getSiteSettings(db)]);
         res.json({
             mode: session?.mode ?? null,
             email: session?.email ?? null,
@@ -137,7 +145,9 @@ export function registerAuth(app, db, origin) {
             auth_mode: oidcEnabled() ? 'oidc' : 'fixture',
             token_page: tokenPage,
             env_token: Boolean(localToken),
-            generation: generationAvailability()
+            registration_mode: site.registration_mode,
+            announcement: site.announcement || null,
+            generation: site.ai_paused ? {mode: 'unavailable', paused: true} : generationAvailability()
         });
     });
 

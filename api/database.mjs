@@ -23,7 +23,14 @@ export function createIndexes(db) {
         db.collection('upstream_rates').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
         db.collection('daily_quotas').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
         db.collection('generations').createIndex({user_id: 1, created_at: -1, _id: -1}),
+        db.collection('generations').createIndex({created_at: -1}),
+        db.collection('generations').createIndex({model: 1}, {partialFilterExpression: {source: 'ai'}}),
         db.collection('practice_sessions').createIndex({user_id: 1, generation_id: 1, checked_at: -1}),
+        db.collection('practice_sessions').createIndex({checked_at: -1}),
         db.collection('study_snapshots').createIndex({user_id: 1, study_date: 1}, {unique: true}),
+        db.collection('invite_codes').createIndex({code_hash: 1}, {unique: true}),
+        db.collection('invite_codes').createIndex({expires_at: 1}),
+        db.collection('admin_audit_logs').createIndex({created_at: -1}),
+        db.collection('password_reset_tokens').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
     ]);
 }

@@ -49,6 +49,8 @@ export function Dictionary({word, context, close}: { word: string; context?: str
         {context && <p><strong>文中词义</strong> · {context}</p>}
         {!result ? <p role="status">正在查词…</p> : 'error' in result ?
             <p className="error" role="alert">{result.error}</p> : result.entry ? <>
+                {result.entry.word !== word.trim().toLowerCase().replaceAll('’', "'") &&
+                    <p className="muted small">词典原形 · <strong lang="en">{result.entry.word}</strong></p>}
                 {result.entry.phonetic && <p className="muted">/{result.entry.phonetic}/</p>}
                 <p className="dictionary-meaning">{result.entry.meaning}</p>
                 <p className="muted small">ECDICT 英汉词典</p>

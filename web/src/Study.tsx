@@ -1,4 +1,4 @@
-import {useEffect, useState, type FormEvent} from 'react';
+import {useEffect, useRef, useState, type FormEvent} from 'react';
 import {isTargetWord, maxTargetWords, missingWords, normalizeWord, type Vocabulary} from '../../shared/cloze.mjs';
 import {Dictionary} from './Dictionary';
 import {
@@ -18,32 +18,86 @@ const filters = [
 
 const splitParagraphs = (value: string) => value.trim() ? value.trim().split(/\r?\n\s*\r?\n/) : [];
 const reviewOrder = new Map([['FORGET', 0], ['VAGUE', 1]]);
+const beijingDay = () => new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'
+}).format(new Date());
+
+type StudyDraft = {
+    words?: Vocabulary[];
+    title?: string;
+    en?: string;
+    zh?: string;
+    level?: string;
+    style?: string;
+    form?: 'ai' | 'import';
+};
+
+function loadDraft(key: string): StudyDraft {
+    try {
+        const raw = sessionStorage.getItem(key);
+        if (!raw) return {};
+        const parsed = JSON.parse(raw) as StudyDraft;
+        const validWords = Array.isArray(parsed.words)
+            ? parsed.words.filter(item => typeof item?.word === 'string' && isTargetWord(item.word) && item.word.length <= 60)
+                .slice(0, maxTargetWords)
+            : undefined;
+        return {...parsed, words: validWords};
+    } catch {
+        return {};
+    }
+}
 
 export function Study({session}: { session: Session }) {
     const connected = session.mode !== 'email' && session.mode !== null;
     const {generation} = session;
     const sample = generation.mode === 'fixture' ? generation.sample_words : null;
     const deepThinkingModel = generation.mode === 'compatible' ? generation.deep_thinking_model : null;
+    const defaultForm: 'ai' | 'import' = connected && (generation.mode === 'compatible' ||
+        (sample && session.mode === 'fixture')) ? 'ai' : 'import';
+    const draftKey = `storyvocab:study:${session.email ?? session.mode ?? 'user'}:${beijingDay()}`;
+    const [initialDraft] = useState(() => loadDraft(draftKey));
+
     const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
     const [loading, setLoading] = useState(connected);
     const [studyError, setStudyError] = useState('');
     const [filter, setFilter] = useState('focus');
     const [search, setSearch] = useState('');
-    const [words, setWords] = useState<Vocabulary[]>([]);
+    const [words, setWords] = useState<Vocabulary[]>(() => initialDraft.words ?? []);
     const [lookup, setLookup] = useState<string | null>(null);
     const [manual, setManual] = useState('');
-    const [title, setTitle] = useState('');
-    const [en, setEn] = useState('');
-    const [zh, setZh] = useState('');
-    const [level, setLevel] = useState('中级');
-    const [style, setStyle] = useState('生活故事');
+    const [title, setTitle] = useState(() => initialDraft.title ?? '');
+    const [en, setEn] = useState(() => initialDraft.en ?? '');
+    const [zh, setZh] = useState(() => initialDraft.zh ?? '');
+    const [level, setLevel] = useState(() => initialDraft.level ?? '中级');
+    const [style, setStyle] = useState(() => initialDraft.style ?? '生活故事');
     const [deepThinking, setDeepThinking] = useState(false);
-    const [form, setForm] = useState<'ai' | 'import'>(connected && (generation.mode === 'compatible' ||
-        (sample && session.mode === 'fixture')) ? 'ai' : 'import');
+    const [form, setForm] = useState<'ai' | 'import'>(() =>
+        generation.mode === 'unavailable' ? 'import' : (initialDraft.form ?? defaultForm));
     const [busy, setBusy] = useState(false);
+    const [elapsed, setElapsed] = useState(0);
+    const [notice, setNotice] = useState('');
     const [error, setError] = useState('');
     const [stats, setStats] = useState<Statistics | null>(null);
     const [statsError, setStatsError] = useState('');
+    const generateAbort = useRef<AbortController | null>(null);
+
+    useEffect(() => {
+        try {
+            sessionStorage.setItem(draftKey, JSON.stringify({words, title, en, zh, level, style, form}));
+        } catch {}
+    }, [draftKey, words, title, en, zh, level, style, form]);
+
+    useEffect(() => {
+        if (!busy || form !== 'ai') {
+            setElapsed(0);
+            return;
+        }
+        const started = Date.now();
+        const timer = window.setInterval(() => {
+            setElapsed(Math.floor((Date.now() - started) / 1000));
+        }, 1000);
+        return () => window.clearInterval(timer);
+    }, [busy, form]);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -127,11 +181,15 @@ export function Study({session}: { session: Session }) {
         event.preventDefault();
         if (!canSubmit) return;
         setError('');
+        setNotice('');
         setBusy(true);
+        const controller = new AbortController();
+        generateAbort.current = controller;
         try {
             const record = form === 'ai'
                 ? await api<StoryRecord>('/generate', {
-                    body: {words: words.map(item => item.word), level, style, deep_thinking: deepThinking}
+                    body: {words: words.map(item => item.word), level, style, deep_thinking: deepThinking},
+                    signal: controller.signal,
                 })
                 : await api<StoryRecord>('/stories/import', {
                     body: {
@@ -139,13 +197,27 @@ export function Study({session}: { session: Session }) {
                         en_paragraphs: englishParagraphs,
                         zh_paragraphs: chineseParagraphs,
                         vocabulary: words
-                    }
+                    },
+                    signal: controller.signal,
                 });
+            try {
+                sessionStorage.removeItem(draftKey);
+            } catch {}
             window.location.assign(`/stories/${record.id}`);
         } catch (error) {
-            setError(message(error));
+            if (controller.signal.aborted) {
+                setNotice('已取消本次生成，已选目标词仍保留。');
+            } else {
+                setError(message(error));
+            }
             setBusy(false);
+        } finally {
+            if (generateAbort.current === controller) generateAbort.current = null;
         }
+    }
+
+    function cancelCreate() {
+        generateAbort.current?.abort();
     }
 
     async function showStats() {
@@ -187,21 +259,30 @@ export function Study({session}: { session: Session }) {
                     <label>搜索今日词汇<input type="search" autoComplete="off" placeholder="在当前反馈筛选中按拼写搜索"
                                               value={search} onChange={event => setSearch(event.target.value)}/></label>
                     {visible.length ? <ul className="study-list">
-                        {visible.map(item => <li key={item.voc_id}>
-                            <div className="study-row">
-                                <input type="checkbox" checked={selected.has(normalizeWord(item.spelling))}
-                                       aria-label={`选择 ${item.spelling}`}
-                                       onChange={() => toggleWord(item.spelling)}/>
-                                {isTargetWord(item.spelling) ? <button type="button" className="study-word word-lookup"
-                                    onClick={() => setLookup(item.spelling)} aria-label={`查询 ${item.spelling}`}>{item.spelling}</button>
-                                    : <span className="study-word">{item.spelling}</span>}
-                                <span
-                                    className="muted small">{item.is_new ? '新学' : '复习'} · {item.is_finished ? '已完成' : '未完成'}</span>
-                                <span
-                                    className={`status ${item.first_response === 'FORGET' ? 'forget' : item.first_response === 'VAGUE' ? 'vague' : ''}`}>
-                  {item.first_response ? (Object.hasOwn(feedback, item.first_response) ? feedback[item.first_response] : '未知反馈') : '未反馈'}</span>
-                            </div>
-                        </li>)}
+                        {visible.map(item => {
+                            const validWord = isTargetWord(item.spelling) && item.spelling.length <= 60;
+                            return <li key={item.voc_id}>
+                                <div className="study-row">
+                                    <input type="checkbox"
+                                           disabled={!validWord}
+                                           checked={validWord && selected.has(normalizeWord(item.spelling))}
+                                           aria-label={validWord ? `选择 ${item.spelling}` : `${item.spelling}（仅支持单个英文词）`}
+                                           onChange={() => validWord && toggleWord(item.spelling)}/>
+                                    {validWord ? <button type="button" className="study-word word-lookup"
+                                                         onClick={() => setLookup(item.spelling)}
+                                                         aria-label={`查询 ${item.spelling}`}>{item.spelling}</button>
+                                        : <span className="study-word study-word-disabled">
+                                            <span>{item.spelling}</span>
+                                            <small className="phrase-hint">仅支持单个英文词</small>
+                                        </span>}
+                                    <span
+                                        className="muted small">{item.is_new ? '新学' : '复习'} · {item.is_finished ? '已完成' : '未完成'}</span>
+                                    <span
+                                        className={`status ${item.first_response === 'FORGET' ? 'forget' : item.first_response === 'VAGUE' ? 'vague' : ''}`}>
+                      {item.first_response ? (Object.hasOwn(feedback, item.first_response) ? feedback[item.first_response] : '未知反馈') : '未反馈'}</span>
+                                </div>
+                            </li>;
+                        })}
                     </ul> : <p className="empty">{loading ? '正在读取今日词汇…' : '当前筛选下没有匹配的词汇。'}</p>}
                     <button className="text-button" type="button" onClick={() => void showStats()}>查看近 30 天反馈
                     </button>
@@ -251,7 +332,9 @@ export function Study({session}: { session: Session }) {
                     </button>
                 </div>
                 {generation.mode === 'unavailable' &&
-                    <p className="notice">当前可通过粘贴短文来练习，AI 生成需要先配置模型。</p>}
+                    <p className="notice">{generation.paused
+                        ? '当前站点已临时暂停 AI 生成，可通过粘贴短文继续练习。'
+                        : '当前可通过粘贴短文来练习，AI 生成需要先配置模型。'}</p>}
                 <form className="form-stack" onSubmit={create}>
                     {form === 'ai' && sample && <>
                         <p className="notice">样例短文使用 {sample.join(' 和 ')}。你可以切到「粘贴短文」，用当前选词练习。</p>
@@ -317,11 +400,18 @@ export function Study({session}: { session: Session }) {
                             </div>
                         </details>}
                     </>}
+                    {notice && <p className="notice" role="status">{notice}</p>}
                     {error && <p className="error" role="alert">{error}</p>}
-                    <button className="button primary" type="submit" disabled={!canSubmit}>
-                        {busy ? (form === 'ai' && deepThinking ? 'DeepSeek Pro 正在生成…' : '正在准备…')
-                            : form === 'import' ? '导入并开始练习' : sample ? '开始样例练习' : '生成并开始练习'}
-                    </button>
+                    <div className="button-row">
+                        <button className="button primary" type="submit" disabled={!canSubmit}>
+                            {busy ? (form === 'ai'
+                                    ? `${deepThinking ? 'DeepSeek Pro 正在生成' : '正在生成短文'}${elapsed > 0 ? `（已耗时 ${elapsed}s）` : ''}…`
+                                    : '正在准备…')
+                                : form === 'import' ? '导入并开始练习' : sample ? '开始样例练习' : '生成并开始练习'}
+                        </button>
+                        {busy && form === 'ai' &&
+                            <button className="button subtle" type="button" onClick={cancelCreate}>取消生成</button>}
+                    </div>
                 </form>
             </section>
         </div>

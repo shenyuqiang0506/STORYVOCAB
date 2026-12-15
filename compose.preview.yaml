@@ -37,6 +37,10 @@ services:
       AI_BASE_URL: ${AI_BASE_URL:-}
       AI_MODEL: ${AI_MODEL:-}
       AI_API_KEY: ${AI_API_KEY:-}
+      REGISTRATION_MODE: ${REGISTRATION_MODE:-open}
+      REGISTRATION_INVITE_CODE: ${REGISTRATION_INVITE_CODE:-}
+      DAILY_USER_AI_LIMIT: ${DAILY_USER_AI_LIMIT:-20}
+      DAILY_GLOBAL_AI_LIMIT: ${DAILY_GLOBAL_AI_LIMIT:-0}
     depends_on:
       mongo:
         condition: service_healthy
