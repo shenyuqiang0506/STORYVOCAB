@@ -373,6 +373,24 @@ summary {
     min-height: 32px;
 }
 
+.import-matches {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .6rem;
+    flex-wrap: wrap;
+}
+
+.import-matches div {
+    flex: 1 1 13rem;
+    min-width: 0;
+}
+
+.import-matches p {
+    color: var(--muted);
+    margin-top: .2rem;
+}
+
 .word-lookup, .word-remove {
     border: 0;
     padding: 0;

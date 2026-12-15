@@ -1,5 +1,5 @@
-import {useEffect, useRef, useState, type FormEvent} from 'react';
-import {isTargetWord, maxTargetWords, missingWords, normalizeWord, type Vocabulary} from '../../shared/cloze.mjs';
+import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
+import {isTargetWord, maxTargetWords, missingWords, normalizeWord, wordCoverage, type Vocabulary} from '../../shared/cloze.mjs';
 import {Dictionary} from './Dictionary';
 import {
     api,
@@ -21,6 +21,18 @@ const filters = [
 const splitParagraphs = (value: string) => value.trim() ? value.trim().split(/\r?\n\s*\r?\n/) : [];
 const reviewOrder = new Map([['FORGET', 0], ['VAGUE', 1]]);
 const selectable = (word: string) => word.length <= 60 && isTargetWord(word);
+function importMatches(en: string, items: StudyItem[], recent: Set<string>) {
+    if (!en.trim() || !items.length) return [];
+    const unique = new Map<string, string>();
+    for (const {spelling, first_response} of items) {
+        if (!reviewOrder.has(first_response ?? '') || !selectable(spelling)) continue;
+        const key = normalizeWord(spelling);
+        if (!recent.has(key) && !unique.has(key)) unique.set(key, spelling);
+    }
+    const vocabulary = Array.from(unique.values(), word => ({word}));
+    const {found} = wordCoverage([{en}], vocabulary);
+    return vocabulary.filter((_, index) => found[index].size).map(item => item.word);
+}
 const beijingDay = () => new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'
 }).format(new Date());
@@ -166,8 +178,9 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
         return () => controller.abort();
     }, [connected]);
 
-    const items = (snapshot?.items ?? []).slice().sort((a, b) => (reviewOrder.get(a.first_response ?? '') ?? 2) -
-        (reviewOrder.get(b.first_response ?? '') ?? 2) || a.order - b.order);
+    const items = useMemo(() => (snapshot?.items ?? []).slice().sort((a, b) =>
+        (reviewOrder.get(a.first_response ?? '') ?? 2) - (reviewOrder.get(b.first_response ?? '') ?? 2) ||
+        a.order - b.order), [snapshot]);
     const query = normalizeWord(search);
     const visible = items.filter(item => {
         const matchesFeedback = filter === 'all' || item.first_response === filter ||
@@ -175,7 +188,11 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
         return matchesFeedback && normalizeWord(item.spelling).includes(query);
     });
     const selected = new Set(words.map(({word}) => normalizeWord(word)));
-    const recent = new Set(snapshot?.recent_words);
+    const recent = useMemo(() => new Set(snapshot?.recent_words), [snapshot]);
+    const matches = useMemo(() => form === 'import' ? importMatches(en, items, skipRecent ? recent : new Set()) : [],
+        [form, en, items, skipRecent, recent]);
+    const suggestions = matches.filter(word => !selected.has(normalizeWord(word)));
+    const additions = suggestions.slice(0, maxTargetWords - words.length);
     const candidates = visible.filter(item => reviewOrder.has(item.first_response ?? '') &&
         selectable(item.spelling) && !(skipRecent && recent.has(normalizeWord(item.spelling))));
     const onlySampleWords = sample !== null && [...selected].every(word => sample.includes(word));
@@ -519,6 +536,15 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
                                                  onChange={event => setEn(event.target.value)}
                                                  aria-describedby="import-coverage"
                                                  placeholder="用空行分隔段落。原文需包含所有目标词。"/></label>
+                        {suggestions.length > 0 && <div className="notice import-matches">
+                            <div>
+                                <strong>文中还有 {suggestions.length} 个今日忘记或模糊的词</strong>
+                                <p lang="en">{suggestions.slice(0, 6).join(' · ')}{suggestions.length > 6 && ' …'}</p>
+                            </div>
+                            {additions.length > 0 ? <button type="button" className="button subtle" disabled={busy}
+                                onClick={() => addWords(additions)}>选入 {additions.length} 个词</button>
+                                : <span>已选满 {maxTargetWords} 个词</span>}
+                        </div>}
                         <p id="import-coverage"
                            className={missing.length && englishParagraphs.length ? 'notice' : 'muted small'}
                            role="status">

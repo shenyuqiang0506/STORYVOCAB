@@ -5,6 +5,32 @@ import {api, formatTime, message, type Practice as Result, type Session, type St
 
 const modes = [['reading', '精读'], ['cloze', '做题']] as const;
 type Mode = typeof modes[number][0];
+type Answers = Record<number, string>;
+
+function loadAnswers(key: string, count: number) {
+    try {
+        const draft = JSON.parse(sessionStorage.getItem(key) ?? 'null');
+        if (!draft?.answers || typeof draft.answers !== 'object' || Array.isArray(draft.answers)) return;
+        const answers: Answers = {};
+        for (const [group, value] of Object.entries(draft.answers)) {
+            if (!/^[1-9]\d*$/.test(group) || Number(group) > count || typeof value !== 'string' || value.length > 120) return;
+            answers[Number(group)] = value;
+        }
+        const attempt = typeof draft.attempt === 'string' && /^[a-z0-9-]{8,80}$/i.test(draft.attempt)
+            ? draft.attempt : null;
+        if (attempt || Object.values(answers).some(Boolean)) return {answers, attempt};
+    } catch {}
+}
+
+function storeAnswers(key: string, answers: Answers, attempt: string | null = null) {
+    try {
+        if (attempt || Object.values(answers).some(Boolean)) {
+            sessionStorage.setItem(key, JSON.stringify({answers, attempt}));
+        } else {
+            sessionStorage.removeItem(key);
+        }
+    } catch {}
+}
 
 function Translation({text, error, load}: { text?: string; error?: string; load: () => void }) {
     const [revealed, setRevealed] = useState(false);
@@ -38,7 +64,9 @@ export function Practice({id, session}: { id: string; session: Session }) {
     const [record, setRecord] = useState<StoryRecord | null>(null);
     const [past, setPast] = useState<Result[]>([]);
     const [mode, setMode] = useState<Mode>('reading');
-    const [answers, setAnswers] = useState<Record<number, string>>({});
+    const draftKey = `storyvocab:practice:${session.email ?? session.mode}:${id}`;
+    const [answers, setAnswers] = useState<Answers>({});
+    const [restored, setRestored] = useState(false);
     const [score, setScore] = useState<Result | null>(null);
     const [hints, setHints] = useState(false);
     const [reveal, setReveal] = useState(false);
@@ -62,7 +90,17 @@ export function Practice({id, session}: { id: string; session: Session }) {
     useEffect(() => {
         const controller = new AbortController();
         const {signal} = controller;
-        void api<StoryRecord>(`/generations/${id}`, {signal}).then(setRecord).catch(error => {
+        void api<StoryRecord>(`/generations/${id}`, {signal}).then(record => {
+            if (signal.aborted) return;
+            const draft = loadAnswers(draftKey, record.story.vocabulary.length);
+            if (draft) {
+                setAnswers(draft.answers);
+                attempt.current = draft.attempt;
+                setMode('cloze');
+                setRestored(true);
+            }
+            setRecord(record);
+        }).catch(error => {
             if (!signal.aborted) setError(message(error));
         });
         void api<{
@@ -70,7 +108,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
         }>(`/generations/${id}/practice`, {signal}).then(({items}) => setPast(items)).catch(() => {
         });
         return () => controller.abort();
-    }, [id]);
+    }, [id, draftKey]);
 
     async function translate(index: number) {
         if (translating.current.has(index)) return;
@@ -102,6 +140,8 @@ export function Practice({id, session}: { id: string; session: Session }) {
         if (submitting.current || mode !== 'cloze' || reveal) return;
         submitting.current = true;
         attempt.current ??= crypto.randomUUID();
+        storeAnswers(draftKey, answers, attempt.current);
+        setRestored(false);
         setBusy(true);
         setError('');
         try {
@@ -111,6 +151,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
                     answers
                 }
             });
+            storeAnswers(draftKey, {});
             setScore(saved);
             setPast(previous => [saved, ...previous.filter(item => item.attempt_id !== saved.attempt_id)]);
         } catch (error) {
@@ -122,7 +163,10 @@ export function Practice({id, session}: { id: string; session: Session }) {
     }
 
     function update(group: number, value: string) {
-        setAnswers(previous => ({...previous, [group]: value}));
+        const next = {...answers, [group]: value};
+        storeAnswers(draftKey, next);
+        setAnswers(next);
+        setRestored(false);
         setScore(null);
         attempt.current = null;
     }
@@ -134,7 +178,9 @@ export function Practice({id, session}: { id: string; session: Session }) {
                 if (item.correct) kept[item.group_id] = item.answer;
             }
         }
+        storeAnswers(draftKey, kept);
         setAnswers(kept);
+        setRestored(false);
         setScore(null);
         setReveal(false);
         setError('');
@@ -191,6 +237,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
                                 onClick={() => setMode(key)}>{label}</button>)}</div>
                 </header>
                 <form onSubmit={check}>
+                    {filling && restored && <p className="muted small" role="status">已恢复上次作答，可以继续填写。</p>}
                     {filling && story.vocabulary.some(item => item.forms?.length) &&
                         <p className="muted small">同一编号只需填一次，可填目标词原形或文中对应的词形。</p>}
                     <div key={mode} ref={reading} className="reading-text" role="region" aria-label="短文正文" tabIndex={0}>
