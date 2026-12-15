@@ -198,18 +198,28 @@ const modes = [['reading', '精读'], ['cloze', '做题']] as const;
 type Mode = typeof modes[number][0];
 
 function Translation({text, error, load}: {text?: string; error?: string; load: () => void}) {
-    return <details className="translation-mask" onToggle={event => {
-        if (event.currentTarget.open && !text && !error) load();
-    }}>
-        <summary>
-            <span>点击查看翻译</span>
-            <span>收起翻译</span>
-        </summary>
-        {text ? <p className="translation">{text}</p> : error ? <div className="translation">
-            <p role="alert">{error}</p>
-            <button className="text-button" type="button" onClick={load}>重试翻译</button>
-        </div> : <p className="translation" role="status">正在补齐本段的逐句译文…</p>}
-    </details>;
+    const [revealed, setRevealed] = useState(false);
+
+    function toggle() {
+        setRevealed(!revealed);
+        if (!revealed && !text && !error) load();
+    }
+
+    return <>
+        <button type="button" className="translation translation-mask" onClick={toggle}
+                aria-expanded={revealed} aria-label={revealed ? undefined : '查看翻译'}
+                title={revealed ? '隐藏翻译' : '查看翻译'}>
+            <span aria-hidden={!revealed} role={text ? undefined : error ? 'alert' : 'status'}>
+                {text || error || '正在补齐本段的逐句译文…'}
+            </span>
+            {!revealed && <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"
+                               fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                <path d="M3 3l18 18M9 5.5c5-1.6 10 1 13 6.5a17 17 0 0 1-3 4M6 7C4.4 8.2 3 10 2 12c4 7 10 9 16 5M10 10a3 3 0 0 0 4 4"/>
+            </svg>}
+        </button>
+        {revealed && !text && error &&
+            <button className="text-button" type="button" onClick={load}>重试翻译</button>}
+    </>;
 }
 
 export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowseCards: boolean; canWrite: boolean }) {
@@ -380,14 +390,14 @@ export function Practice({id, canBrowseCards, canWrite}: { id: string; canBrowse
                                     <p className="english" lang="en">{renderWords(line.segments)}</p>
                                     <Translation text={line.zh} error={translationErrors[index]} load={() => void translate(index)}/>
                                 </div>)}
-                                {translationErrors[index] && story.paragraphs[index].zh && <details className="translation-mask">
+                                {translationErrors[index] && story.paragraphs[index].zh && <details className="translation-details">
                                     <summary>查看原有段落译文</summary>
                                     <p className="translation">{story.paragraphs[index].zh}</p>
                                 </details>}
                             </> : <p className="english" lang="en">{renderWords(segments)}</p>}
                         </section>)}
                         {mode === 'reading' && story.extra_zh && story.extra_zh.length > 0 &&
-                            <details className="translation-mask">
+                            <details className="translation-details">
                                 <summary>其余译文</summary>
                                 {story.extra_zh.map((paragraph, index) => <p className="translation" key={index}>{paragraph}</p>)}
                             </details>}
