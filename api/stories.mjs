@@ -326,9 +326,14 @@ function storyId(id) {
 
 const attemptKey = (userId, generationId, attemptId) => hash(JSON.stringify([userId, generationId, attemptId]));
 
-export async function ownStory(db, userId, id) {
+async function storedStory(db, userId, id) {
     const result = await db.collection('generations').findOne({_id: storyId(id), user_id: userId});
     if (!result) throw new HttpError(404, 'story_not_found', '找不到这篇短文。');
+    return result;
+}
+
+export async function ownStory(db, userId, id) {
+    const result = await storedStory(db, userId, id);
     if (result.source === 'ai') {
         const {story} = result;
         return {...result, story: {...story, paragraphs: story.paragraphs.map(plainModelParagraph)}};
@@ -406,13 +411,13 @@ export function registerStories(app, db, authorize, {request = fetch, deadline =
                     }
                 }
                 checkGeneration(signal);
-                return withQuota(db, user_id, 'generation', async reserve => {
+                return withQuota(db, user_id, 'generation', async (reserve, receipt) => {
                     const story = await generateStory(req.body, request, reserve, {db, signal});
                     checkGeneration(signal);
                     // This is the commit point. A late cancel must not undo a saved result.
                     current.saving = true;
                     return save(req.session, 'ai', {
-                        ...story, usage_accounted: true,
+                        ...story, usage_accounted: true, quota_receipts: [receipt],
                         ...(key && {request_key: key, request_hash: fingerprint})
                     });
                 });
@@ -454,23 +459,25 @@ export function registerStories(app, db, authorize, {request = fetch, deadline =
     app.post('/api/generations/:id/paragraphs/:index/translate', authorize, async (req, res) => {
         const index = Number(req.params.index);
         const {user_id} = req.session;
-        const {_id, story} = await ownStory(db, user_id, req.params.id);
-        const paragraph = Number.isInteger(index) && index >= 0 ? story.paragraphs[index] : undefined;
-        if (!paragraph) throw new HttpError(404, 'paragraph_not_found', '找不到这一段英文。');
+        const {_id, story, source} = await storedStory(db, user_id, req.params.id);
+        const raw = Number.isInteger(index) && index >= 0 ? story.paragraphs[index] : undefined;
+        if (!raw) throw new HttpError(404, 'paragraph_not_found', '找不到这一段英文。');
+        // Match the original database value when writing, even if rendering strips Markdown.
+        const paragraph = source === 'ai' ? plainModelParagraph(raw) : raw;
         const existing = readingSentences(paragraph);
         if (existing.every(({zh}) => zh)) return res.json({sentences: existing});
 
         const key = `${_id}:${index}`;
         let task = translations.get(key);
         if (!task) {
-            task = modelTask((current, signal) => withQuota(db, user_id, 'translation', async reserve => {
+            task = modelTask((current, signal) => withQuota(db, user_id, 'translation', async (reserve, receipt) => {
                 const sentences = await translateReadingParagraph(paragraph, reserve, request, {db, signal});
                 checkGeneration(signal);
                 current.saving = true;
                 const field = `story.paragraphs.${index}.sentences`;
                 const updated = await stories.updateOne({
-                    _id, user_id, [field]: paragraph.sentences ?? null
-                }, {$set: {[field]: sentences}});
+                    _id, user_id, [`story.paragraphs.${index}`]: raw
+                }, {$set: {[field]: sentences}, $push: {quota_receipts: receipt}});
                 if (!updated.matchedCount) {
                     throw new HttpError(409, 'paragraph_changed', '段落已更新或删除，请刷新后查看译文。');
                 }

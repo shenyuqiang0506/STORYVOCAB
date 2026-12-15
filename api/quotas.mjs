@@ -6,6 +6,8 @@ import {studyDate} from './study.mjs';
 
 const day = 86_400_000;
 const retryWindow = 5 * 60_000;
+const reservationLifetime = 180_000;
+const activeReservations = new Set();
 const paused = () => new HttpError(503, 'ai_paused', '当前站点已临时暂停 AI 服务，仍可粘贴短文导入并继续练习。');
 
 export function quotaBucketId(userId, action, bucket) {
@@ -23,8 +25,38 @@ export async function resetUserDailyQuota(db, userId, action = 'generation', now
     await db.collection('daily_quotas').deleteOne({_id: quotaBucketId(userId, action, bucket)});
 }
 
+function settleBucket(quotas, _id, id, success) {
+    const field = 'pending.' + id;
+    return quotas.updateOne({_id, [field]: {$exists: true}}, {
+        $unset: {[field]: ''}, ...(!success && {$inc: {used: -1}})
+    });
+}
+
+async function hasReceipt(db, id) {
+    return Boolean(await db.collection('generations').findOne({quota_receipts: id}, {projection: {_id: 1}}));
+}
+
+// A receipt is written atomically with the story or translation. If the process
+// stopped between that write and settlement, keep the charge on both buckets.
+export async function recoverDailyQuotas(db, now = new Date()) {
+    const quotas = db.collection('daily_quotas');
+    const unresolved = new Map();
+    for await (const {_id, pending} of quotas.find({pending: {$gt: {}}}, {projection: {pending: 1}})) {
+        for (const [id, until] of Object.entries(pending)) {
+            // Older reservations only stored true and had no receipt.
+            if (activeReservations.has(id) || (until !== true && !(until instanceof Date && until <= now))) continue;
+            if (!unresolved.has(id)) unresolved.set(id, []);
+            unresolved.get(id).push(_id);
+        }
+    }
+    for (const [id, buckets] of unresolved) {
+        const saved = await hasReceipt(db, id);
+        for (const bucket of buckets) await settleBucket(quotas, bucket, id, saved);
+    }
+}
+
 // Only the owner of a reservation can settle it, even after a quota reset or midnight.
-export async function reserveDailyQuota(db, userId, action, now = new Date()) {
+export async function reserveDailyQuota(db, userId, action, now = new Date(), id = randomUUID()) {
     const bucket = studyDate(now);
     const expiresAt = new Date(Date.parse(bucket + 'T16:00:00Z') + day);
     const quotas = db.collection('daily_quotas');
@@ -40,12 +72,12 @@ export async function reserveDailyQuota(db, userId, action, now = new Date()) {
         }
     }
 
-    const ticket = 'pending.' + randomUUID();
+    const until = new Date(now.getTime() + reservationLifetime);
     const held = [];
     async function reserve(_id, max, error) {
         if (max <= 0) throw error;
         const filter = {_id, used: {$lt: max}};
-        const update = {$inc: {used: 1}, $set: {[ticket]: true}, $setOnInsert: {expires_at: expiresAt}};
+        const update = {$inc: {used: 1}, $set: {['pending.' + id]: until}, $setOnInsert: {expires_at: expiresAt}};
         try {
             await quotas.updateOne(filter, update, {upsert: true});
         } catch (e) {
@@ -62,9 +94,7 @@ export async function reserveDailyQuota(db, userId, action, now = new Date()) {
         throw new HttpError(429, 'ai_retry_limit', '短时间内失败或取消的 AI 请求过多，请 5 分钟后再试。');
     }
     async function settle(success, attempted) {
-        const [user] = await Promise.all(held.map(_id => quotas.updateOne({_id, [ticket]: true}, {
-            $unset: {[ticket]: ''}, ...(!success && {$inc: {used: -1}})
-        })));
+        const [user] = await Promise.all(held.map(_id => settleBucket(quotas, _id, id, success)));
         if (!success && attempted && user?.modifiedCount) {
             await quotas.updateOne({_id: rateId}, {
                 $inc: {used: 1}, $setOnInsert: {expires_at: new Date((window + 1) * retryWindow)}
@@ -89,16 +119,22 @@ export async function reserveDailyQuota(db, userId, action, now = new Date()) {
 }
 
 export async function withQuota(db, userId, action, work) {
+    const id = randomUUID();
     let ticket;
     const reserve = async () => {
-        ticket = await reserveDailyQuota(db, userId, action);
+        ticket = await reserveDailyQuota(db, userId, action, new Date(), id);
     };
     let result;
+    activeReservations.add(id);
     try {
-        result = await work(reserve);
+        result = await work(reserve, id);
     } catch (error) {
-        await ticket?.release(error.code !== 'global_quota_reached' && error.code !== 'ai_paused');
+        // A write can have succeeded even if its acknowledgement was lost.
+        if (ticket && await hasReceipt(db, id)) await ticket.commit();
+        else await ticket?.release(error.code !== 'global_quota_reached' && error.code !== 'ai_paused');
         throw error;
+    } finally {
+        activeReservations.delete(id);
     }
     // A saved result must never be refunded because of a cleanup or response error.
     await ticket?.commit();

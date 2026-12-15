@@ -6,8 +6,12 @@ import {setTimeout as delay} from 'node:timers/promises';
 import express from 'express';
 import {MongoClient} from 'mongodb';
 import {createIndexes} from '../api/database.mjs';
-import {getUserDailyQuotaUsed, reserveDailyQuota, reserveModelTokens, resetUserDailyQuota} from '../api/quotas.mjs';
+import {
+    getUserDailyQuotaUsed, quotaBucketId, recoverDailyQuotas, reserveDailyQuota, reserveModelTokens,
+    resetUserDailyQuota, withQuota
+} from '../api/quotas.mjs';
 import {registerStories} from '../api/stories.mjs';
+import {studyDate} from '../api/study.mjs';
 
 const uri = process.env.TEST_MONGODB_URI;
 const options = {skip: !uri, timeout: 15_000};
@@ -112,6 +116,70 @@ test('translation failure refunds its own quota, success is cached and both call
     assert.equal(await used('alice', 'translation'), 1);
     assert.equal(await used(), 0);
     assert.equal(await tokens(), 40);
+});
+
+test('legacy bold text can be translated once, but concurrent paragraph edits are protected', options, async t => {
+    let calls = 0;
+    const {post, used, stories} = await setup(t, async (_url, options) => {
+        assert.ok(!JSON.parse(options.body).messages[1].content.includes('**'));
+        if (++calls === 2) await stories.updateOne({title: 'edited'}, {$set: {'story.paragraphs.0.en': 'Changed.'}});
+        return reply(30, {translations: [{index: 0, zh: '**艺术**。'}, {index: 1, zh: '我记得。'}]});
+    });
+    async function insert(title) {
+        const pair = {en: 'I love **art**. I recall.', zh: '我爱艺术，我记得。'};
+        const {insertedId} = await stories.insertOne({source: 'ai', user_id: 'alice', title,
+            story: {paragraphs: [{...pair, sentences: [pair]}]}});
+        return 'generations/' + insertedId + '/paragraphs/0/translate';
+    }
+    const path = await insert('legacy');
+    const translated = await post(path, {}, 200);
+    assert.deepEqual(translated.sentences[0], {en: 'I love art.', zh: '艺术。'});
+    assert.deepEqual(await post(path, {}, 200), translated);
+    assert.equal(calls, 1);
+    assert.equal((await stories.findOne({title: 'legacy'})).quota_receipts.length, 1);
+    assert.equal((await post(await insert('edited'), {}, 409)).code, 'paragraph_changed');
+    assert.equal(await used('alice', 'translation'), 1);
+});
+
+test('recovery refunds only abandoned holds and preserves saved work, including partial settlements', options, async t => {
+    const {db, stories, used, post} = await setup(t, async () => reply(10));
+    await post('generate', body(), 201);
+    const {quota_receipts: [saved]} = await stories.findOne({});
+    const now = new Date();
+    const quotas = db.collection('daily_quotas');
+    // Recreate a crash after writing the story and settling only the site counter.
+    const userBucket = quotaBucketId('alice', 'generation', studyDate(now));
+    await quotas.updateOne({_id: userBucket}, {$set: {['pending.' + saved]: now}});
+    await reserveDailyQuota(db, 'alice', 'generation', now);
+    await reserveDailyQuota(db, 'alice', 'translation', now);
+    const legacy = randomUUID();
+    await quotas.insertOne({_id: 'legacy', used: 2, pending: {[legacy]: true}});
+    await recoverDailyQuotas(db, now);
+    assert.equal((await quotas.findOne({_id: userBucket})).pending[saved], undefined);
+    assert.equal((await quotas.findOne({_id: 'legacy'})).used, 1);
+    assert.equal(await used(), 2);
+    assert.equal(await used('__site_global__'), 2);
+    assert.equal(await used('alice', 'translation'), 1);
+    const later = new Date(+now + 181_000);
+    await Promise.all([recoverDailyQuotas(db, later), recoverDailyQuotas(db, later)]);
+    assert.equal(await used(), 1);
+    assert.equal(await used('__site_global__'), 1);
+    assert.equal(await used('alice', 'translation'), 0);
+    assert.equal(await quotas.countDocuments({pending: {$gt: {}}}), 0);
+});
+
+test('active work is protected during recovery and a lost write acknowledgement still counts once', options, async t => {
+    const {db, used, stories} = await setup(t, () => assert.fail('unexpected model request'));
+    await assert.rejects(withQuota(db, 'alice', 'translation', async (reserve, receipt) => {
+        await reserve();
+        await recoverDailyQuotas(db, new Date(Date.now() + 300_000));
+        assert.equal(await used('alice', 'translation'), 1);
+        await stories.insertOne({quota_receipts: [receipt]});
+        throw new Error('lost acknowledgement');
+    }), /lost acknowledgement/);
+    await recoverDailyQuotas(db, new Date(Date.now() + 300_000));
+    assert.equal(await used('alice', 'translation'), 1);
+    assert.equal(await db.collection('daily_quotas').countDocuments({pending: {$gt: {}}}), 0);
 });
 
 for (const reason of ['cancel', 'disconnect', 'deadline']) {

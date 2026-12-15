@@ -25,6 +25,7 @@ export function createIndexes(db) {
         db.collection('daily_quotas').createIndex({usage_day: 1}, {sparse: true}),
         db.collection('generations').createIndex({user_id: 1, created_at: -1, _id: -1}),
         db.collection('generations').createIndex({created_at: -1}),
+        db.collection('generations').createIndex({quota_receipts: 1}, {sparse: true}),
         db.collection('generations').createIndex({request_key: 1}, {
             unique: true, partialFilterExpression: {request_key: {$type: 'string'}}
         }),

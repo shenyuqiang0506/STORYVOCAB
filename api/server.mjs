@@ -6,11 +6,21 @@ import {connectDatabase, createIndexes} from './database.mjs';
 import {findWord} from './dictionary.mjs';
 import {HttpError, badInput} from './errors.mjs';
 import {configureMaimemo} from './maimemo.mjs';
+import {recoverDailyQuotas} from './quotas.mjs';
 import {registerStories} from './stories.mjs';
 import {createStudyService} from './study.mjs';
 
 const {client, db} = await connectDatabase();
 await createIndexes(db);
+async function reconcileQuotas() {
+    try {
+        await recoverDailyQuotas(db);
+    } catch (error) {
+        console.error('Request failed:', 'quota_recovery', error.name);
+    }
+}
+await reconcileQuotas();
+const recovery = setInterval(reconcileQuotas, 60_000).unref();
 configureMaimemo(db);
 const app = express();
 const study = createStudyService(db);
@@ -80,5 +90,8 @@ app.use((error, _req, res, _next) => {
 
 const server = app.listen(3000, '0.0.0.0', () => console.log('StoryVocab API listening on :3000'));
 for (const signal of ['SIGINT', 'SIGTERM']) {
-    process.once(signal, () => server.close(() => client.close()));
+    process.once(signal, () => {
+        clearInterval(recovery);
+        server.close(() => client.close());
+    });
 }
