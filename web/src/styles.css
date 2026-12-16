@@ -345,7 +345,7 @@ input:not([type='checkbox']), textarea, select {
 }
 
 @media (forced-colors: none) {
-    .field-grid select {
+    .field-grid select, .papers select {
         appearance: none;
         padding-inline: .75rem 2.25rem;
         background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3 5.5 5 5 5-5' fill='none' stroke='%2353665d' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");

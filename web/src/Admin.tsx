@@ -1,6 +1,7 @@
 import {Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent} from 'react';
 import {api, ApiError, message} from './api';
 import './admin.css';
+import {AdminPapers} from './AdminPapers';
 
 const accountTypes: Record<string, string> = {
     guest: '旧访客',
@@ -22,6 +23,12 @@ const registrationLabels: Record<string, string> = {
     closed: '关闭注册',
 };
 const auditLabels: Record<string, string> = {
+    'paper.create': '新建试卷',
+    'paper.save': '修改试卷',
+    'paper.review': '校对试卷',
+    'paper.archive': '归档试卷',
+    'paper.reopen': '恢复试卷草稿',
+    'paper.delete': '删除试卷草稿',
     'admin.enroll': '绑定验证器并登录',
     'admin.login': '管理员动态码登录',
     'admin.logout': '管理员退出登录',
@@ -43,7 +50,7 @@ const clockFormat = new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai',
 const number = new Intl.NumberFormat('zh-CN');
 const chartColors = ['#216955', '#77b5a1', '#e3b768', '#64829c', '#aa8880', '#a5b685'];
 
-type AdminTab = 'overview' | 'users' | 'settings' | 'system';
+type AdminTab = 'overview' | 'users' | 'papers' | 'settings' | 'system';
 type AdminSession = { enabled: boolean; enrolled: boolean; authenticated: boolean };
 
 type TokenBucket = { prompt_tokens: number; completion_tokens: number; total_tokens: number };
@@ -1486,6 +1493,7 @@ function Login({enrolled, onLogin}: { enrolled: boolean; onLogin: () => void }) 
 const tabs: Array<[AdminTab, string]> = [
     ['overview', '数据概览'],
     ['users', '用户管理'],
+    ['papers', '题库管理'],
     ['settings', '站点设置'],
     ['system', '系统与安全'],
 ];
@@ -1494,7 +1502,7 @@ export function Admin() {
     const [session, setSession] = useState<AdminSession | null>(null);
     const [tab, setTab] = useState<AdminTab>(() => {
         const raw = new URLSearchParams(window.location.search).get('tab');
-        return raw === 'users' || raw === 'settings' || raw === 'system' ? raw : 'overview';
+        return tabs.find(([key]) => key === raw)?.[0] ?? 'overview';
     });
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -1549,6 +1557,7 @@ export function Admin() {
             {error && <p className="error" role="alert">{error}</p>}
             {tab === 'overview' && <OverviewTab/>}
             {tab === 'users' && <UsersTab/>}
+            {tab === 'papers' && <AdminPapers/>}
             {tab === 'settings' && <SettingsTab/>}
             {tab === 'system' && <SystemTab/>}
         </main> : <main className="admin-auth">
