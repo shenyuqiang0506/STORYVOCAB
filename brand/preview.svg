@@ -1,0 +1,254 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1240">
+<rect width="1240" height="1240" fill="#f6f3ea"/>
+<g transform="translate(0 190)">
+<text x="80" y="86" font-family="PingFang SC, Helvetica Neue, sans-serif" font-size="34" font-weight="600" fill="#1c4535">词境 StoryVocab · 图标方案</text>
+<text x="80" y="124" font-family="PingFang SC, Helvetica Neue, sans-serif" font-size="18" fill="#6c7d72">同色系：墨绿 #1C4535 / 米白 #FAF6EA / 暖金 #DFA64F</text>
+
+<g transform="translate(96 170)"><g transform="scale(0.703)">
+  <title id="tA">词境 StoryVocab · 高亮词页</title>
+  <defs>
+    <linearGradient id="bgA" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2b6049"/>
+      <stop offset="1" stop-color="#1c4535"/>
+    </linearGradient>
+    <linearGradient id="goldA" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0" stop-color="#f3ca85"/>
+      <stop offset="1" stop-color="#dfa64f"/>
+    </linearGradient>
+    <filter id="shA" x="-30%" y="-30%" width="160%" height="180%">
+      <feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#08210f" flood-opacity="0.42"/>
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bgA)"/>
+
+  <!-- 纸页 -->
+  <rect x="118" y="82" width="276" height="348" rx="32" fill="#faf6ea" filter="url(#shA)"/>
+
+  <!-- 标题 -->
+  <rect x="160" y="152" width="96" height="24" rx="12" fill="#2a5a45"/>
+  <!-- 正文 -->
+  <rect x="160" y="206" width="192" height="18" rx="9" fill="#b6c8ba"/>
+  <rect x="160" y="265" width="56" height="16" rx="8" fill="#b6c8ba"/>
+  <!-- 目标词：荧光笔高亮 -->
+  <rect x="232" y="255" width="116" height="38" rx="3" fill="#f5dda6" transform="rotate(-2.5 289 275)"/>
+  <rect x="246" y="266" width="88" height="16" rx="2" fill="#25543f" transform="rotate(-2.5 289 274)"/>
+  <!-- 正文 -->
+  <rect x="160" y="328" width="150" height="18" rx="9" fill="#b6c8ba"/>
+  <rect x="160" y="372" width="192" height="18" rx="9" fill="#b6c8ba"/>
+
+  <!-- 书签 -->
+  <path d="M300 82h40v82l-20-16-20 16z" fill="url(#goldA)"/>
+</g></g>
+<text x="96" y="600" font-family="PingFang SC, Helvetica Neue, sans-serif" font-size="26" font-weight="600" fill="#1c4535">方案 A · 高亮词页（推荐）</text>
+<text x="96" y="632" font-family="PingFang SC, Helvetica Neue, sans-serif" font-size="17" fill="#5c6b61">文章 + 被荧光笔划中的目标词 + 书签＝读、标、记</text>
+<g transform="translate(96 660) scale(0.125)">
+  <title id="tA">词境 StoryVocab · 高亮词页</title>
+  <defs>
+    <linearGradient id="bgA" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2b6049"/>
+      <stop offset="1" stop-color="#1c4535"/>
+    </linearGradient>
+    <linearGradient id="goldA" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0" stop-color="#f3ca85"/>
+      <stop offset="1" stop-color="#dfa64f"/>
+    </linearGradient>
+    <filter id="shA" x="-30%" y="-30%" width="160%" height="180%">
+      <feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#08210f" flood-opacity="0.42"/>
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bgA)"/>
+
+  <!-- 纸页 -->
+  <rect x="118" y="82" width="276" height="348" rx="32" fill="#faf6ea" filter="url(#shA)"/>
+
+  <!-- 标题 -->
+  <rect x="160" y="152" width="96" height="24" rx="12" fill="#2a5a45"/>
+  <!-- 正文 -->
+  <rect x="160" y="206" width="192" height="18" rx="9" fill="#b6c8ba"/>
+  <rect x="160" y="265" width="56" height="16" rx="8" fill="#b6c8ba"/>
+  <!-- 目标词：荧光笔高亮 -->
+  <rect x="232" y="255" width="116" height="38" rx="3" fill="#f5dda6" transform="rotate(-2.5 289 275)"/>
+  <rect x="246" y="266" width="88" height="16" rx="2" fill="#25543f" transform="rotate(-2.5 289 274)"/>
+  <!-- 正文 -->
+  <rect x="160" y="328" width="150" height="18" rx="9" fill="#b6c8ba"/>
+  <rect x="160" y="372" width="192" height="18" rx="9" fill="#b6c8ba"/>
+
+  <!-- 书签 -->
+  <path d="M300 82h40v82l-20-16-20 16z" fill="url(#goldA)"/>
+</g>
+<g transform="translate(180 660) scale(0.0625)">
+  <title id="tA">词境 StoryVocab · 高亮词页</title>
+  <defs>
+    <linearGradient id="bgA" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2b6049"/>
+      <stop offset="1" stop-color="#1c4535"/>
+    </linearGradient>
+    <linearGradient id="goldA" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0" stop-color="#f3ca85"/>
+      <stop offset="1" stop-color="#dfa64f"/>
+    </linearGradient>
+    <filter id="shA" x="-30%" y="-30%" width="160%" height="180%">
+      <feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#08210f" flood-opacity="0.42"/>
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bgA)"/>
+
+  <!-- 纸页 -->
+  <rect x="118" y="82" width="276" height="348" rx="32" fill="#faf6ea" filter="url(#shA)"/>
+
+  <!-- 标题 -->
+  <rect x="160" y="152" width="96" height="24" rx="12" fill="#2a5a45"/>
+  <!-- 正文 -->
+  <rect x="160" y="206" width="192" height="18" rx="9" fill="#b6c8ba"/>
+  <rect x="160" y="265" width="56" height="16" rx="8" fill="#b6c8ba"/>
+  <!-- 目标词：荧光笔高亮 -->
+  <rect x="232" y="255" width="116" height="38" rx="3" fill="#f5dda6" transform="rotate(-2.5 289 275)"/>
+  <rect x="246" y="266" width="88" height="16" rx="2" fill="#25543f" transform="rotate(-2.5 289 274)"/>
+  <!-- 正文 -->
+  <rect x="160" y="328" width="150" height="18" rx="9" fill="#b6c8ba"/>
+  <rect x="160" y="372" width="192" height="18" rx="9" fill="#b6c8ba"/>
+
+  <!-- 书签 -->
+  <path d="M300 82h40v82l-20-16-20 16z" fill="url(#goldA)"/>
+</g>
+<g transform="translate(240 660) scale(0.03125)">
+  <title id="tA">词境 StoryVocab · 高亮词页</title>
+  <defs>
+    <linearGradient id="bgA" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2b6049"/>
+      <stop offset="1" stop-color="#1c4535"/>
+    </linearGradient>
+    <linearGradient id="goldA" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0" stop-color="#f3ca85"/>
+      <stop offset="1" stop-color="#dfa64f"/>
+    </linearGradient>
+    <filter id="shA" x="-30%" y="-30%" width="160%" height="180%">
+      <feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#08210f" flood-opacity="0.42"/>
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bgA)"/>
+
+  <!-- 纸页 -->
+  <rect x="118" y="82" width="276" height="348" rx="32" fill="#faf6ea" filter="url(#shA)"/>
+
+  <!-- 标题 -->
+  <rect x="160" y="152" width="96" height="24" rx="12" fill="#2a5a45"/>
+  <!-- 正文 -->
+  <rect x="160" y="206" width="192" height="18" rx="9" fill="#b6c8ba"/>
+  <rect x="160" y="265" width="56" height="16" rx="8" fill="#b6c8ba"/>
+  <!-- 目标词：荧光笔高亮 -->
+  <rect x="232" y="255" width="116" height="38" rx="3" fill="#f5dda6" transform="rotate(-2.5 289 275)"/>
+  <rect x="246" y="266" width="88" height="16" rx="2" fill="#25543f" transform="rotate(-2.5 289 274)"/>
+  <!-- 正文 -->
+  <rect x="160" y="328" width="150" height="18" rx="9" fill="#b6c8ba"/>
+  <rect x="160" y="372" width="192" height="18" rx="9" fill="#b6c8ba"/>
+
+  <!-- 书签 -->
+  <path d="M300 82h40v82l-20-16-20 16z" fill="url(#goldA)"/>
+</g>
+
+<g transform="translate(700 170)"><g transform="scale(0.703)">
+  <title id="tB">词境 StoryVocab</title>
+  <defs>
+    <linearGradient id="bgB" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2b6049"/>
+      <stop offset="1" stop-color="#1c4535"/>
+    </linearGradient>
+    <linearGradient id="bandB" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f0c079"/>
+      <stop offset="1" stop-color="#e0a94f"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bgB)"/>
+
+  <!-- 高亮笔迹 -->
+  <rect x="86" y="292" width="340" height="96" rx="44" fill="url(#bandB)" transform="rotate(-6.5 256 340)"/>
+
+  <g transform="translate(256 256) scale(0.86) translate(-256 -256)">
+    <path transform="translate(68.64 398.72) scale(0.38 -0.38)" fill="#f7f1e1" d="M830 766V738H364L355 766ZM776 766 838 837 965 737Q960 731 950.5 725.0Q941 719 925 716V50Q925 7 912.0 -23.0Q899 -53 859.5 -70.5Q820 -88 739 -94Q735 -65 728.5 -43.5Q722 -22 705 -9Q689 4 664.5 14.5Q640 25 590 33V45Q590 45 612.5 44.0Q635 43 665.5 41.0Q696 39 724.0 38.0Q752 37 762 37Q776 37 781.0 43.0Q786 49 786 60V766ZM577 446 630 502 740 420Q736 416 728.5 411.5Q721 407 710 405V153Q710 149 692.5 141.5Q675 134 651.5 128.0Q628 122 607 122H585V446ZM501 124Q501 118 485.0 109.0Q469 100 444.5 92.5Q420 85 394 85H376V446V497L505 446H661V418H501ZM666 224V196H444V224ZM670 689Q670 689 689.0 673.0Q708 657 734.0 635.0Q760 613 780 593Q776 577 753 577H343L335 605H608ZM108 89Q130 99 168.5 119.5Q207 140 255.5 166.5Q304 193 354 221L358 213Q345 189 321.0 149.5Q297 110 264.0 62.0Q231 14 190 -38ZM246 559 279 539V103L156 50L221 104Q235 62 231.5 29.5Q228 -3 215.5 -24.5Q203 -46 188 -57L87 89Q125 111 135.5 123.0Q146 135 146 153V559ZM148 584 210 645 322 552Q318 546 306.5 540.5Q295 535 270 533L279 542V504H146V584ZM235 584V556H31L22 584Z"/>
+    <path transform="translate(68.64 398.72) scale(0.38 -0.38)" fill="#f7f1e1" d="M98 844Q175 839 220.0 819.5Q265 800 284.0 773.0Q303 746 301.5 720.0Q300 694 282.5 675.5Q265 657 238.0 653.5Q211 650 180 670Q173 701 158.0 731.5Q143 762 125.5 789.5Q108 817 91 839Z"/>
+  </g>
+</g></g>
+<text x="700" y="600" font-family="PingFang SC, Helvetica Neue, sans-serif" font-size="26" font-weight="600" fill="#1c4535">方案 B · 词字标</text>
+<text x="700" y="632" font-family="PingFang SC, Helvetica Neue, sans-serif" font-size="17" fill="#5c6b61">沿用现有书法「词」，加金色笔迹表示被划中的词</text>
+<g transform="translate(700 660) scale(0.125)">
+  <title id="tB">词境 StoryVocab</title>
+  <defs>
+    <linearGradient id="bgB" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2b6049"/>
+      <stop offset="1" stop-color="#1c4535"/>
+    </linearGradient>
+    <linearGradient id="bandB" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f0c079"/>
+      <stop offset="1" stop-color="#e0a94f"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bgB)"/>
+
+  <!-- 高亮笔迹 -->
+  <rect x="86" y="292" width="340" height="96" rx="44" fill="url(#bandB)" transform="rotate(-6.5 256 340)"/>
+
+  <g transform="translate(256 256) scale(0.86) translate(-256 -256)">
+    <path transform="translate(68.64 398.72) scale(0.38 -0.38)" fill="#f7f1e1" d="M830 766V738H364L355 766ZM776 766 838 837 965 737Q960 731 950.5 725.0Q941 719 925 716V50Q925 7 912.0 -23.0Q899 -53 859.5 -70.5Q820 -88 739 -94Q735 -65 728.5 -43.5Q722 -22 705 -9Q689 4 664.5 14.5Q640 25 590 33V45Q590 45 612.5 44.0Q635 43 665.5 41.0Q696 39 724.0 38.0Q752 37 762 37Q776 37 781.0 43.0Q786 49 786 60V766ZM577 446 630 502 740 420Q736 416 728.5 411.5Q721 407 710 405V153Q710 149 692.5 141.5Q675 134 651.5 128.0Q628 122 607 122H585V446ZM501 124Q501 118 485.0 109.0Q469 100 444.5 92.5Q420 85 394 85H376V446V497L505 446H661V418H501ZM666 224V196H444V224ZM670 689Q670 689 689.0 673.0Q708 657 734.0 635.0Q760 613 780 593Q776 577 753 577H343L335 605H608ZM108 89Q130 99 168.5 119.5Q207 140 255.5 166.5Q304 193 354 221L358 213Q345 189 321.0 149.5Q297 110 264.0 62.0Q231 14 190 -38ZM246 559 279 539V103L156 50L221 104Q235 62 231.5 29.5Q228 -3 215.5 -24.5Q203 -46 188 -57L87 89Q125 111 135.5 123.0Q146 135 146 153V559ZM148 584 210 645 322 552Q318 546 306.5 540.5Q295 535 270 533L279 542V504H146V584ZM235 584V556H31L22 584Z"/>
+    <path transform="translate(68.64 398.72) scale(0.38 -0.38)" fill="#f7f1e1" d="M98 844Q175 839 220.0 819.5Q265 800 284.0 773.0Q303 746 301.5 720.0Q300 694 282.5 675.5Q265 657 238.0 653.5Q211 650 180 670Q173 701 158.0 731.5Q143 762 125.5 789.5Q108 817 91 839Z"/>
+  </g>
+</g>
+<g transform="translate(784 660) scale(0.0625)">
+  <title id="tB">词境 StoryVocab</title>
+  <defs>
+    <linearGradient id="bgB" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2b6049"/>
+      <stop offset="1" stop-color="#1c4535"/>
+    </linearGradient>
+    <linearGradient id="bandB" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f0c079"/>
+      <stop offset="1" stop-color="#e0a94f"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bgB)"/>
+
+  <!-- 高亮笔迹 -->
+  <rect x="86" y="292" width="340" height="96" rx="44" fill="url(#bandB)" transform="rotate(-6.5 256 340)"/>
+
+  <g transform="translate(256 256) scale(0.86) translate(-256 -256)">
+    <path transform="translate(68.64 398.72) scale(0.38 -0.38)" fill="#f7f1e1" d="M830 766V738H364L355 766ZM776 766 838 837 965 737Q960 731 950.5 725.0Q941 719 925 716V50Q925 7 912.0 -23.0Q899 -53 859.5 -70.5Q820 -88 739 -94Q735 -65 728.5 -43.5Q722 -22 705 -9Q689 4 664.5 14.5Q640 25 590 33V45Q590 45 612.5 44.0Q635 43 665.5 41.0Q696 39 724.0 38.0Q752 37 762 37Q776 37 781.0 43.0Q786 49 786 60V766ZM577 446 630 502 740 420Q736 416 728.5 411.5Q721 407 710 405V153Q710 149 692.5 141.5Q675 134 651.5 128.0Q628 122 607 122H585V446ZM501 124Q501 118 485.0 109.0Q469 100 444.5 92.5Q420 85 394 85H376V446V497L505 446H661V418H501ZM666 224V196H444V224ZM670 689Q670 689 689.0 673.0Q708 657 734.0 635.0Q760 613 780 593Q776 577 753 577H343L335 605H608ZM108 89Q130 99 168.5 119.5Q207 140 255.5 166.5Q304 193 354 221L358 213Q345 189 321.0 149.5Q297 110 264.0 62.0Q231 14 190 -38ZM246 559 279 539V103L156 50L221 104Q235 62 231.5 29.5Q228 -3 215.5 -24.5Q203 -46 188 -57L87 89Q125 111 135.5 123.0Q146 135 146 153V559ZM148 584 210 645 322 552Q318 546 306.5 540.5Q295 535 270 533L279 542V504H146V584ZM235 584V556H31L22 584Z"/>
+    <path transform="translate(68.64 398.72) scale(0.38 -0.38)" fill="#f7f1e1" d="M98 844Q175 839 220.0 819.5Q265 800 284.0 773.0Q303 746 301.5 720.0Q300 694 282.5 675.5Q265 657 238.0 653.5Q211 650 180 670Q173 701 158.0 731.5Q143 762 125.5 789.5Q108 817 91 839Z"/>
+  </g>
+</g>
+<g transform="translate(844 660) scale(0.03125)">
+  <title id="tB">词境 StoryVocab</title>
+  <defs>
+    <linearGradient id="bgB" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2b6049"/>
+      <stop offset="1" stop-color="#1c4535"/>
+    </linearGradient>
+    <linearGradient id="bandB" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f0c079"/>
+      <stop offset="1" stop-color="#e0a94f"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bgB)"/>
+
+  <!-- 高亮笔迹 -->
+  <rect x="86" y="292" width="340" height="96" rx="44" fill="url(#bandB)" transform="rotate(-6.5 256 340)"/>
+
+  <g transform="translate(256 256) scale(0.86) translate(-256 -256)">
+    <path transform="translate(68.64 398.72) scale(0.38 -0.38)" fill="#f7f1e1" d="M830 766V738H364L355 766ZM776 766 838 837 965 737Q960 731 950.5 725.0Q941 719 925 716V50Q925 7 912.0 -23.0Q899 -53 859.5 -70.5Q820 -88 739 -94Q735 -65 728.5 -43.5Q722 -22 705 -9Q689 4 664.5 14.5Q640 25 590 33V45Q590 45 612.5 44.0Q635 43 665.5 41.0Q696 39 724.0 38.0Q752 37 762 37Q776 37 781.0 43.0Q786 49 786 60V766ZM577 446 630 502 740 420Q736 416 728.5 411.5Q721 407 710 405V153Q710 149 692.5 141.5Q675 134 651.5 128.0Q628 122 607 122H585V446ZM501 124Q501 118 485.0 109.0Q469 100 444.5 92.5Q420 85 394 85H376V446V497L505 446H661V418H501ZM666 224V196H444V224ZM670 689Q670 689 689.0 673.0Q708 657 734.0 635.0Q760 613 780 593Q776 577 753 577H343L335 605H608ZM108 89Q130 99 168.5 119.5Q207 140 255.5 166.5Q304 193 354 221L358 213Q345 189 321.0 149.5Q297 110 264.0 62.0Q231 14 190 -38ZM246 559 279 539V103L156 50L221 104Q235 62 231.5 29.5Q228 -3 215.5 -24.5Q203 -46 188 -57L87 89Q125 111 135.5 123.0Q146 135 146 153V559ZM148 584 210 645 322 552Q318 546 306.5 540.5Q295 535 270 533L279 542V504H146V584ZM235 584V556H31L22 584Z"/>
+    <path transform="translate(68.64 398.72) scale(0.38 -0.38)" fill="#f7f1e1" d="M98 844Q175 839 220.0 819.5Q265 800 284.0 773.0Q303 746 301.5 720.0Q300 694 282.5 675.5Q265 657 238.0 653.5Q211 650 180 670Q173 701 158.0 731.5Q143 762 125.5 789.5Q108 817 91 839Z"/>
+  </g>
+</g>
+
+<g transform="translate(96 748)">
+  <rect width="1048" height="1" fill="#d8d2c2"/>
+</g>
+<text x="96" y="796" font-family="PingFang SC, Helvetica Neue, sans-serif" font-size="16" fill="#6c7d72">小尺寸预览：64 / 32 / 16 px（上方主图为 512）</text>
+</g>
+</svg>

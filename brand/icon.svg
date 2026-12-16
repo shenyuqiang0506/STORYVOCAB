@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="t">
+  <title id="t">词境 StoryVocab · 高亮词页</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2b6049"/>
+      <stop offset="1" stop-color="#1c4535"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0" stop-color="#f3ca85"/>
+      <stop offset="1" stop-color="#dfa64f"/>
+    </linearGradient>
+    <filter id="sh" x="-30%" y="-30%" width="160%" height="180%">
+      <feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#08210f" flood-opacity="0.42"/>
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+
+  <!-- 纸页 -->
+  <rect x="118" y="82" width="276" height="348" rx="32" fill="#faf6ea" filter="url(#sh)"/>
+
+  <!-- 标题 -->
+  <rect x="160" y="152" width="96" height="24" rx="12" fill="#2a5a45"/>
+  <!-- 正文 -->
+  <rect x="160" y="206" width="192" height="18" rx="9" fill="#b6c8ba"/>
+  <rect x="160" y="265" width="56" height="16" rx="8" fill="#b6c8ba"/>
+  <!-- 目标词：荧光笔高亮 -->
+  <rect x="232" y="255" width="116" height="38" rx="3" fill="#f5dda6" transform="rotate(-2.5 289 275)"/>
+  <rect x="246" y="266" width="88" height="16" rx="2" fill="#25543f" transform="rotate(-2.5 289 274)"/>
+  <!-- 正文 -->
+  <rect x="160" y="328" width="150" height="18" rx="9" fill="#b6c8ba"/>
+  <rect x="160" y="372" width="192" height="18" rx="9" fill="#b6c8ba"/>
+
+  <!-- 书签 -->
+  <path d="M300 82h40v82l-20-16-20 16z" fill="url(#gold)"/>
+</svg>
