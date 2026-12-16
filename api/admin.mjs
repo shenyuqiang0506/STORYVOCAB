@@ -5,15 +5,14 @@ import {registerAdminSystem} from './admin-system.mjs';
 import {adminTotp, alreadyEnrolled, limitAdminAttempts} from './admin-totp.mjs';
 import {registerAdminUsers} from './admin-users.mjs';
 import {cookie} from './auth.mjs';
-import {HttpError, badInput} from './errors.mjs';
+import {clientIp, normalizeIp} from './client-ip.mjs';
+import {HttpError} from './errors.mjs';
 import {hash} from './maimemo.mjs';
 import {generationAvailability} from './stories.mjs';
 import {studyDate} from './study.mjs';
 
 const sessionAge = 8 * 60 * 60 * 1000;
-const pageSize = 25;
 const keyPattern = /^[0-9a-f]{64}$/i;
-const accountTypes = new Set(['guest', 'fixture', 'token', 'oidc', 'email']);
 
 export function registerAdmin(app, db, origin) {
     const accessKey = process.env.ADMIN_ACCESS_KEY ?? '';
@@ -33,7 +32,7 @@ export function registerAdmin(app, db, origin) {
         return enabled && value ? sessionId(value) : null;
     }
 
-    const source = req => (origin.protocol === 'https:' && req.get('X-Real-IP')) || req.ip;
+    const source = req => clientIp(req, origin) ?? normalizeIp(req.ip) ?? 'unknown';
 
     async function adminSession(req) {
         const version = enabled && await totp.activeVersion();
@@ -96,13 +95,7 @@ export function registerAdmin(app, db, origin) {
         res.json({ok: true});
     });
 
-    app.get('/api/admin/overview', requireAdmin, async (req, res) => {
-        const page = Number(req.query.page ?? 1);
-        const offset = (page - 1) * pageSize;
-        if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(offset)) {
-            throw badInput('页码无效。');
-        }
-
+    app.get('/api/admin/overview', requireAdmin, async (_req, res) => {
         const now = new Date();
         const dates30 = Array.from({length: 30}, (_, index) =>
             studyDate(new Date(now.getTime() - (29 - index) * 86_400_000)));
@@ -111,86 +104,105 @@ export function registerAdmin(app, db, origin) {
         const cutoff30 = new Date(Date.parse(`${dates30[0]}T00:00:00+08:00`));
         const cutoff7 = new Date(Date.parse(`${from7Str}T00:00:00+08:00`));
         const cutoffToday = new Date(Date.parse(`${todayStr}T00:00:00+08:00`));
+        const quotas = db.collection('daily_quotas');
 
         const [
             totalUsers,
             disabledUsers,
-            records,
-            [tokenStats],
+            [generationStats],
+            quotaLedgerDocs,
             newUsersDaily,
-            storiesDaily,
             practicesDaily,
             snapshotsDaily,
-            styleBreakdown,
-            levelBreakdown,
-            storySummary,
             practiceSummary,
         ] = await Promise.all([
             users.countDocuments({}, {hint: '_id_'}),
             users.countDocuments({disabled_at: {$type: 'date'}}),
-            users.find({}, {projection: {_id: 1, created_at: 1, email: 1}})
-                .sort({created_at: -1, _id: -1}).skip(offset).limit(pageSize + 1).toArray(),
             generations.aggregate([
-                {$match: {source: 'ai'}},
-                // Legacy stories carry their own usage. New stories count as stories
-                // only; their individual calls are already in the daily ledger.
-                {$project: {
-                    model: 1, created_at: 1, stories: {$literal: 1},
-                    calls: {$cond: ['$usage_accounted', 0, 1]},
-                    usage: {$cond: ['$usage_accounted', {}, '$usage']},
-                    reported: {$cond: [{$or: ['$usage_accounted', {$not: [{$isNumber: '$usage.total_tokens'}]}]}, 0, 1]}
-                }},
-                {$unionWith: {coll: 'daily_quotas', pipeline: [
-                    {$match: {usage_day: {$exists: true}}},
-                    {$project: {usage_day: 1, models: {$objectToArray: '$models'}}},
-                    {$unwind: '$models'},
-                    {$project: {
-                        model: '$models.v.model', created_at: '$usage_day', usage: '$models.v',
-                        calls: '$models.v.calls', reported: {$ifNull: ['$models.v.reported', 0]}
-                    }},
-                ]}},
                 {$facet: {
-                    models: [
-                        {$group: {
-                            _id: {$ifNull: ['$model', '未记录模型']},
-                            generations: {$sum: '$stories'}, calls: {$sum: '$calls'}, with_usage: {$sum: '$reported'},
-                            prompt_tokens: {$sum: '$usage.prompt_tokens'},
-                            completion_tokens: {$sum: '$usage.completion_tokens'},
-                            total_tokens: {$sum: '$usage.total_tokens'},
+                    ai_legacy: [
+                        {$match: {source: 'ai'}},
+                        // Legacy stories carry their own usage. New stories count as stories
+                        // only; their individual calls are already in the daily ledger.
+                        {$project: {
+                            model: {$ifNull: ['$model', '未记录模型']},
+                            stories: {$literal: 1},
+                            calls: {$cond: ['$usage_accounted', 0, 1]},
+                            reported: {$cond: [{$or: ['$usage_accounted', {$not: [{$isNumber: '$usage.total_tokens'}]}]}, 0, 1]},
+                            prompt_tokens: {$cond: ['$usage_accounted', 0, {$ifNull: ['$usage.prompt_tokens', 0]}]},
+                            completion_tokens: {$cond: ['$usage_accounted', 0, {$ifNull: ['$usage.completion_tokens', 0]}]},
+                            total_tokens: {$cond: ['$usage_accounted', 0, {$ifNull: ['$usage.total_tokens', 0]}]},
+                            in_7d: {$gte: ['$created_at', cutoff7]},
+                            in_today: {$gte: ['$created_at', cutoffToday]},
                         }},
-                        {$sort: {generations: -1, _id: 1}},
+                        {$group: {
+                            _id: '$model',
+                            generations: {$sum: '$stories'},
+                            calls: {$sum: '$calls'},
+                            with_usage: {$sum: '$reported'},
+                            prompt_tokens: {$sum: '$prompt_tokens'},
+                            completion_tokens: {$sum: '$completion_tokens'},
+                            total_tokens: {$sum: '$total_tokens'},
+                            days7_prompt: {$sum: {$cond: ['$in_7d', '$prompt_tokens', 0]}},
+                            days7_completion: {$sum: {$cond: ['$in_7d', '$completion_tokens', 0]}},
+                            days7_all: {$sum: {$cond: ['$in_7d', '$total_tokens', 0]}},
+                            today_prompt: {$sum: {$cond: ['$in_today', '$prompt_tokens', 0]}},
+                            today_completion: {$sum: {$cond: ['$in_today', '$completion_tokens', 0]}},
+                            today_all: {$sum: {$cond: ['$in_today', '$total_tokens', 0]}},
+                        }},
                     ],
-                    totals: [{$group: {
-                        _id: null,
-                        missing_usage_count: {$sum: {$subtract: ['$calls', '$reported']}},
-                        total_prompt: {$sum: {$ifNull: ['$usage.prompt_tokens', 0]}},
-                        total_completion: {$sum: {$ifNull: ['$usage.completion_tokens', 0]}},
-                        total_all: {$sum: {$ifNull: ['$usage.total_tokens', 0]}},
-                        days7_prompt: {$sum: {$cond: [{$gte: ['$created_at', cutoff7]}, {$ifNull: ['$usage.prompt_tokens', 0]}, 0]}},
-                        days7_completion: {$sum: {$cond: [{$gte: ['$created_at', cutoff7]}, {$ifNull: ['$usage.completion_tokens', 0]}, 0]}},
-                        days7_all: {$sum: {$cond: [{$gte: ['$created_at', cutoff7]}, {$ifNull: ['$usage.total_tokens', 0]}, 0]}},
-                        today_prompt: {$sum: {$cond: [{$gte: ['$created_at', cutoffToday]}, {$ifNull: ['$usage.prompt_tokens', 0]}, 0]}},
-                        today_completion: {$sum: {$cond: [{$gte: ['$created_at', cutoffToday]}, {$ifNull: ['$usage.completion_tokens', 0]}, 0]}},
-                        today_all: {$sum: {$cond: [{$gte: ['$created_at', cutoffToday]}, {$ifNull: ['$usage.total_tokens', 0]}, 0]}},
-                    }}]
+                    daily: [
+                        {$match: {created_at: {$gte: cutoff30}}},
+                        {$group: {
+                            _id: {$dateToString: {format: '%Y-%m-%d', date: '$created_at', timezone: 'Asia/Shanghai'}},
+                            stories_ai: {$sum: {$cond: [{$eq: ['$source', 'ai']}, 1, 0]}},
+                            stories_import: {$sum: {$cond: [{$eq: ['$source', 'import']}, 1, 0]}},
+                            stories_deep_thinking: {$sum: {$cond: [{$and: [{$eq: ['$source', 'ai']}, {$eq: ['$deep_thinking', true]}]}, 1, 0]}},
+                            stories_regular: {$sum: {$cond: [{$and: [{$eq: ['$source', 'ai']}, {$ne: ['$deep_thinking', true]}]}, 1, 0]}},
+                            users: {$addToSet: '$user_id'},
+                        }},
+                    ],
+                    styles: [
+                        {$group: {
+                            _id: {
+                                $cond: [
+                                    {$and: [{$eq: [{$type: '$style'}, 'string']}, {$ne: ['$style', '']}]},
+                                    '$style',
+                                    {$cond: [{$eq: ['$source', 'import']}, '手动导入', '生活故事']}
+                                ]
+                            },
+                            count: {$sum: 1},
+                        }},
+                        {$sort: {count: -1, _id: 1}},
+                    ],
+                    levels: [
+                        {$group: {
+                            _id: {
+                                $cond: [
+                                    {$and: [{$eq: [{$type: '$level'}, 'string']}, {$ne: ['$level', '']}]},
+                                    '$level',
+                                    {$cond: [{$eq: ['$source', 'import']}, '手动导入', '中级']}
+                                ]
+                            },
+                            count: {$sum: 1},
+                        }},
+                        {$sort: {count: -1, _id: 1}},
+                    ],
+                    summary: [
+                        {$group: {
+                            _id: null,
+                            total_stories: {$sum: 1},
+                            ai_stories: {$sum: {$cond: [{$eq: ['$source', 'ai']}, 1, 0]}},
+                            import_stories: {$sum: {$cond: [{$eq: ['$source', 'import']}, 1, 0]}},
+                            avg_target_words: {$avg: {$size: {$ifNull: ['$input_words', []]}}},
+                        }},
+                    ],
                 }},
             ]).toArray(),
+            quotas.find({usage_day: {$exists: true}}, {projection: {usage_day: 1, models: 1}}).toArray(),
             users.aggregate([
                 {$match: {created_at: {$gte: cutoff30}}},
                 {$group: {_id: {$dateToString: {format: '%Y-%m-%d', date: '$created_at', timezone: 'Asia/Shanghai'}}, count: {$sum: 1}}},
-            ]).toArray(),
-            generations.aggregate([
-                {$match: {created_at: {$gte: cutoff30}}},
-                {
-                    $group: {
-                        _id: {$dateToString: {format: '%Y-%m-%d', date: '$created_at', timezone: 'Asia/Shanghai'}},
-                        stories_ai: {$sum: {$cond: [{$eq: ['$source', 'ai']}, 1, 0]}},
-                        stories_import: {$sum: {$cond: [{$eq: ['$source', 'import']}, 1, 0]}},
-                        stories_deep_thinking: {$sum: {$cond: [{$and: [{$eq: ['$source', 'ai']}, {$eq: ['$deep_thinking', true]}]}, 1, 0]}},
-                        stories_regular: {$sum: {$cond: [{$and: [{$eq: ['$source', 'ai']}, {$ne: ['$deep_thinking', true]}]}, 1, 0]}},
-                        users: {$addToSet: '$user_id'},
-                    }
-                },
             ]).toArray(),
             practices.aggregate([
                 {$match: {checked_at: {$gte: cutoff30}}},
@@ -207,47 +219,6 @@ export function registerAdmin(app, db, origin) {
                 {$match: {study_date: {$gte: dates30[0], $lte: todayStr}}},
                 {$group: {_id: '$study_date', users: {$addToSet: '$user_id'}}},
             ]).toArray(),
-            generations.aggregate([
-                {
-                    $group: {
-                        _id: {
-                            $cond: [
-                                {$and: [{$eq: [{$type: '$style'}, 'string']}, {$ne: ['$style', '']}]},
-                                '$style',
-                                {$cond: [{$eq: ['$source', 'import']}, '手动导入', '生活故事']}
-                            ]
-                        },
-                        count: {$sum: 1},
-                    }
-                },
-                {$sort: {count: -1, _id: 1}},
-            ]).toArray(),
-            generations.aggregate([
-                {
-                    $group: {
-                        _id: {
-                            $cond: [
-                                {$and: [{$eq: [{$type: '$level'}, 'string']}, {$ne: ['$level', '']}]},
-                                '$level',
-                                {$cond: [{$eq: ['$source', 'import']}, '手动导入', '中级']}
-                            ]
-                        },
-                        count: {$sum: 1},
-                    }
-                },
-                {$sort: {count: -1, _id: 1}},
-            ]).toArray(),
-            generations.aggregate([
-                {
-                    $group: {
-                        _id: null,
-                        total_stories: {$sum: 1},
-                        ai_stories: {$sum: {$cond: [{$eq: ['$source', 'ai']}, 1, 0]}},
-                        import_stories: {$sum: {$cond: [{$eq: ['$source', 'import']}, 1, 0]}},
-                        avg_target_words: {$avg: {$size: {$ifNull: ['$input_words', []]}}},
-                    }
-                }
-            ]).toArray(),
             practices.aggregate([
                 {
                     $group: {
@@ -259,12 +230,82 @@ export function registerAdmin(app, db, origin) {
             ]).toArray(),
         ]);
 
-        const modelStats = tokenStats.models;
+        const byModelMap = new Map();
+        const ensureModel = name => {
+            let entry = byModelMap.get(name);
+            if (!entry) {
+                entry = {_id: name, generations: 0, calls: 0, with_usage: 0, prompt_tokens: 0, completion_tokens: 0, total_tokens: 0};
+                byModelMap.set(name, entry);
+            }
+            return entry;
+        };
+        const tokenWin = {
+            missing_usage_count: 0,
+            total_prompt: 0, total_completion: 0, total_all: 0,
+            days7_prompt: 0, days7_completion: 0, days7_all: 0,
+            today_prompt: 0, today_completion: 0, today_all: 0,
+        };
+        for (const row of generationStats?.ai_legacy ?? []) {
+            const entry = ensureModel(row._id);
+            entry.generations += row.generations;
+            entry.calls += row.calls;
+            entry.with_usage += row.with_usage;
+            entry.prompt_tokens += row.prompt_tokens;
+            entry.completion_tokens += row.completion_tokens;
+            entry.total_tokens += row.total_tokens;
+            tokenWin.missing_usage_count += row.calls - row.with_usage;
+            tokenWin.total_prompt += row.prompt_tokens;
+            tokenWin.total_completion += row.completion_tokens;
+            tokenWin.total_all += row.total_tokens;
+            tokenWin.days7_prompt += row.days7_prompt;
+            tokenWin.days7_completion += row.days7_completion;
+            tokenWin.days7_all += row.days7_all;
+            tokenWin.today_prompt += row.today_prompt;
+            tokenWin.today_completion += row.today_completion;
+            tokenWin.today_all += row.today_all;
+        }
+        for (const doc of quotaLedgerDocs) {
+            const dayAt = doc.usage_day instanceof Date ? doc.usage_day : null;
+            const in7d = Boolean(dayAt && dayAt >= cutoff7);
+            const inToday = Boolean(dayAt && dayAt >= cutoffToday);
+            for (const item of Object.values(doc.models ?? {})) {
+                const entry = ensureModel(item?.model ?? '未记录模型');
+                const calls = item?.calls ?? 0;
+                const reported = item?.reported ?? 0;
+                const prompt = item?.prompt_tokens ?? 0;
+                const completion = item?.completion_tokens ?? 0;
+                const total = item?.total_tokens ?? 0;
+                entry.calls += calls;
+                entry.with_usage += reported;
+                entry.prompt_tokens += prompt;
+                entry.completion_tokens += completion;
+                entry.total_tokens += total;
+                tokenWin.missing_usage_count += calls - reported;
+                tokenWin.total_prompt += prompt;
+                tokenWin.total_completion += completion;
+                tokenWin.total_all += total;
+                if (in7d) {
+                    tokenWin.days7_prompt += prompt;
+                    tokenWin.days7_completion += completion;
+                    tokenWin.days7_all += total;
+                }
+                if (inToday) {
+                    tokenWin.today_prompt += prompt;
+                    tokenWin.today_completion += completion;
+                    tokenWin.today_all += total;
+                }
+            }
+        }
+
+        const modelStats = [...byModelMap.values()].sort((a, b) => b.generations - a.generations || a._id.localeCompare(b._id));
         const modelsHistory = modelStats
             .filter(item => item.generations && item._id !== '未记录模型')
             .map(item => ({name: item._id, generations: item.generations}));
 
-        const tokenWin = tokenStats.totals[0] ?? {};
+        const storiesDaily = generationStats?.daily ?? [];
+        const styleBreakdown = generationStats?.styles ?? [];
+        const levelBreakdown = generationStats?.levels ?? [];
+        const storySummary = generationStats?.summary ?? [];
         const newUsersMap = new Map(newUsersDaily.map(item => [item._id, item.count]));
         const storiesMap = new Map(storiesDaily.map(item => [item._id, item]));
         const practicesMap = new Map(practicesDaily.map(item => [item._id, item]));
@@ -299,17 +340,6 @@ export function registerAdmin(app, db, origin) {
             users: {
                 total: totalUsers,
                 disabled_count: disabledUsers,
-                page,
-                has_more: records.length > pageSize,
-                items: records.slice(0, pageSize).map(record => {
-                    const id = String(record._id);
-                    const type = record.email ? 'email' : id.split(':', 1)[0];
-                    return {
-                        id: hash(id),
-                        type: accountTypes.has(type) ? type : 'other',
-                        created_at: record.created_at instanceof Date ? record.created_at : null,
-                    };
-                }),
             },
             ai: {
                 mode,

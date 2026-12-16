@@ -1,4 +1,5 @@
 import {randomBytes} from 'node:crypto';
+import {abortUserGenerations} from './active-tasks.mjs';
 import {recordAdminAudit} from './admin-audit.mjs';
 import {validSessionModes} from './auth.mjs';
 import {normalizeIp} from './client-ip.mjs';
@@ -55,7 +56,7 @@ export function registerAdminUsers(app, db, origin, requireAdmin) {
         }
         const query = req.method === 'POST' ? req.body?.q : req.query.q;
         const q = typeof query === 'string' ? query.trim().toLowerCase() : '';
-        if (q.length > 120) throw badInput('搜索词过长。');
+        if (q.length > 254) throw badInput('搜索词过长。');
         const typeFilter = typeof req.query.type === 'string' && req.query.type ? req.query.type : 'all';
         const maimemoFilter = typeof req.query.maimemo === 'string' && req.query.maimemo ? req.query.maimemo : 'all';
         const statusFilter = typeof req.query.status === 'string' && req.query.status ? req.query.status : 'all';
@@ -94,16 +95,25 @@ export function registerAdminUsers(app, db, origin, requireAdmin) {
         if (ip) {
             conditions.push({last_active_ip: ip});
         } else if (q) {
+            const baseFilter = conditions.length === 0 ? {} : conditions.length === 1 ? conditions[0] : {$and: [...conditions]};
             const regex = escapeRegex(q);
             const orClauses = [
                 {email: {$regex: regex, $options: 'i'}},
                 {_id: {$regex: regex, $options: 'i'}},
             ];
             if (/^[0-9a-f]{3,64}$/.test(q)) {
-                const allIds = await users.find({}, {projection: {_id: 1}}).limit(5000).toArray();
-                const matchedRawIds = allIds
-                    .map(doc => String(doc._id))
-                    .filter(rawId => hash(rawId).startsWith(q) || hash(rawId).slice(0, 12).includes(q));
+                const matchedRawIds = [];
+                const cursor = users.find(baseFilter, {
+                    projection: {_id: 1},
+                    ...(conditions.length === 0 && {hint: '_id_'}),
+                });
+                for await (const doc of cursor) {
+                    const rawId = String(doc._id);
+                    const digest = hash(rawId);
+                    if (digest.startsWith(q) || digest.slice(0, 12).includes(q)) {
+                        matchedRawIds.push(doc._id);
+                    }
+                }
                 if (matchedRawIds.length) orClauses.push({_id: {$in: matchedRawIds}});
             }
             conditions.push({$or: orClauses});
@@ -194,7 +204,16 @@ export function registerAdminUsers(app, db, origin, requireAdmin) {
         const uid = String(user._id);
         const targetLabel = user.email ?? hash(uid).slice(0, 12);
 
-        let customLimit = user.daily_generation_limit;
+        const currentCustomLimit = Number.isSafeInteger(user.daily_generation_limit) ? user.daily_generation_limit : null;
+        if ('expected_daily_generation_limit' in body) {
+            const expected = body.expected_daily_generation_limit === null || body.expected_daily_generation_limit === ''
+                ? null : Number(body.expected_daily_generation_limit);
+            if (expected !== currentCustomLimit) {
+                throw new HttpError(409, 'quota_conflict', '该用户的每日生成上限已变更，请刷新后确认最新配置。');
+            }
+        }
+
+        let customLimit = currentCustomLimit;
         if ('daily_generation_limit' in body) {
             if (body.daily_generation_limit === null || body.daily_generation_limit === '') {
                 await users.updateOne({_id: uid}, {$unset: {daily_generation_limit: ''}});
@@ -226,6 +245,7 @@ export function registerAdminUsers(app, db, origin, requireAdmin) {
         const uid = String(user._id);
         const targetLabel = user.email ?? hash(uid).slice(0, 12);
         const deleted = await sessions.deleteMany({user_id: uid});
+        abortUserGenerations(db, uid);
         await recordAdminAudit(db, 'user.force_logout', targetLabel, {deleted_sessions: deleted.deletedCount});
         res.json({ok: true, deleted_sessions: deleted.deletedCount});
     });
@@ -241,6 +261,7 @@ export function registerAdminUsers(app, db, origin, requireAdmin) {
         if (body.disabled) {
             await users.updateOne({_id: uid}, {$set: {disabled_at: disabledAt}});
             await sessions.deleteMany({user_id: uid});
+            abortUserGenerations(db, uid);
         } else {
             await users.updateOne({_id: uid}, {$unset: {disabled_at: ''}});
         }

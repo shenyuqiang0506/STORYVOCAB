@@ -404,12 +404,85 @@ test('admin 4-tab APIs cover token analytics, user controls, dynamic site settin
     await alice.call('/auth/email/login', {status: 200, body: {email: 'alice@example.test', password: newPassword}});
 
     // 5. System health, revoke other admin sessions, and audit logs
+    process.env.ADMIN_ALLOWED_IPS = '127.0.0.1/32 198.51.100.0/24';
     const sys = await admin1.call('/admin/system');
     assert.equal(sys.health.mongo, 'ok');
+    assert.equal(sys.config.admin_ip_allowlist, '127.0.0.1/32 198.51.100.0/24');
+    assert.equal('items' in overview.users, false);
     assert.equal(sys.security.admin_sessions.length, 2);
     const revoked = await admin1.call('/admin/sessions/revoke-others', {body: {}});
     assert.equal(revoked.deleted_count, 1);
     await admin2.call('/admin/overview', {status: 401});
+
+    // 6. Quota optimistic concurrency, long email search (>120 chars), >5000 user display ID search, and legacy email upgrade under closed registration
+    await admin1.call('/admin/users/quota', {
+        status: 409,
+        body: {uid: aliceUid, daily_generation_limit: 9, expected_daily_generation_limit: 99}
+    });
+    await admin1.call('/admin/users/quota', {
+        body: {uid: aliceUid, daily_generation_limit: 9, expected_daily_generation_limit: 1}
+    });
+
+    const longLocal = 'u'.repeat(60);
+    const longDomain = `${'d'.repeat(55)}.${'e'.repeat(15)}.test`;
+    const longEmail = `${longLocal}@${longDomain}`;
+    assert.ok(longEmail.length > 130 && longEmail.length <= 254);
+    await admin1.call('/admin/settings', {
+        body: {
+            registration_mode: 'open',
+            daily_user_ai_limit: 15,
+            daily_global_ai_limit: 50,
+            daily_global_token_limit: 100000,
+            ai_paused: false,
+            announcement: '',
+            announcement_expires_at: null,
+        }
+    });
+    const longAgent = clientAgent('192.0.2.201');
+    await longAgent.call('/auth/email/register', {status: 201, body: {email: longEmail, password}});
+    const foundLong = await admin1.call(`/admin/users?q=${encodeURIComponent(longEmail)}`);
+    assert.equal(foundLong.total, 1);
+    assert.equal(foundLong.items[0].email, longEmail);
+
+    const bulkUsers = Array.from({length: 5005}, (_, idx) => ({
+        _id: `bulk:user-${idx}`,
+        created_at: new Date(Date.now() + idx),
+    }));
+    await db.collection('users').insertMany(bulkUsers);
+    const tailRawId = 'bulk:user-5004';
+    const tailDisplayId = hash(tailRawId).slice(0, 12);
+    const foundTail = await admin1.call('/admin/users/search', {body: {q: tailDisplayId}});
+    assert.ok(foundTail.items.some(item => item.uid === tailRawId));
+
+    // Legacy Maimemo session can bind email even when registration_mode is closed
+    await admin1.call('/admin/settings', {
+        body: {
+            registration_mode: 'closed',
+            daily_user_ai_limit: 15,
+            daily_global_ai_limit: 50,
+            daily_global_token_limit: 100000,
+            ai_paused: false,
+            announcement: '',
+            announcement_expires_at: null,
+        }
+    });
+    const legacyTokenUid = 'token:legacy-upgrader';
+    const legacyCookie = randomBytes(32).toString('base64url');
+    await db.collection('users').insertOne({_id: legacyTokenUid, created_at: new Date()});
+    await db.collection('sessions').insertOne({
+        _id: hash(legacyCookie), user_id: legacyTokenUid, mode: 'token',
+        expires_at: new Date(Date.now() + 3600_000)
+    });
+    const upgraderRes = await fetch(`${originUrl.origin}/api/auth/email/register`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            Cookie: `admfull_session=${legacyCookie}`,
+            'X-Real-IP': '192.0.2.222'
+        },
+        body: JSON.stringify({email: 'upgraded-legacy@example.test', password, keep_history: true}),
+    });
+    assert.equal(upgraderRes.status, 201);
 
     const audits = await admin1.call('/admin/audit-logs');
     const actions = new Set(audits.items.map(item => item.action));

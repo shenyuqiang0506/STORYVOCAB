@@ -1,5 +1,6 @@
 import {randomBytes, scrypt, timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
+import {clientIp, normalizeIp} from './client-ip.mjs';
 import {HttpError, badInput} from './errors.mjs';
 import {hash} from './maimemo.mjs';
 import {consumeRegistrationAllowance, rollbackInviteConsumption} from './site-settings.mjs';
@@ -36,8 +37,7 @@ export function registerEmailAuth(app, db, origin, {current, legacyHistory, setS
     }
 
     async function limit(req, email, action) {
-        // The public gateway sets X-Real-IP and the API is private to Docker.
-        const source = (origin.protocol === 'https:' && req.get('X-Real-IP')) || req.ip;
+        const source = clientIp(req, origin) ?? normalizeIp(req.ip) ?? 'unknown';
         await reserve([action, source], action === 'register' ? 12 : 60);
         await reserve([action, source, email], action === 'register' ? 5 : 12);
     }
@@ -51,7 +51,8 @@ export function registerEmailAuth(app, db, origin, {current, legacyHistory, setS
         if (req.body.keep_history === true && !history) {
             throw new HttpError(401, 'legacy_session_required', '旧记录凭据已失效。请刷新页面后重试。');
         }
-        const allowance = await consumeRegistrationAllowance(db, req.body?.invite_code);
+        const upgradingSession = Boolean(session && !session.email && history);
+        const allowance = upgradingSession ? null : await consumeRegistrationAllowance(db, req.body?.invite_code);
 
         const salt = randomBytes(16);
         const key = await deriveKey(password, salt, 32, scryptOptions);

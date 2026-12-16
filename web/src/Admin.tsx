@@ -63,9 +63,6 @@ type AdminOverview = {
     users: {
         total: number;
         disabled_count?: number;
-        page: number;
-        has_more: boolean;
-        items: Array<{ id: string; type: string; created_at: string | null }>;
     };
     ai: {
         mode: keyof typeof modelModes;
@@ -263,6 +260,25 @@ function formatDate(value: string | null) {
     return value ? dateFormat.format(new Date(value)) : '—';
 }
 
+function toBeijingDatetimeInput(value: string | null) {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    return new Date(date.getTime() + 8 * 3600_000).toISOString().slice(0, 16);
+}
+
+function fromBeijingDatetimeInput(value: string) {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const withOffset = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(trimmed)
+        ? `${trimmed}:00+08:00`
+        : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(trimmed)
+            ? `${trimmed}+08:00`
+            : trimmed;
+    const date = new Date(withOffset);
+    return Number.isNaN(date.getTime()) ? trimmed : date.toISOString();
+}
+
 function ModelUsage({history, total}: { history: AdminOverview['ai']['history']; total: number }) {
     let offset = 0;
     const segments = history.map(({name, generations}, index) => {
@@ -284,10 +300,18 @@ function ModelUsage({history, total}: { history: AdminOverview['ai']['history'];
                 <strong>{history.length}</strong>个模型
             </div>
             <table className="admin-breakdown" aria-label="各模型已保存的 AI 短文">
-                <thead><tr><th scope="col">模型</th><th scope="col">占比</th><th scope="col">篇数</th></tr></thead>
+                <thead>
+                <tr>
+                    <th scope="col">模型</th>
+                    <th scope="col">占比</th>
+                    <th scope="col">篇数</th>
+                </tr>
+                </thead>
                 <tbody>{segments.map(({name, generations, share, color}) => <tr key={name}>
                     <th scope="row">
-                        <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="3" fill={color}/></svg>
+                        <svg width="10" height="10" aria-hidden="true">
+                            <rect width="10" height="10" rx="3" fill={color}/>
+                        </svg>
                         {name}
                     </th>
                     <td>{share < 0.1 ? '<0.1' : Number(share.toFixed(1))}%</td>
@@ -347,12 +371,14 @@ function OverviewTab() {
             <div className="admin-metric">
                 <span><Icon name="users"/>用户总数</span>
                 <strong>{number.format(users.total)}<small>位</small></strong>
-                {Boolean(users.disabled_count) && <small className="admin-subnote">已停用 {users.disabled_count} 位</small>}
+                {Boolean(users.disabled_count) &&
+                    <small className="admin-subnote">已停用 {users.disabled_count} 位</small>}
             </div>
             <div className="admin-metric">
                 <span><Icon name="book"/>短文总量</span>
                 <strong>{number.format(preferences.total_stories)}<small>篇</small></strong>
-                <small className="admin-subnote">AI {number.format(preferences.ai_stories)} · 导入 {number.format(preferences.import_stories)}</small>
+                <small className="admin-subnote">AI {number.format(preferences.ai_stories)} ·
+                    导入 {number.format(preferences.import_stories)}</small>
             </div>
             <div className="admin-metric">
                 <span><Icon name="shield"/>累计练习</span>
@@ -366,8 +392,12 @@ function OverviewTab() {
                     <span className="admin-mode" data-mode={ai.mode}>{modelModes[ai.mode]}</span>
                 </h2>
                 <dl>
-                    <dt>常规模型</dt><dd>{ai.model ?? '未配置'}</dd>
-                    {ai.deep_thinking_model && <><dt>深度思考</dt><dd>{ai.deep_thinking_model}</dd></>}
+                    <dt>常规模型</dt>
+                    <dd>{ai.model ?? '未配置'}</dd>
+                    {ai.deep_thinking_model && <>
+                        <dt>深度思考</dt>
+                        <dd>{ai.deep_thinking_model}</dd>
+                    </>}
                 </dl>
             </section>
         </div>
@@ -382,17 +412,20 @@ function OverviewTab() {
                 <div className="admin-stat-card">
                     <span>今日总消耗</span>
                     <strong>{number.format(tokens.today.total_tokens)}</strong>
-                    <small>输入 {number.format(tokens.today.prompt_tokens)} · 输出 {number.format(tokens.today.completion_tokens)}</small>
+                    <small>输入 {number.format(tokens.today.prompt_tokens)} ·
+                        输出 {number.format(tokens.today.completion_tokens)}</small>
                 </div>
                 <div className="admin-stat-card">
                     <span>近 7 天总消耗</span>
                     <strong>{number.format(tokens.days_7.total_tokens)}</strong>
-                    <small>输入 {number.format(tokens.days_7.prompt_tokens)} · 输出 {number.format(tokens.days_7.completion_tokens)}</small>
+                    <small>输入 {number.format(tokens.days_7.prompt_tokens)} ·
+                        输出 {number.format(tokens.days_7.completion_tokens)}</small>
                 </div>
                 <div className="admin-stat-card">
                     <span>累计总消耗</span>
                     <strong>{number.format(tokens.total.total_tokens)}</strong>
-                    <small>输入 {number.format(tokens.total.prompt_tokens)} · 输出 {number.format(tokens.total.completion_tokens)}</small>
+                    <small>输入 {number.format(tokens.total.prompt_tokens)} ·
+                        输出 {number.format(tokens.total.completion_tokens)}</small>
                 </div>
             </div>
             <p className="admin-subnote">统计模型返回的用量，含补译和重试。升级前的用量按已保存短文统计。</p>
@@ -507,7 +540,10 @@ function UserControls({user, defaultLimit, loading, onChanged, onSearchIp}: {
     onChanged: () => void;
     onSearchIp: (ip: string) => void;
 }) {
-    const [customLimit, setCustomLimit] = useState(String(user.daily_generation_limit ?? ''));
+    const serverLimit = String(user.daily_generation_limit ?? '');
+    const [baseLimit, setBaseLimit] = useState(serverLimit);
+    const [customLimit, setCustomLimit] = useState(serverLimit);
+    const [conflictLimit, setConflictLimit] = useState<string | null>(null);
     const [issuedReset, setIssuedReset] = useState<IssuedReset | null>(null);
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState('');
@@ -521,6 +557,20 @@ function UserControls({user, defaultLimit, loading, onChanged, onSearchIp}: {
         controls.current?.scrollIntoView({block: 'nearest'});
     }, []);
 
+    useEffect(() => {
+        if (serverLimit === baseLimit) {
+            setConflictLimit(null);
+            return;
+        }
+        if (customLimit === baseLimit) {
+            setCustomLimit(serverLimit);
+            setBaseLimit(serverLimit);
+            setConflictLimit(null);
+        } else {
+            setConflictLimit(serverLimit);
+        }
+    }, [serverLimit, baseLimit, customLimit]);
+
     async function runAction(confirmText: string, action: () => Promise<string>) {
         if (disabled || !window.confirm(confirmText)) return;
         setBusy(true);
@@ -531,6 +581,7 @@ function UserControls({user, defaultLimit, loading, onChanged, onSearchIp}: {
             setNotice(await action());
             onChanged();
         } catch (err) {
+            if (err instanceof ApiError && err.code === 'quota_conflict') onChanged();
             setError(message(err));
         } finally {
             setBusy(false);
@@ -539,10 +590,21 @@ function UserControls({user, defaultLimit, loading, onChanged, onSearchIp}: {
 
     function saveLimit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
+        if (conflictLimit !== null) {
+            setError('该用户的每日上限已在其他位置变更，请先选择采用最新值或确认覆盖。');
+            return;
+        }
         const limit = customLimit === '' ? null : Number(customLimit);
+        const expected = baseLimit === '' ? null : Number(baseLimit);
         const next = limit === null ? `全站默认值（${defaultLimit} 次）` : `${limit} 次`;
         void runAction(`确认将「${target}」的每日 AI 上限设为${next}？`, async () => {
-            await api('/admin/users/quota', {body: {uid, daily_generation_limit: limit}});
+            await api('/admin/users/quota', {
+                body: {uid, daily_generation_limit: limit, expected_daily_generation_limit: expected}
+            });
+            const savedStr = limit === null ? '' : String(limit);
+            setBaseLimit(savedStr);
+            setCustomLimit(savedStr);
+            setConflictLimit(null);
             return '已更新每日 AI 上限。';
         });
     }
@@ -561,7 +623,7 @@ function UserControls({user, defaultLimit, loading, onChanged, onSearchIp}: {
                            title={`留空使用全站默认值（${defaultLimit} 次）`} disabled={disabled}
                            value={customLimit} onChange={event => setCustomLimit(event.target.value)}/>
                 </label>
-                <button type="submit" disabled={disabled}>保存上限</button>
+                <button type="submit" disabled={disabled || conflictLimit !== null}>保存上限</button>
                 <button type="button" disabled={disabled} onClick={() => void runAction(
                     `确认重置「${target}」今日已用 AI 额度？`,
                     async () => {
@@ -597,6 +659,27 @@ function UserControls({user, defaultLimit, loading, onChanged, onSearchIp}: {
                 )}>{user.disabled_at ? '恢复账号' : '停用账号'}</button>
             </div>
         </div>
+        {conflictLimit !== null && <div className="admin-error-box" role="alert">
+            <p>
+                该用户的每日上限已更新为 <strong>{conflictLimit ? `${conflictLimit} 次` : `默认 ${defaultLimit} 次`}</strong>，
+                与当前未保存输入（{customLimit ? `${customLimit} 次` : `默认 ${defaultLimit} 次`}）不一致。
+            </p>
+            <div className="admin-btn-row">
+                <button type="button" disabled={disabled} onClick={() => {
+                    setCustomLimit(serverLimit);
+                    setBaseLimit(serverLimit);
+                    setConflictLimit(null);
+                    setError('');
+                }}>采用最新值
+                </button>
+                <button type="button" disabled={disabled} onClick={() => {
+                    setBaseLimit(serverLimit);
+                    setConflictLimit(null);
+                    setError('');
+                }}>保留当前输入
+                </button>
+            </div>
+        </div>}
         {notice && <p className="admin-notice" role="status">{notice}</p>}
         {error && <p className="admin-error-box" role="alert">{error}</p>}
         {issuedReset && <div className="admin-secret-box" role="region" aria-label="一次性重置密码口令">
@@ -813,7 +896,9 @@ function UsersTab() {
 
 function SettingsTab() {
     const [payload, setPayload] = useState<SiteSettingsPayload | null>(null);
+    const [settingsReady, setSettingsReady] = useState(false);
     const [invites, setInvites] = useState<InviteItem[]>([]);
+    const [invitesError, setInvitesError] = useState('');
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -834,26 +919,42 @@ function SettingsTab() {
     const [customCode, setCustomCode] = useState('');
     const [reloadTick, setReloadTick] = useState(0);
 
+    function applyLoadedSettings(settingsData: SiteSettingsPayload) {
+        setPayload(settingsData);
+        const s = settingsData.settings;
+        setRegMode(s.registration_mode);
+        setUserLimit(s.daily_user_ai_limit);
+        setGlobalLimit(s.daily_global_ai_limit);
+        setGlobalTokenLimit(s.daily_global_token_limit);
+        setAiPaused(s.ai_paused);
+        setAnnouncement(s.announcement);
+        setExpiresAt(toBeijingDatetimeInput(s.announcement_expires_at));
+        setSettingsReady(true);
+    }
+
     useEffect(() => {
         const controller = new AbortController();
         setLoading(true);
-        Promise.all([
+        setSettingsReady(false);
+        Promise.allSettled([
             api<SiteSettingsPayload>('/admin/settings', {signal: controller.signal}),
             api<{ items: InviteItem[] }>('/admin/invites', {signal: controller.signal}),
-        ]).then(([settingsData, invitesData]) => {
-            setPayload(settingsData);
-            setInvites(invitesData.items);
-            const s = settingsData.settings;
-            setRegMode(s.registration_mode);
-            setUserLimit(s.daily_user_ai_limit);
-            setGlobalLimit(s.daily_global_ai_limit);
-            setGlobalTokenLimit(s.daily_global_token_limit);
-            setAiPaused(s.ai_paused);
-            setAnnouncement(s.announcement);
-            setExpiresAt(s.announcement_expires_at ? new Date(s.announcement_expires_at).toISOString().slice(0, 16) : '');
-            setError('');
-        }).catch(err => {
-            if (!controller.signal.aborted) setError(message(err));
+        ]).then(([settingsResult, invitesResult]) => {
+            if (controller.signal.aborted) return;
+            if (settingsResult.status === 'fulfilled') {
+                applyLoadedSettings(settingsResult.value);
+                setError('');
+            } else {
+                setPayload(null);
+                setSettingsReady(false);
+                setError(message(settingsResult.reason));
+            }
+            if (invitesResult.status === 'fulfilled') {
+                setInvites(invitesResult.value.items);
+                setInvitesError('');
+            } else {
+                setInvitesError(message(invitesResult.reason));
+            }
         }).finally(() => {
             if (!controller.signal.aborted) setLoading(false);
         });
@@ -862,12 +963,13 @@ function SettingsTab() {
 
     async function saveSettings(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        if (busy || !window.confirm('确认保存站点动态配置？新配置将立即生效。')) return;
+        if (busy || loading || !settingsReady || !payload) return;
+        if (!window.confirm('确认保存站点动态配置？新配置将立即生效。')) return;
         setBusy(true);
         setError('');
         setNotice('');
         try {
-            await api('/admin/settings', {
+            const saved = await api<{ ok: boolean; settings: SiteSettingsPayload['settings'] }>('/admin/settings', {
                 body: {
                     registration_mode: regMode,
                     daily_user_ai_limit: Number(userLimit),
@@ -875,11 +977,11 @@ function SettingsTab() {
                     daily_global_token_limit: Number(globalTokenLimit),
                     ai_paused: aiPaused,
                     announcement,
-                    announcement_expires_at: expiresAt ? new Date(expiresAt).toISOString() : null,
+                    announcement_expires_at: fromBeijingDatetimeInput(expiresAt),
                 }
             });
+            applyLoadedSettings({...payload, settings: saved.settings});
             setNotice('站点动态配置已保存并生效。');
-            setReloadTick(v => v + 1);
         } catch (err) {
             setError(message(err));
         } finally {
@@ -944,45 +1046,60 @@ function SettingsTab() {
         <div className="admin-grid">
             <form className="admin-panel admin-pad admin-form-stack" onSubmit={saveSettings}>
                 <h2>运营开关与配额保护</h2>
+                {!settingsReady && <p className="admin-subnote" role="status">
+                    {loading ? '正在读取当前站点配置，读取完成前暂不可保存…' : '站点配置读取失败，请点击右上角「刷新」重试后再修改。'}
+                </p>}
                 <label>注册策略
-                    <select value={regMode} onChange={e => setRegMode(e.target.value as 'open' | 'invite' | 'closed')}>
+                    <select disabled={busy || !settingsReady} value={regMode}
+                            onChange={e => setRegMode(e.target.value as 'open' | 'invite' | 'closed')}>
                         {Object.entries(registrationLabels).map(([key, label]) =>
                             <option key={key} value={key}>{label}</option>)}
                     </select>
                 </label>
                 <div className="admin-form-cols">
                     <label>单用户每日 AI 上限（1–500）
-                        <input type="number" min={1} max={500} required value={userLimit}
-                               onChange={e => setUserLimit(Number(e.target.value))}/>
+                        <input type="number" min={1} max={500} required disabled={busy || !settingsReady}
+                               value={userLimit} onChange={e => setUserLimit(Number(e.target.value))}/>
                     </label>
                     <label>全站每日生成次数上限（0=不限）
-                        <input type="number" min={0} max={100000} required value={globalLimit}
-                               onChange={e => setGlobalLimit(Number(e.target.value))}/>
+                        <input type="number" min={0} max={100000} required disabled={busy || !settingsReady}
+                               value={globalLimit} onChange={e => setGlobalLimit(Number(e.target.value))}/>
                     </label>
                 </div>
                 <label>全站每日总 Token 上限（0=不限）
-                    <input type="number" min={0} max={100000000} required value={globalTokenLimit}
-                           onChange={e => setGlobalTokenLimit(Number(e.target.value))}/>
+                    <input type="number" min={0} max={100000000} required disabled={busy || !settingsReady}
+                           value={globalTokenLimit} onChange={e => setGlobalTokenLimit(Number(e.target.value))}/>
                     <small>每次调用会预留输入估算量和最大输出量，余额不足时暂停新请求，结束后按模型上报用量结算。</small>
                 </label>
                 <label className="admin-check">
-                    <input type="checkbox" checked={aiPaused} onChange={e => setAiPaused(e.target.checked)}/>
+                    <input type="checkbox" disabled={busy || !settingsReady} checked={aiPaused}
+                           onChange={e => setAiPaused(e.target.checked)}/>
                     <span><strong>暂停全站 AI 生成与补译</strong>（应急开关，学习端仍可粘贴导入与做题）</span>
                 </label>
                 <hr className="admin-divider"/>
-                <h2>学习端顶部公告横幅</h2>
+                <div className="admin-flex-between">
+                    <h2>学习端顶部公告横幅</h2>
+                    {Boolean(payload?.settings.announcement.trim()) &&
+                        <span className="admin-status-badge" data-disabled={!payload?.settings.active_announcement}>
+                            {payload?.settings.active_announcement ? '生效中' : '已过期'}
+                        </span>}
+                </div>
+                {Boolean(payload?.settings.announcement.trim()) && !payload?.settings.active_announcement &&
+                    <p className="admin-subnote" role="status">当前已保存的公告已超过到期时间，学习端顶部已自动隐藏该横幅。</p>}
                 <label>公告内容（留空即关闭横幅，最多 300 字）
-                    <textarea rows={2} maxLength={300} placeholder="例如：今晚 23:00 进行例行维护，粘贴导入不受影响。"
+                    <textarea rows={2} maxLength={300} disabled={busy || !settingsReady}
+                              placeholder="例如：今晚 23:00 进行例行维护，粘贴导入不受影响。"
                               value={announcement} onChange={e => setAnnouncement(e.target.value)}/>
                 </label>
-                <label>自动过期时间（可选）
-                    <input type="datetime-local" value={expiresAt} onChange={e => setExpiresAt(e.target.value)}/>
+                <label>自动过期时间（可选，北京时间）
+                    <input type="datetime-local" disabled={busy || !settingsReady}
+                           value={expiresAt} onChange={e => setExpiresAt(e.target.value)}/>
                 </label>
                 <div className="admin-btn-row">
-                    <button type="submit" className="admin-primary-btn" disabled={busy}>
-                        {busy ? '保存中…' : '保存站点设置'}
+                    <button type="submit" className="admin-primary-btn" disabled={busy || loading || !settingsReady}>
+                        {busy ? '保存中…' : !settingsReady && loading ? '读取配置中…' : '保存站点设置'}
                     </button>
-                    {announcement && <button type="button" disabled={busy} onClick={() => {
+                    {announcement && <button type="button" disabled={busy || !settingsReady} onClick={() => {
                         setAnnouncement('');
                         setExpiresAt('');
                     }}>清空公告草稿</button>}
@@ -991,6 +1108,7 @@ function SettingsTab() {
 
             <section className="admin-panel admin-pad admin-form-stack" aria-labelledby="admin-invites-heading">
                 <h2 id="admin-invites-heading">注册邀请码管理</h2>
+                {invitesError && <p className="admin-error-box" role="alert">{invitesError}</p>}
                 <p className="admin-subnote">当注册策略设为「仅邀请码注册」时，新用户须凭有效邀请码注册。</p>
                 {createdCode && <div className="admin-secret-box">
                     <div>
@@ -998,7 +1116,8 @@ function SettingsTab() {
                         <code>{createdCode}</code>
                     </div>
                     <div className="admin-btn-row">
-                        <button type="button" onClick={() => void navigator.clipboard?.writeText(createdCode)}>复制</button>
+                        <button type="button" onClick={() => void navigator.clipboard?.writeText(createdCode)}>复制
+                        </button>
                         <button type="button" onClick={() => setCreatedCode(null)}>隐藏</button>
                     </div>
                 </div>}
@@ -1051,7 +1170,8 @@ function SettingsTab() {
                                     <span className="admin-status-badge" data-disabled={!active}>
                                         {item.revoked_at ? '已作废' : expired ? '已过期' : exhausted ? '已用尽' : '有效'}
                                     </span>
-                                    {item.expires_at && <div className="admin-subnote">{formatDate(item.expires_at)}</div>}
+                                    {item.expires_at &&
+                                        <div className="admin-subnote">{formatDate(item.expires_at)}</div>}
                                 </td>
                                 <td>
                                     {!item.revoked_at ? <button type="button" disabled={busy}
@@ -1139,7 +1259,8 @@ function SystemTab() {
                     <span>关键密钥与外部连接</span>
                     <strong>{system.config.token_encryption_key_ready ? '加密就绪' : '缺少加密密钥'}</strong>
                     <small>
-                        模型 {modelModes[system.config.ai_mode]} · OIDC {system.config.maimemo_oidc_ready ? '已配置' : '模拟授权'}
+                        模型 {modelModes[system.config.ai_mode]} ·
+                        OIDC {system.config.maimemo_oidc_ready ? '已配置' : '模拟授权'}
                     </small>
                 </div>
             </div>
@@ -1178,7 +1299,13 @@ function SystemTab() {
                             </button>}
                     </div>
                     <ul className="admin-kv-list">
-                        <li><span>TOTP 验证器绑定时间</span><strong>{formatDate(system.security.totp_enrolled_at)}</strong></li>
+                        <li>
+                            <span>TOTP 验证器绑定时间</span><strong>{formatDate(system.security.totp_enrolled_at)}</strong>
+                        </li>
+                        <li>
+                            <span>网关后台 IP 白名单</span>
+                            <strong>{system.config.admin_ip_allowlist ? <code>{system.config.admin_ip_allowlist}</code> : '未配置'}</strong>
+                        </li>
                         <li>
                             <span>邮箱认证活跃限流窗口</span>
                             <strong>{system.security.rates.email_auth_windows} 个（共 {system.security.rates.email_auth_attempts} 次尝试）</strong>
@@ -1233,8 +1360,11 @@ function SystemTab() {
             </div> : <p className="admin-empty">{loading ? '正在加载审计日志…' : '暂无操作审计记录。'}</p>}
             <div className="admin-pager" role="group" aria-label="审计日志分页">
                 <span>第 {logPage} 页</span>
-                <button type="button" disabled={logPage <= 1 || loading} onClick={() => setLogPage(p => p - 1)}>上一页</button>
-                <button type="button" disabled={!logs?.has_more || loading} onClick={() => setLogPage(p => p + 1)}>下一页</button>
+                <button type="button" disabled={logPage <= 1 || loading} onClick={() => setLogPage(p => p - 1)}>上一页
+                </button>
+                <button type="button" disabled={!logs?.has_more || loading}
+                        onClick={() => setLogPage(p => p + 1)}>下一页
+                </button>
             </div>
         </section>
     </>;
@@ -1310,14 +1440,15 @@ function Login({enrolled, onLogin}: { enrolled: boolean; onLogin: () => void }) 
         <div className="admin-fields">
             {needsCode ? <>
                 {setup ? <div className="admin-enroll">
-                    <p>打开 Google Authenticator，点「+」扫描二维码，再输入应用显示的验证码。</p>
-                    <img src={setup.qr} alt="Google Authenticator 绑定二维码" width="216" height="216"/>
-                    <details>
-                        <summary>无法扫码？手动输入设置密钥</summary>
-                        <p>账号名称填「StoryVocab」，类型选「基于时间」。请勿分享此密钥。</p>
-                        <code>{setup.secret}</code>
-                    </details>
-                </div> : <p className="admin-instruction">打开 Google Authenticator，输入「StoryVocab」显示的 6 位验证码。</p>}
+                        <p>打开 Google Authenticator，点「+」扫描二维码，再输入应用显示的验证码。</p>
+                        <img src={setup.qr} alt="Google Authenticator 绑定二维码" width="216" height="216"/>
+                        <details>
+                            <summary>无法扫码？手动输入设置密钥</summary>
+                            <p>账号名称填「StoryVocab」，类型选「基于时间」。请勿分享此密钥。</p>
+                            <code>{setup.secret}</code>
+                        </details>
+                    </div> :
+                    <p className="admin-instruction">打开 Google Authenticator，输入「StoryVocab」显示的 6 位验证码。</p>}
                 <label htmlFor="admin-code">动态验证码</label>
                 <input id="admin-code" type="text" name="code" inputMode="numeric" autoComplete="one-time-code"
                        pattern="[0-9]{6}" maxLength={6} required autoFocus={!setup} placeholder="000000"
@@ -1329,7 +1460,8 @@ function Login({enrolled, onLogin}: { enrolled: boolean; onLogin: () => void }) 
                     <input id="admin-key" name="access_key" type={visible ? 'text' : 'password'}
                            placeholder="请输入管理员密钥" autoComplete="current-password" maxLength={64}
                            aria-invalid={!!error} aria-describedby={error ? 'admin-error' : undefined} required/>
-                    <button type="button" aria-label={visible ? '隐藏密钥' : '显示密钥'} onClick={() => setVisible(!visible)}>
+                    <button type="button" aria-label={visible ? '隐藏密钥' : '显示密钥'}
+                            onClick={() => setVisible(!visible)}>
                         <Icon name={visible ? 'hidden' : 'eye'}/>
                     </button>
                 </div>
@@ -1339,7 +1471,11 @@ function Login({enrolled, onLogin}: { enrolled: boolean; onLogin: () => void }) 
                 {busy ? '正在验证…' : setup ? '确认绑定并登录' : enrolled ? '验证并登录' : '下一步'}<Icon name="arrow"/>
             </button>
             {pending ? <div className="admin-restart">
-                <button type="button" disabled={busy} onClick={() => { setPending(null); setError(''); }}>返回上一步</button>
+                <button type="button" disabled={busy} onClick={() => {
+                    setPending(null);
+                    setError('');
+                }}>返回上一步
+                </button>
                 <span>请在 5 分钟内完成验证</span>
             </div> : enrolled ? <p>验证码只能使用一次，刚退出时请等待新码。</p>
                 : <p>首次绑定 Google Authenticator 需要管理员密钥。</p>}
