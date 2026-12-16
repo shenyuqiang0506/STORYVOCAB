@@ -19,6 +19,7 @@ import {Dictionary} from './Dictionary';
 import {Practice} from './Practice';
 import {markStoryHandled, sessionOwner} from './storage';
 import {Study} from './Study';
+import {UpdateButton} from './Updates';
 import './styles.css';
 
 const path = window.location.pathname;
@@ -89,8 +90,11 @@ function Shell({session, children}: { session: Session | null; children: ReactNo
             </div>
         </div>}
         <main className="wrap">{error && <p className="error" role="alert">{error}</p>}{children}</main>
-        <footer className="footer"><span>词境 · STORYVOCAB</span><span>从每日反馈开始复习</span><a
-            href="/admin">管理后台</a></footer>
+        <footer className="footer">
+            <span>词境 · STORYVOCAB</span>
+            <span>从每日反馈开始复习</span>
+            <div className="button-row"><UpdateButton/><a href="/admin">管理后台</a></div>
+        </footer>
     </>;
 }
 

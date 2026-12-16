@@ -173,6 +173,9 @@ nav [aria-current], .account [aria-current] {
 
 .footer {
     display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .5rem;
     justify-content: space-between;
     border-top: 1px solid var(--line);
     color: var(--muted);
@@ -200,9 +203,88 @@ nav [aria-current], .account [aria-current] {
     margin-bottom: 2rem;
 }
 
-.page-header > p:last-child {
+.page-header > p:not(.eyebrow) {
     color: var(--muted);
     max-width: 52ch;
+}
+
+.update-notice {
+    display: flex;
+    align-items: center;
+    width: fit-content;
+    max-width: 100%;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    color: var(--green);
+    font-size: .86rem;
+}
+
+.update-preview, .update-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 42px;
+    background: none;
+    border: 0;
+    color: inherit;
+    border-radius: 11px;
+}
+
+.update-preview {
+    gap: .55rem;
+    padding: .4rem .65rem;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+
+.update-preview strong {
+    flex: none;
+    font-size: .75rem;
+    background: var(--tint);
+    padding: .1rem .45rem;
+    border-radius: 6px;
+}
+
+.update-preview:hover span {
+    text-decoration: underline;
+    text-underline-offset: .2em;
+}
+
+.update-close {
+    min-width: 42px;
+    color: var(--muted);
+}
+
+.update-close:hover {
+    background: var(--tint);
+}
+
+.update-dialog article {
+    margin-top: .75rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--line);
+}
+
+.update-dialog h3 {
+    margin: .3rem 0 .7rem;
+}
+
+.update-dialog ul {
+    display: grid;
+    gap: .6rem;
+    padding-left: 1.25rem;
+    font-size: .94rem;
+    color: var(--muted);
+    text-wrap: pretty;
+}
+
+@media (min-width: 850px) {
+    .study-intro .update-notice {
+        grid-column: 2;
+        grid-row: 1 / 4;
+        place-self: center end;
+    }
 }
 
 .page-header p, .section-head p, .notice {
@@ -791,7 +873,7 @@ summary {
     padding-inline: .25rem;
 }
 
-.dictionary-dialog {
+.dictionary-dialog, .update-dialog {
     width: min(35rem, calc(100% - 2rem));
     max-height: 84dvh;
     overflow-y: auto;
@@ -882,7 +964,7 @@ summary {
     margin: 0 !important;
 }
 
-.dictionary-dialog::backdrop {
+.dictionary-dialog::backdrop, .update-dialog::backdrop {
     background: rgb(28 44 37 / 40%);
 }
 
@@ -1508,6 +1590,10 @@ summary {
 }
 
 @media (max-width: 540px) {
+    .footer > span:nth-child(2) {
+        display: none;
+    }
+
     .flash-panel > .section-head .switches {
         order: 1;
         flex-basis: 100%;

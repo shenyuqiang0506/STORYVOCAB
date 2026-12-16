@@ -1,5 +1,6 @@
 import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
 import {Icon} from './Icons';
+import {UpdateNotice} from './Updates';
 import {
     inferVocabularyForms,
     isTargetWord,
@@ -485,11 +486,12 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                                    }}>清空已选</button>;
 
     return <>
-        <header className="page-header">
+        <header className="page-header study-intro">
             <p className="eyebrow">DAILY REVIEW</p>
             <h1>{review ? '错词复练' : '今日选词'}</h1>
             <p>{review ? '用本轮错词再练一篇，也可以从今日反馈中补充目标词。'
                 : '从墨墨的当天首次反馈中挑选目标词，把它们放进一篇短文里练习。'}</p>
+            {!review && !flashOpen && !job.busy && <UpdateNotice/>}
         </header>
         {job.busy && <div className="notice job-banner">
             <strong>{job.progress}</strong>
