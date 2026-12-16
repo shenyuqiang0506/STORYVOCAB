@@ -10,8 +10,74 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=3" sizes="180x180"/>
     <link rel="manifest" href="/manifest.webmanifest?v=3"/>
     <title>词境 · StoryVocab</title>
+    <script>
+        // Run before Vite's external entry. Recovery must work even if React never loads.
+        (function () {
+            var failed = false;
+            window.reportPageLoad = function (event) {
+                if (window.fetch) fetch('/_load/' + event, {
+                    credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', keepalive: true
+                }).catch(function () {});
+            };
+            function showProblem() {
+                var notice = document.getElementById('load-problem');
+                if (notice) notice.hidden = false;
+                else document.addEventListener('DOMContentLoaded', showProblem, {once: true});
+            }
+            window.addEventListener('error', function (event) {
+                var el = event.target;
+                var kind = el.tagName === 'SCRIPT' ? 'script' :
+                    el.tagName === 'LINK' && el.rel === 'stylesheet' ? 'style' : '';
+                if (!kind) return;
+                var url = new URL(el.src || el.href, location.href);
+                if (url.origin !== location.origin || !/^\/assets\/index-[\w-]+\.(js|css)$/.test(url.pathname)) return;
+                if (el.hasAttribute('data-retry')) {
+                    failed = true;
+                    window.reportPageLoad(kind + '-failed');
+                    showProblem();
+                    return;
+                }
+                window.reportPageLoad(kind + '-retry');
+                setTimeout(function () {
+                    // A failed module URL stays failed in the document's module map.
+                    url.searchParams.set('retry', '1');
+                    var copy = document.createElement(el.tagName);
+                    copy.setAttribute('data-retry', '');
+                    copy.crossOrigin = 'anonymous';
+                    if (kind === 'script') {
+                        copy.type = 'module';
+                        copy.src = url.href;
+                    } else {
+                        copy.rel = 'stylesheet';
+                        copy.href = url.href;
+                    }
+                    copy.onload = function () { window.reportPageLoad(kind + '-recovered'); };
+                    document.head.appendChild(copy);
+                }, 900);
+            }, true);
+            setTimeout(function () {
+                var root = document.getElementById('root');
+                if (failed || !root || root.firstElementChild) return;
+                window.reportPageLoad('script-slow');
+                showProblem();
+                var observer = new MutationObserver(function () {
+                    if (!failed) document.getElementById('load-problem').hidden = true;
+                    observer.disconnect();
+                });
+                observer.observe(root, {childList: true});
+            }, 12000);
+        })();
+    </script>
 </head>
 <body>
+<noscript>请开启 JavaScript 后重新打开词境。</noscript>
+<div id="load-problem" role="alert" hidden
+     style="margin:2rem auto;padding:1.5rem;max-width:28rem;color:#23523f;background:#f8f5ec;border-radius:14px;font:16px/1.6 system-ui,sans-serif">
+    <strong>词境还没加载完成</strong>
+    <p style="margin:.6rem 0 1rem">请检查网络后刷新页面。如果仍然打不开，可以切换网络或用系统浏览器打开。</p>
+    <button type="button" onclick="location.reload()"
+            style="border:0;border-radius:8px;padding:.65rem 1.2rem;color:white;background:#23523f;font:inherit">刷新页面</button>
+</div>
 <div id="root"></div>
 <script type="module" src="/src/main.tsx"></script>
 </body>

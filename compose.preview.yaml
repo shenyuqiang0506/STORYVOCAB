@@ -61,6 +61,13 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:15173:80"
+    volumes:
+      - web_assets:/var/lib/storyvocab-web
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     depends_on:
       api:
         condition: service_healthy
@@ -68,3 +75,4 @@ services:
 
 volumes:
   mongo_data:
+  web_assets:

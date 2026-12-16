@@ -1,6 +1,6 @@
 import {Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent} from 'react';
 import {BrandMark, Icon} from './Icons';
-import {api, ApiError, message} from './api';
+import {api, ApiError, initialSession, message} from './api';
 import './admin.css';
 import {AdminPapers} from './AdminPapers';
 
@@ -1490,7 +1490,7 @@ export function Admin() {
     useEffect(() => {
         document.title = '管理后台 · 词境';
         const controller = new AbortController();
-        void api<AdminSession>('/admin/session', {signal: controller.signal}).then(setSession).catch(error => {
+        void initialSession<AdminSession>('/admin/session', controller.signal).then(setSession).catch(error => {
             if (!controller.signal.aborted) setError(message(error));
         });
         return () => controller.abort();

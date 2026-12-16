@@ -7,6 +7,7 @@ import {Admin} from './Admin';
 import {
     api,
     formatTime,
+    initialSession,
     masteryLabels,
     masteryLevels,
     message,
@@ -239,14 +240,16 @@ function App() {
 
     useEffect(() => {
         const controller = new AbortController();
-        void api<Session>('/auth/session', {signal: controller.signal}).then(setSession).catch(error => {
+        void initialSession<Session>('/auth/session', controller.signal).then(setSession).catch(error => {
             if (!controller.signal.aborted) setError(message(error));
         });
         return () => controller.abort();
     }, []);
 
     if (!session) return <Shell session={null}><p className={error ? 'error' : 'empty'}
-                                                  role={error ? 'alert' : 'status'}>{error || '正在连接词境服务…'}</p>
+                                                  role={error ? 'alert' : 'status'}>{error || '正在连接词境服务…'}
+        {error && <> <button type="button" className="text-button" onClick={() => window.location.reload()}>刷新页面</button></>}
+    </p>
     </Shell>;
     if (path === '/login/mock' && session.email) return <Shell session={session}><MockLogin/></Shell>;
     const story = path.match(/^\/stories\/([0-9a-f]{24})$/);

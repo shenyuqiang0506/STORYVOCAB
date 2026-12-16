@@ -129,7 +129,7 @@ export const masteryLabels: Record<MasteryLevel, string> = {
 export const masteryLevels: MasteryLevel[] = ['struggling', 'learning', 'familiar', 'mastered'];
 
 export class ApiError extends Error {
-    constructor(message: string, readonly code?: string) {
+    constructor(message: string, readonly code?: string, readonly status?: number) {
         super(message);
     }
 }
@@ -142,8 +142,42 @@ export async function api<T>(path: string, options: { body?: unknown; signal?: A
         signal: options.signal,
     });
     const payload = await response.json().catch(() => null);
-    if (!response.ok || payload === null) throw new ApiError(payload?.message ?? '无法连接词境服务，请稍后重试。', payload?.code);
+    if (!response.ok || payload === null) throw new ApiError(payload?.message ?? '无法连接词境服务，请稍后重试。', payload?.code, response.status);
     return payload as T;
+}
+
+declare global {
+    interface Window {
+        reportPageLoad?: (event: 'session-retry' | 'session-recovered' | 'session-failed') => void;
+    }
+}
+
+// Retry only the initial, read-only session check. Never replay a user action.
+export async function initialSession<T>(path: '/auth/session' | '/admin/session', signal: AbortSignal): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+        if (signal.aborted) throw signal.reason;
+        const request = new AbortController();
+        const cancel = () => request.abort();
+        signal.addEventListener('abort', cancel, {once: true});
+        const timeout = setTimeout(cancel, 10000);
+        try {
+            const session = await api<T>(path, {signal: request.signal});
+            if (attempt) window.reportPageLoad?.('session-recovered');
+            return session;
+        } catch (error) {
+            if (signal.aborted) throw error;
+            if (error instanceof ApiError && error.status && error.status >= 400 && error.status < 500) throw error;
+            if (attempt) {
+                window.reportPageLoad?.('session-failed');
+                throw new Error('暂时连不上词境，请检查网络后重试。');
+            }
+            window.reportPageLoad?.('session-retry');
+        } finally {
+            clearTimeout(timeout);
+            signal.removeEventListener('abort', cancel);
+        }
+        await new Promise(resolve => setTimeout(resolve, 900));
+    }
 }
 
 export const message = (error: unknown) => error instanceof Error ? error.message : '操作失败，请稍后重试。';
