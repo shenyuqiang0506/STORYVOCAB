@@ -53,12 +53,12 @@ export async function requestModel(model, options, messages, request, {db, signa
         });
         usage = reportedUsage(result?.usage);
         checkGeneration(combined);
-        if (!response.ok) throw new HttpError(502, 'model_unavailable', '模型拒绝了本次请求，请稍后重试。');
+        if (!response.ok) throw new HttpError(502, 'model_unavailable', '这次生成未能完成，请稍后重试。');
         return {choices: result?.choices, usage};
     } catch (error) {
         checkGeneration(combined);
         if (error instanceof HttpError) throw error;
-        throw new HttpError(502, 'model_unavailable', '暂时无法连接模型，请稍后重试。');
+        throw new HttpError(502, 'model_unavailable', '暂时无法连接 AI 服务，请稍后重试。');
     } finally {
         await settle?.(usage, dispatched);
     }

@@ -163,7 +163,7 @@ export async function reserveModelTokens(db, model, messages, maxTokens, now = n
         {$set: {holds: {$concatArrays: [holds, [{ticket, amount: budget, until: new Date(now.getTime() + 150_000)}]]}}}
     ]);
     if (!reserved.matchedCount) {
-        throw new HttpError(429, 'global_quota_reached', '今日全站剩余 Token 不足以执行本次请求，请稍后重试或粘贴短文。');
+        throw new HttpError(429, 'global_quota_reached', '今日全站剩余 AI 额度不足，请稍后再试或粘贴短文练习。');
     }
     return async (usage, dispatched = true) => {
         if (!dispatched) {

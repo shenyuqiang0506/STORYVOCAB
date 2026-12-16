@@ -26,7 +26,7 @@ export function cookie(req, name) {
 function tokenKey() {
     const hex = process.env.TOKEN_ENCRYPTION_KEY ?? '';
     if (!/^[a-f\d]{64}$/i.test(hex)) {
-        throw new HttpError(503, 'token_key_required', '请在服务端配置 TOKEN_ENCRYPTION_KEY 后重启 API。');
+        throw new HttpError(503, 'token_key_required', '暂时无法完成验证，请联系管理员。');
     }
     return Buffer.from(hex, 'hex');
 }
@@ -61,7 +61,7 @@ export async function getStoredToken(db, userId) {
     try {
         return decryptToken(encrypted);
     } catch {
-        throw new HttpError(503, 'maimemo_credentials', '无法读取保存的凭证。请检查服务端加密密钥后重新连接墨墨。');
+        throw new HttpError(503, 'maimemo_credentials', '暂时无法使用已保存的墨墨授权，请联系管理员。');
     }
 }
 

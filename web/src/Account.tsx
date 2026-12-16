@@ -96,7 +96,7 @@ function TokenForm({legacy, connected, envToken, next}: {
         <label>{legacy ? '旧墨墨 Token' : '墨墨 Token'}
             <input name="token" type="password" autoComplete="off" maxLength={4096} required={!envToken}/>
         </label>
-        {envToken && <p className="muted small">留空可使用本机已配置的调试 Token。</p>}
+        {envToken && <p className="muted small">留空将使用本机预设的墨墨 Token。</p>}
         <button className="button primary" type="submit" disabled={busy}>
             {busy ? '正在验证…' : legacy ? '进入旧账号' : connected ? '验证并更换 Token' : '验证并连接'}
         </button>
@@ -225,7 +225,7 @@ export function Account({session, onRefresh}: { session: Session; onRefresh?: ()
     async function manage(action: 'maimemo' | 'history') {
         const descriptions = {
             maimemo: isFixture ? '退出模拟墨墨词表并回到普通邮箱账号状态？' : '解绑墨墨背单词并删除词境保存的 Token？',
-            history: '永久清空词境里的短文、答题记录和词汇快照？'
+            history: '永久清空词境里的短文、答题记录和已同步的词表？'
         };
         if (pending || !window.confirm(descriptions[action])) return;
         setPending(true);

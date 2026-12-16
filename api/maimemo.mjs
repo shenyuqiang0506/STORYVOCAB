@@ -83,7 +83,7 @@ export async function maimemoRequest(token, path, {method = 'GET', body} = {}) {
                 const payload = await response.json();
                 return payload?.data ?? payload;
             } catch {
-                throw new HttpError(502, 'maimemo_invalid_response', '墨墨返回的数据格式无法识别。');
+                throw new HttpError(502, 'maimemo_invalid_response', '暂时无法读取墨墨数据，请稍后重试。');
             }
         }
         const status = response.status;
@@ -94,7 +94,7 @@ export async function maimemoRequest(token, path, {method = 'GET', body} = {}) {
             continue;
         }
         if (status === 401 || status === 403) {
-            throw new HttpError(status, 'maimemo_credentials', '墨墨 Token 已失效，或当前账号没有接口权限。');
+            throw new HttpError(status, 'maimemo_credentials', '墨墨授权已失效或权限不足，请重新连接墨墨。');
         }
         if (status === 429) throw new HttpError(429, 'maimemo_rate_limit', '墨墨请求达到频率上限，请稍后刷新。');
         const localStatus = status >= 500 ? 502 : 422;
@@ -136,14 +136,14 @@ export async function readToday(token, mode) {
         await maimemoRequest(token, todayPath, {method: 'POST', body: {limit: 1000}});
     const todayItems = response?.today_items;
     if (!Array.isArray(todayItems) || todayItems.length > 1000) {
-        throw new HttpError(502, 'maimemo_invalid_response', '墨墨今日词汇的格式与接口文档不符。');
+        throw new HttpError(502, 'maimemo_invalid_response', '暂时无法读取墨墨的今日词汇，请稍后重试。');
     }
     const items = new Map();
     for (const item of todayItems) {
         if (!item || typeof item.voc_id !== 'string' || !item.voc_id || typeof item.voc_spelling !== 'string' ||
             !Number.isInteger(item.order) || typeof item.is_new !== 'boolean' || typeof item.is_finished !== 'boolean' ||
             (item.first_response != null && typeof item.first_response !== 'string')) {
-            throw new HttpError(502, 'maimemo_invalid_response', '墨墨今日词汇的格式与接口文档不符。');
+            throw new HttpError(502, 'maimemo_invalid_response', '暂时无法读取墨墨的今日词汇，请稍后重试。');
         }
         items.set(item.voc_id, {
             voc_id: item.voc_id, spelling: item.voc_spelling, order: item.order,

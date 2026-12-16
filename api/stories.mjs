@@ -217,7 +217,7 @@ export async function translateReadingParagraph(paragraph, reserve = async () =>
     if (!missing.length) return sentences;
     const generation = generationAvailability();
     if (generation.mode !== 'compatible') {
-        throw new HttpError(503, 'model_not_configured', '当前未配置 AI 译文服务。');
+        throw new HttpError(503, 'model_not_configured', '逐句翻译暂不可用，请稍后再试。');
     }
     await reserve();
     const {choices} = await requestModel(process.env.AI_MODEL, {
@@ -241,7 +241,7 @@ export async function translateReadingParagraph(paragraph, reserve = async () =>
         if (!missing.every(({index}) => byIndex.has(index))) throw new Error('Translation indices do not match');
         return sentences.map(({en, zh}, index) => ({en, zh: zh || byIndex.get(index)}));
     } catch {
-        throw new HttpError(502, 'model_invalid_translation', '模型未返回完整的逐句译文，请重试。');
+        throw new HttpError(502, 'model_invalid_translation', '逐句译文不完整，请重试。');
     }
 }
 
@@ -257,19 +257,19 @@ export async function generateStory(body, request = fetch, reserve = async () =>
     const exam = style === examStyle;
     const metadata = {prompt_version: exam ? 'postgraduate-reading-v6' : 'story-v7', level, style, deep_thinking};
     if (deep_thinking && !generation.deep_thinking_model) {
-        throw new HttpError(503, 'deep_thinking_unavailable', '深度思考需要配置 DeepSeek 官方 API。');
+        throw new HttpError(503, 'deep_thinking_unavailable', '深度思考暂不可用，请关闭后重试。');
     }
     if (generation.mode === 'fixture') {
-        if (exam) throw new HttpError(503, 'model_not_configured', '考研英语阅读需要配置真实 AI 模型。');
+        if (exam) throw new HttpError(503, 'model_not_configured', '暂时无法生成考研英语阅读短文，你可以粘贴短文练习。');
         if (words.length !== generation.sample_words.length || !words.map(normalizeWord).every(word => generation.sample_words.includes(word))) {
-            throw new HttpError(400, 'fixture_words', '样例模式支持 art 和 recall。其他词可粘贴短文练习，或配置真实模型。');
+            throw new HttpError(400, 'fixture_words', '样例短文仅支持 art 和 recall。练习其他词时，请粘贴包含这些词的短文。');
         }
         await reserve();
         return {story: assertCoverage(modelStory(fixture, targets)), ...metadata, prompt_version: 'fixture-v2', model: 'fixture'};
     }
 
     if (generation.mode === 'unavailable') {
-        throw new HttpError(503, 'model_not_configured', '请配置 AI_BASE_URL、AI_MODEL 和 AI_API_KEY。');
+        throw new HttpError(503, 'model_not_configured', 'AI 生成暂不可用，你可以粘贴短文继续练习。');
     }
     await reserve();
     const {AI_MODEL} = process.env;
@@ -329,7 +329,7 @@ export async function generateStory(body, request = fetch, reserve = async () =>
     }
     throw new HttpError(502, 'model_invalid_story', missing.length
         ? `短文仍缺少目标词：${missing.join('、')}。请重试，或减少选词后再生成。`
-        : '模型未返回完整的双语短文，请重新生成。', missing.length ? {missing} : undefined);
+        : '双语短文不完整，请重新生成。', missing.length ? {missing} : undefined);
 }
 
 function choiceDraft(draft) {
@@ -669,7 +669,7 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
     });
 
     function generationKey(userId, id) {
-        if (typeof id !== 'string' || !/^[a-z0-9-]{8,80}$/i.test(id)) throw badInput('生成请求编号无效。');
+        if (typeof id !== 'string' || !/^[a-z0-9-]{8,80}$/i.test(id)) throw badInput('无法确认生成进度，请查看练习历史。');
         return hash(JSON.stringify([userId, id]));
     }
 
@@ -702,11 +702,11 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
         const {user_id} = req.session;
         const {request_id, words, level, style, deep_thinking, background = false} = req.body ?? {};
         if (typeof background !== 'boolean' || (background && request_id === undefined)) {
-            throw badInput('后台生成需要有效的请求编号。');
+            throw badInput('无法开始生成，请刷新页面后重试。');
         }
         const key = request_id === undefined ? null : generationKey(user_id, request_id);
         const fingerprint = hash(JSON.stringify([words, level, style, deep_thinking]));
-        const conflict = () => new HttpError(409, 'generation_conflict', '该请求编号已用于其他生成内容。');
+        const conflict = () => new HttpError(409, 'generation_conflict', '本次提交与之前的选词或设置不一致，请刷新后重试。');
         let task = key && generations.get(key);
         if (task && task.fingerprint !== fingerprint) throw conflict();
         if (!task) {

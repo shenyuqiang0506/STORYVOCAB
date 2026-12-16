@@ -161,7 +161,7 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose}
     return <section ref={containerRef} className="surface flash-panel" aria-label="错词闪练">
         <div className="section-head">
             <div>
-                <p className="eyebrow">ZERO-AI FLASH DRILL</p>
+                <p className="eyebrow">FLASH DRILL</p>
                 <h2>错词闪练</h2>
             </div>
             {!result && items.length > 0 && <div className="switches" role="group" aria-label="闪练模式">
@@ -267,7 +267,7 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose}
         {result && <div className="form-stack">
             <div className="notice score-actions">
                 <strong role="status">
-                    本轮闪练答对 {result.correct_count} / {result.total_count} 词 · {Math.round(result.ratio * 100)}%（0 Token 消耗，已同步推进复习阶梯）
+                    本轮闪练答对 {result.correct_count} / {result.total_count} 词 · {Math.round(result.ratio * 100)}%
                 </strong>
                 <div className="button-row">
                     <button type="button" className="button primary" onClick={() => setReloadTick(v => v + 1)}>

@@ -535,7 +535,7 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                 {connected && <>
                     <p className="muted small">{snapshot?.study_date ?? '北京时间'}{snapshot?.synced_at && ` · 上次同步 ${formatTime(snapshot.synced_at)}`}</p>
                     {snapshot?.possibly_incomplete &&
-                        <p className="notice">本次达到墨墨接口上限，今日词汇可能不完整。</p>}
+                        <p className="notice">本次同步已达上限，部分今日词汇可能未显示。</p>}
                     <div className="switches" aria-label="反馈筛选">
                         {filters.map(([key, label]) => <button key={key} type="button" aria-pressed={key === filter}
                                                                onClick={() => {
@@ -685,8 +685,8 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                 </div>
                 {generation.mode === 'unavailable' &&
                     <p className="notice">{generation.paused
-                        ? '当前站点已临时暂停 AI 生成，可通过粘贴短文继续练习。'
-                        : '当前可通过粘贴短文来练习，AI 生成需要先配置模型。'}</p>}
+                        ? 'AI 生成已暂停，你可以粘贴短文继续练习。'
+                        : 'AI 生成暂不可用，你可以粘贴短文继续练习。'}</p>}
                 <form className="form-stack" onSubmit={create}>
                     {form === 'ai' && sample && <>
                         <p className="notice">样例短文使用 {sample.join(' 和 ')}。你可以切到「粘贴短文」，用当前选词练习。</p>
@@ -718,7 +718,7 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                             </div>
                             <span id="deep-thinking-model" className="muted small">{deepThinkingModel
                                 ? deepThinking ? '使用 DeepSeek Pro' : '开启后使用 DeepSeek Pro'
-                                : '配置 DeepSeek 官方 API 后可开启'}</span>
+                                : '暂不可用'}</span>
                         </div>
                     </>}
                     {form === 'import' && <>
