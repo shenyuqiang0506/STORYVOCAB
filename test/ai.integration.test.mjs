@@ -404,3 +404,74 @@ test('disabling an account aborts in-flight background generation, releases quot
     assert.equal(await stories.countDocuments({user_id: 'alice'}), 0);
     assert.equal((await post('generate', body(), 403)).code, 'account_disabled');
 });
+
+test('flash drill and multi-context lookup advance review ladder and mastery with zero AI calls', options, async t => {
+    const {db, post, get, tokens, used} = await setup(t, () => assert.fail('flash drill must not call AI model'));
+    const first = await post('stories/import', {
+        title: 'Public Speech',
+        en_paragraphs: ['She addressed the students calmly. Art inspired them.'],
+        zh_paragraphs: ['她平静地向学生发表演说。艺术启发了他们。'],
+        vocabulary: [{word: 'address', meaning: '发表演说'}, {word: 'art', meaning: '艺术'}]
+    }, 201);
+    const second = await post('stories/import', {
+        title: 'Policy Reform',
+        en_paragraphs: ['The committee recalled how they addressed urgent risks.'],
+        zh_paragraphs: ['委员会回想起他们如何应对紧迫风险。'],
+        vocabulary: [{word: 'recall', meaning: '回想'}, {word: 'address', meaning: '应对、处理'}]
+    }, 201);
+
+    const yesterday = new Date(Date.now() - 86_400_000);
+    await post(`generations/${first.id}/practice`, {attempt_id: randomUUID(), answers: {1: 'wrong', 2: 'art'}}, 200);
+    await post(`generations/${second.id}/practice`, {attempt_id: randomUUID(), answers: {1: 'wrong', 2: 'wrong'}}, 200);
+    await db.collection('practice_sessions').updateMany({user_id: 'alice'}, {$set: {checked_at: yesterday}});
+
+    const before = await get('reviews');
+    assert.deepEqual(before.due.sort(), ['address', 'recall']);
+    assert.equal(before.mastery.find(m => m.key === 'address')?.level, 'struggling');
+    assert.equal(before.mastery.find(m => m.key === 'recall')?.level, 'learning');
+    assert.equal(before.mastery.find(m => m.key === 'art')?.level, 'familiar');
+
+    const round = await get('reviews/flash?limit=5');
+    assert.equal(round.items.length, 2);
+    for (const card of round.items) {
+        assert.equal(card.options.length, 4);
+        assert.ok(card.options.includes(card.surface));
+        assert.ok(card.segments.some(seg => seg.hit));
+    }
+
+    const attemptId = randomUUID();
+    const submitted = await post('reviews/flash', {
+        attempt_id: attemptId,
+        items: round.items.map(card => ({
+            word: card.word,
+            story_id: card.story_id,
+            answer: card.word === 'address' ? card.surface : 'recal',
+        }))
+    }, 200);
+    assert.equal(submitted.correct_count, 1);
+    assert.equal(submitted.items.find(item => item.word === 'recall')?.near, true);
+    assert.deepEqual(submitted.reviews.due, []);
+    assert.equal(submitted.reviews.pending, 2);
+    assert.equal(submitted.reviews.next_date, studyDate(new Date(Date.now() + 86_400_000)));
+    assert.equal(submitted.reviews.mastery.find(m => m.key === 'address')?.level, 'learning');
+    assert.equal(submitted.reviews.mastery.find(m => m.key === 'address')?.step, 1);
+    assert.equal(submitted.reviews.mastery.find(m => m.key === 'recall')?.level, 'struggling');
+
+    // Idempotent replay with identical answers returns same result; altered answers conflict
+    const replayed = await post('reviews/flash', {
+        attempt_id: attemptId,
+        items: round.items.map(card => ({
+            word: card.word,
+            story_id: card.story_id,
+            answer: card.word === 'address' ? card.surface : 'recal',
+        }))
+    }, 200);
+    assert.equal(replayed.checked_at, submitted.checked_at);
+    await post('reviews/flash', {
+        attempt_id: attemptId,
+        items: round.items.map(card => ({word: card.word, story_id: card.story_id, answer: 'different'}))
+    }, 409);
+
+    assert.equal(await used('alice'), 0);
+    assert.equal(await tokens(), 0);
+});

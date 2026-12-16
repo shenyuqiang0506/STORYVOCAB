@@ -1,11 +1,13 @@
-import {isTargetWord, normalizeWord} from '../shared/cloze.mjs';
+import {isTargetWord, lemmaCandidates, normalizeWord} from '../shared/cloze.mjs';
 import {studyDate} from './study.mjs';
 
 const intervals = [1, 3, 7];
+const tierRank = {struggling: 0, learning: 1, familiar: 2, mastered: 3};
 
 // Replay saved attempts in order. A redo before the due date cannot skip an interval.
 export async function reviewSchedule(attempts, now = new Date()) {
     const pending = new Map();
+    const stats = new Map();
     const today = studyDate(now);
     for await (const {checked_at, words, answer_items} of attempts) {
         const date = studyDate(checked_at);
@@ -14,23 +16,107 @@ export async function reviewSchedule(attempts, now = new Date()) {
             const word = words?.[group_id - 1];
             if (typeof word !== 'string' || !isTargetWord(word) || typeof correct !== 'boolean') continue;
             const key = normalizeWord(word);
+
+            const stat = stats.get(key) ?? {
+                word,
+                correct_count: 0,
+                wrong_count: 0,
+                wrong_streak: 0,
+                graduated: false,
+                last_checked_at: checked_at,
+            };
+            stat.word = word;
+            if (checked_at >= stat.last_checked_at) stat.last_checked_at = checked_at;
+            if (correct) {
+                stat.correct_count++;
+                stat.wrong_streak = 0;
+            } else {
+                stat.wrong_count++;
+                stat.wrong_streak++;
+            }
+            stats.set(key, stat);
+
             const current = pending.get(key);
             if (correct && (!current || date < current.due)) continue;
             const step = correct ? current.step + 1 : 0;
             if (step === intervals.length) {
                 pending.delete(key);
+                stat.graduated = true;
             } else {
+                if (!correct) stat.graduated = false;
                 const due = studyDate(new Date(+checked_at + intervals[step] * 86_400_000));
                 pending.set(key, {word, due, step});
             }
         }
     }
+
+    const mastery_counts = {struggling: 0, learning: 0, familiar: 0, mastered: 0, total: 0};
+    const mastery = [];
+    for (const [key, stat] of stats) {
+        const active = pending.get(key);
+        let level;
+        if (active) {
+            if (active.step === 0 && (stat.wrong_count >= 2 || stat.wrong_streak >= 2)) {
+                level = 'struggling';
+            } else if (active.step <= 1) {
+                level = 'learning';
+            } else {
+                level = 'familiar';
+            }
+        } else if (stat.graduated || stat.correct_count >= 2) {
+            level = 'mastered';
+        } else {
+            level = 'familiar';
+        }
+        mastery_counts[level]++;
+        mastery_counts.total++;
+        const total = stat.correct_count + stat.wrong_count;
+        const is_due = Boolean(active && active.due <= today);
+        mastery.push({
+            word: active?.word ?? stat.word,
+            key,
+            level,
+            step: active ? active.step : (stat.graduated ? intervals.length : null),
+            due: active?.due ?? null,
+            is_due,
+            correct_count: stat.correct_count,
+            wrong_count: stat.wrong_count,
+            accuracy: total ? Math.round((stat.correct_count / total) * 1000) / 1000 : 0,
+            last_checked_at: stat.last_checked_at,
+        });
+    }
+    mastery.sort((a, b) =>
+        Number(b.is_due) - Number(a.is_due) ||
+        tierRank[a.level] - tierRank[b.level] ||
+        b.wrong_count - a.wrong_count ||
+        a.word.localeCompare(b.word)
+    );
+
+    const flash_candidates = mastery.filter(item =>
+        item.is_due || item.level === 'struggling' || item.level === 'learning' ||
+        (item.level === 'familiar' && item.wrong_count > 0)
+    );
+
     const ordered = [...pending.values()].sort((a, b) => a.due.localeCompare(b.due) || a.word.localeCompare(b.word));
     return {
         due: ordered.filter(item => item.due <= today).map(item => item.word),
         next_date: ordered.find(item => item.due > today)?.due ?? null,
-        pending: ordered.length
+        pending: ordered.length,
+        mastery,
+        mastery_counts,
+        flash_available: flash_candidates.length,
     };
+}
+
+export function findMasteryForWord(reviews, rawWord) {
+    if (!reviews?.mastery?.length || typeof rawWord !== 'string') return null;
+    const key = normalizeWord(rawWord);
+    const byKey = new Map(reviews.mastery.map(item => [item.key, item]));
+    if (byKey.has(key)) return byKey.get(key);
+    for (const candidate of lemmaCandidates(key)) {
+        if (byKey.has(candidate)) return byKey.get(candidate);
+    }
+    return null;
 }
 
 export async function userReviews(db, userId) {

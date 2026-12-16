@@ -7,7 +7,8 @@ import {findWord} from './dictionary.mjs';
 import {HttpError, badInput, isServerFault} from './errors.mjs';
 import {configureMaimemo} from './maimemo.mjs';
 import {recoverDailyQuotas} from './quotas.mjs';
-import {registerStories} from './stories.mjs';
+import {findMasteryForWord, userReviews} from './reviews.mjs';
+import {registerStories, wordContexts} from './stories.mjs';
 import {createStudyService} from './study.mjs';
 
 const {client, db} = await connectDatabase();
@@ -52,8 +53,15 @@ registerAccountData(app, db, authorize);
 registerAdmin(app, db, origin);
 registerStories(app, db, authorize);
 
-app.get('/api/dictionary', authorize, (req, res) => {
-    res.json({entry: findWord(req.query.word)});
+app.get('/api/dictionary', authorize, async (req, res) => {
+    const rawWord = req.query.word;
+    const entry = findWord(rawWord);
+    const [contexts, reviews] = await Promise.all([
+        wordContexts(db, req.session.user_id, rawWord, entry?.word ?? null),
+        userReviews(db, req.session.user_id),
+    ]);
+    const mastery = findMasteryForWord(reviews, entry?.word ?? rawWord) ?? findMasteryForWord(reviews, rawWord);
+    res.json({entry, contexts, mastery});
 });
 
 app.get('/api/study/today', authorize, async (req, res) => {

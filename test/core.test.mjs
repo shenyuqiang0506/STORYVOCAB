@@ -8,11 +8,11 @@ import {promisify} from 'node:util';
 import { closeSpelling, inferVocabularyForms, missingWords, scoreAnswers, segmentText } from '../shared/cloze.mjs';
 import { clientIp, normalizeIp } from '../api/client-ip.mjs';
 import { HttpError, isServerFault } from '../api/errors.mjs';
-import { reviewSchedule, userReviews } from '../api/reviews.mjs';
-import { importStory, generateStory, generationAvailability, ownStory, translateReadingParagraph } from '../api/stories.mjs';
+import { findMasteryForWord, reviewSchedule, userReviews } from '../api/reviews.mjs';
+import { extractStorySentencesForWord, importStory, generateStory, generationAvailability, ownStory, translateReadingParagraph, wordContexts } from '../api/stories.mjs';
 import { configureMaimemo, readToday } from '../api/maimemo.mjs';
 import { studyDate } from '../api/study.mjs';
-import { findWord } from '../api/dictionary.mjs';
+import { findWord, pickDistractors } from '../api/dictionary.mjs';
 
 const vocabulary = [{ word: 'art' }, { word: "don't" }];
 
@@ -463,4 +463,92 @@ test('userReviews avoids generations lookup when practice_sessions store words a
   ], [{_id: 'g1', input_words: ['art', 'recall']}]), 'alice');
   assert.deepEqual(legacy.due, ['recall']);
   assert.equal(generationQueries, 1);
+});
+
+test('four-tier word mastery upgrades across the 1-3-7 review ladder and downgrades on new mistakes', async () => {
+  const attempts = [];
+  const record = (day, correct, word = 'recall') => attempts.push({
+    checked_at: new Date(Date.UTC(2026, 2, day, 12, 0)),
+    words: [word],
+    answer_items: [{group_id: 1, correct}]
+  });
+  const at = day => reviewSchedule(attempts, new Date(Date.UTC(2026, 2, day, 12, 0)));
+
+  record(1, true, 'art');
+  assert.equal((await at(1)).mastery.find(m => m.key === 'art')?.level, 'familiar');
+  record(2, true, 'art');
+  assert.equal((await at(2)).mastery.find(m => m.key === 'art')?.level, 'mastered');
+
+  record(1, false, 'recall');
+  assert.equal((await at(1)).mastery.find(m => m.key === 'recall')?.level, 'learning');
+  record(1, false, 'recall');
+  assert.equal((await at(1)).mastery.find(m => m.key === 'recall')?.level, 'struggling');
+
+  // Due on day 2 (+1d), day 5 (+3d), day 12 (+7d)
+  record(2, true, 'recall');
+  assert.equal((await at(2)).mastery.find(m => m.key === 'recall')?.level, 'learning');
+  record(5, true, 'recall');
+  assert.equal((await at(5)).mastery.find(m => m.key === 'recall')?.level, 'familiar');
+  record(12, true, 'recall');
+  const graduated = await at(12);
+  assert.equal(graduated.mastery.find(m => m.key === 'recall')?.level, 'mastered');
+  assert.equal(findMasteryForWord(graduated, 'Recalled')?.level, 'mastered');
+
+  // Missing a previously mastered word immediately downgrades it
+  record(13, false, 'recall');
+  assert.equal((await at(13)).mastery.find(m => m.key === 'recall')?.level, 'struggling');
+});
+
+test('local distractor picker and multi-context aggregation operate with zero model calls', async () => {
+  const distractors = pickDistractors('recalled', 3, {
+    exclude: ['recall', 'recalls', 'recalling'],
+    candidatePool: ['recorded', 'revealed', 'replaced', 'recall', 'art']
+  });
+  assert.equal(distractors.length, 3);
+  assert.equal(new Set(distractors.map(w => w.toLowerCase())).size, 3);
+  for (const choice of distractors) {
+    assert.ok(!['recall', 'recalled', 'recalls', 'recalling'].includes(choice.toLowerCase()));
+  }
+
+  const docs = [
+    {
+      _id: '507f1f77bcf86cd799439022',
+      source: 'ai',
+      created_at: new Date('2026-12-15T10:00:00Z'),
+      story: {
+        title: 'Climate Policy',
+        paragraphs: [{
+          en: 'Leaders **addressed** the crisis.',
+          zh: '领导人应对了这场危机。',
+          sentences: [{en: 'Leaders **addressed** the crisis.', zh: '领导人**应对**了这场危机。'}]
+        }],
+        vocabulary: [{word: 'address', meaning: '应对、处理', forms: ['addressed']}]
+      }
+    },
+    {
+      _id: '507f1f77bcf86cd799439011',
+      source: 'import',
+      created_at: new Date('2026-12-14T10:00:00Z'),
+      story: {
+        title: 'Old Letter',
+        paragraphs: [{en: 'Write the return address clearly.', zh: '请写清回信地址。'}],
+        vocabulary: [{word: 'address', meaning: '地址'}]
+      }
+    }
+  ];
+  assert.equal(extractStorySentencesForWord(docs[0], 'addressed')[0].surface, 'addressed');
+  const mockDb = {
+    collection: () => ({
+      find: () => ({
+        sort: () => ({
+          limit: () => ({toArray: async () => docs})
+        })
+      })
+    })
+  };
+  const contexts = await wordContexts(mockDb, 'alice', 'addressed', 'address');
+  assert.deepEqual(contexts.distinct_meanings, ['应对、处理', '地址']);
+  assert.equal(contexts.items.length, 2);
+  assert.equal(contexts.items[0].zh, '领导人应对了这场危机。');
+  assert.deepEqual(contexts.items[0].segments.find(s => s.hit), {text: 'addressed', hit: true});
 });

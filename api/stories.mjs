@@ -1,6 +1,18 @@
 import {ObjectId} from 'mongodb';
-import {inferVocabularyForms, isTargetWord, maxTargetWords, normalizeWord, readingSentences, scoreAnswers, wordCoverage} from '../shared/cloze.mjs';
+import {
+    closeSpelling,
+    inferVocabularyForms,
+    isTargetWord,
+    lemmaCandidates,
+    maxTargetWords,
+    normalizeWord,
+    readingSentences,
+    scoreAnswers,
+    segmentText,
+    wordCoverage
+} from '../shared/cloze.mjs';
 import {trackUserTask} from './active-tasks.mjs';
+import {pickDistractors} from './dictionary.mjs';
 import {HttpError, badInput, isServerFault, text} from './errors.mjs';
 import {hash} from './maimemo.mjs';
 import {withQuota} from './quotas.mjs';
@@ -347,6 +359,98 @@ export async function ownStory(db, userId, id) {
     return result;
 }
 
+export function inputWordVariants(words) {
+    const variants = new Set();
+    for (const raw of words) {
+        if (typeof raw !== 'string' || !raw.trim()) continue;
+        const trimmed = raw.trim();
+        const lower = normalizeWord(trimmed);
+        variants.add(trimmed);
+        variants.add(lower);
+        variants.add(lower[0].toUpperCase() + lower.slice(1));
+        variants.add(lower.toUpperCase());
+    }
+    return [...variants];
+}
+
+export function extractStorySentencesForWord(doc, rawWord, extraHeadwords = []) {
+    const story = doc?.story;
+    if (!Array.isArray(story?.vocabulary) || !Array.isArray(story?.paragraphs)) return [];
+    const norm = normalizeWord(rawWord);
+    const candidateSet = new Set([norm, ...lemmaCandidates(norm), ...extraHeadwords.map(normalizeWord)]);
+    let index = story.vocabulary.findIndex(entry =>
+        normalizeWord(entry.word) === norm || entry.forms?.some(form => normalizeWord(form) === norm));
+    if (index === -1) {
+        index = story.vocabulary.findIndex(entry => candidateSet.has(normalizeWord(entry.word)));
+    }
+    if (index === -1) return [];
+
+    const entry = story.vocabulary[index];
+    const groupId = index + 1;
+    const paragraphs = doc.source === 'ai' ? story.paragraphs.map(plainModelParagraph) : story.paragraphs;
+    const matches = [];
+    for (const paragraph of paragraphs) {
+        for (const line of readingSentences(paragraph)) {
+            const segments = segmentText(line.en, story.vocabulary);
+            const hit = segments.find(seg => seg.group_id === groupId);
+            if (!hit) continue;
+            matches.push({
+                story_id: String(doc._id),
+                story_title: story.title,
+                created_at: doc.created_at,
+                headword: entry.word,
+                forms: entry.forms?.length ? entry.forms : undefined,
+                meaning: entry.meaning ?? null,
+                surface: hit.text,
+                segments: segments.map(seg => seg.group_id === groupId ? {text: seg.text, hit: true} : {text: seg.text}),
+                zh: line.zh ?? paragraph.zh ?? null,
+            });
+        }
+    }
+    return matches;
+}
+
+export async function wordContexts(db, userId, rawWord, dictHeadword = null) {
+    if (typeof rawWord !== 'string' || rawWord.length > 60 || !isTargetWord(rawWord.trim())) {
+        throw badInput('请输入单个英文词。');
+    }
+    const norm = normalizeWord(rawWord);
+    const extra = dictHeadword ? [dictHeadword] : [];
+    const variants = inputWordVariants([rawWord, norm, ...lemmaCandidates(norm), ...extra]);
+    const docs = await db.collection('generations').find(
+        {user_id: userId, input_words: {$in: variants}},
+        {projection: {source: 1, created_at: 1, story: 1}}
+    ).sort({created_at: -1, _id: -1}).limit(25).toArray();
+
+    const items = [];
+    const meanings = [];
+    const seenMeanings = new Set();
+    for (const doc of docs) {
+        const sentences = extractStorySentencesForWord(doc, rawWord, extra);
+        if (!sentences.length) continue;
+        const meaning = sentences[0].meaning?.trim();
+        if (meaning && !seenMeanings.has(meaning)) {
+            seenMeanings.add(meaning);
+            meanings.push(meaning);
+        }
+        for (const sentence of sentences.slice(0, 2)) {
+            items.push(sentence);
+            if (items.length >= 15) break;
+        }
+        if (items.length >= 15) break;
+    }
+    return {distinct_meanings: meanings, items};
+}
+
+function shuffleChoices(items) {
+    const copy = [...items];
+    for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+}
+
 // Coalesced callers detach independently. Background jobs outlive the last connection.
 async function observe(task, res) {
     task.clients++;
@@ -403,6 +507,165 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
 
     app.get('/api/reviews', authorize, async (req, res) => {
         res.json(await userReviews(db, req.session.user_id));
+    });
+
+    app.get('/api/reviews/flash', authorize, async (req, res) => {
+        const {user_id} = req.session;
+        const rawLimit = req.query.limit === undefined ? 8 : Number(req.query.limit);
+        if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 10) {
+            throw badInput('闪练词数须为 1–10。');
+        }
+        const reviews = await userReviews(db, user_id);
+        const candidates = reviews.mastery.filter(item =>
+            item.is_due || item.level === 'struggling' || item.level === 'learning' ||
+            (item.level === 'familiar' && item.wrong_count > 0)
+        ).slice(0, rawLimit * 2);
+
+        if (!candidates.length) {
+            return res.json({items: [], due_count: 0, total_available: 0});
+        }
+
+        const variants = inputWordVariants(candidates.map(item => item.word));
+        const [docs, recentSnapshots] = await Promise.all([
+            stories.find(
+                {user_id, input_words: {$in: variants}},
+                {projection: {source: 1, created_at: 1, story: 1}}
+            ).sort({created_at: -1, _id: -1}).limit(60).toArray(),
+            db.collection('study_snapshots').find(
+                {user_id},
+                {projection: {'items.spelling': 1}}
+            ).sort({study_date: -1}).limit(7).toArray(),
+        ]);
+
+        const candidatePool = [
+            ...reviews.mastery.map(item => item.word),
+            ...recentSnapshots.flatMap(snap => (snap.items ?? []).map(item => item?.spelling).filter(Boolean)),
+        ];
+
+        const cards = [];
+        for (const candidate of candidates) {
+            if (cards.length >= rawLimit) break;
+            let chosen = null;
+            for (const doc of docs) {
+                const sentences = extractStorySentencesForWord(doc, candidate.word);
+                if (!sentences.length) continue;
+                chosen = sentences.find(item => Boolean(item.zh)) ?? sentences[0];
+                break;
+            }
+            if (!chosen) continue;
+            const distractors = pickDistractors(chosen.surface, 3, {
+                exclude: [chosen.headword, ...(chosen.forms ?? [])],
+                candidatePool,
+            });
+            cards.push({
+                word: chosen.headword,
+                surface: chosen.surface,
+                ...(chosen.forms ? {forms: chosen.forms} : {}),
+                meaning: chosen.meaning,
+                zh: chosen.zh,
+                segments: chosen.segments,
+                options: shuffleChoices([chosen.surface, ...distractors]),
+                story_id: chosen.story_id,
+                story_title: chosen.story_title,
+                is_due: candidate.is_due,
+                level: candidate.level,
+            });
+        }
+
+        res.json({
+            items: cards,
+            due_count: cards.filter(card => card.is_due).length,
+            total_available: reviews.flash_available,
+        });
+    });
+
+    app.post('/api/reviews/flash', authorize, async (req, res) => {
+        const {user_id, history_version} = req.session;
+        const {attempt_id, items} = req.body ?? {};
+        if (typeof attempt_id !== 'string' || !/^[a-z0-9-]{8,80}$/i.test(attempt_id) ||
+            !Array.isArray(items) || items.length < 1 || items.length > 10) {
+            throw badInput('闪练编号或答案列表无效。');
+        }
+        await assertSessionWritable(req.session);
+
+        const storyIds = [];
+        const seenStoryIds = new Set();
+        for (const item of items) {
+            if (!item || typeof item !== 'object') throw badInput('闪练答案项格式无效。');
+            const word = text(item.word, 60, '目标词');
+            if (!isTargetWord(word)) throw badInput(`「${word}」须为单个英文词。`);
+            if (typeof item.answer !== 'string' || item.answer.length > 120) {
+                throw badInput('闪练答案格式无效或超出长度限制。');
+            }
+            if (typeof item.story_id === 'string' && /^[0-9a-f]{24}$/i.test(item.story_id) && !seenStoryIds.has(item.story_id)) {
+                seenStoryIds.add(item.story_id);
+                storyIds.push(new ObjectId(item.story_id));
+            }
+        }
+
+        const referencedStories = storyIds.length
+            ? await stories.find({_id: {$in: storyIds}, user_id}, {projection: {'story.vocabulary': 1}}).toArray()
+            : [];
+        const vocabByStory = new Map(referencedStories.map(doc => [String(doc._id), doc.story?.vocabulary ?? []]));
+
+        const words = [];
+        const answer_items = [];
+        const details = [];
+        items.forEach((item, idx) => {
+            const norm = normalizeWord(item.word);
+            const storyVocab = typeof item.story_id === 'string' ? vocabByStory.get(item.story_id) : null;
+            const matchedEntry = storyVocab?.find(v => normalizeWord(v.word) === norm) ?? {word: item.word.trim()};
+            const singleScore = scoreAnswers([matchedEntry], {1: item.answer});
+            const correct = singleScore.correct_count === 1;
+            const near = !correct && closeSpelling(item.answer, matchedEntry);
+            words.push(matchedEntry.word);
+            answer_items.push({group_id: idx + 1, answer: item.answer, correct});
+            details.push({
+                group_id: idx + 1,
+                word: matchedEntry.word,
+                forms: matchedEntry.forms,
+                answer: item.answer,
+                correct,
+                near,
+            });
+        });
+
+        const correct_count = answer_items.filter(item => item.correct).length;
+        const total_count = answer_items.length;
+        const ratio = correct_count / total_count;
+        const answer_hash = hash(JSON.stringify(items.map(item => [normalizeWord(item.word), item.answer])));
+        const _id = attemptKey(user_id, 'flash', attempt_id);
+        const record = {
+            kind: 'flash',
+            user_id,
+            history_version,
+            attempt_id,
+            words,
+            answer_hash,
+            answer_items,
+            correct_count,
+            total_count,
+            ratio,
+            checked_at: new Date(),
+        };
+        const saved = await attempts.findOneAndUpdate({_id}, {$setOnInsert: record}, {
+            upsert: true,
+            returnDocument: 'after'
+        });
+        await keepHistoryWrite(db, user_id, history_version, 'practice_sessions', _id);
+        if (saved.answer_hash !== answer_hash) {
+            throw new HttpError(409, 'attempt_conflict', '该闪练编号已用于另一组答案。');
+        }
+        const reviews = await userReviews(db, user_id);
+        res.json({
+            attempt_id,
+            checked_at: saved.checked_at,
+            correct_count,
+            total_count,
+            ratio,
+            items: details,
+            reviews,
+        });
     });
 
     function generationKey(userId, id) {
