@@ -1,23 +1,11 @@
 import {useEffect, useRef, useState} from 'react';
 import {BrandMark, Icon} from './Icons';
+import {updates} from './releaseNotes';
 
-// Newest first. Keep published IDs stable when correcting copy.
-const updates = [
-    {
-        id: '2026-12-16-icons',
-        date: '2026-12-16',
-        title: '词境换了新图标',
-        notes: [
-            '浏览器标签页用上了这枚绿色书页图标。把词境添加到手机主屏幕，下次点它就能直接打开。',
-            '选词、精读和错词闪练的按钮也换上了新图标，操作方式不变。',
-            '想回看更新内容，随时可以点击页脚的「版本更新」。',
-        ],
-    },
-];
 const latest = updates[0];
 const seenKey = 'storyvocab:update:' + latest.id;
 
-function UpdateDialog({close}: {close: () => void}) {
+function UpdateDialog({close}: { close: () => void }) {
     const dialog = useRef<HTMLDialogElement>(null);
     useEffect(() => {
         dialog.current?.showModal();
@@ -35,15 +23,22 @@ function UpdateDialog({close}: {close: () => void}) {
                 <button className="update-close" aria-label="关闭版本更新"><Icon name="close"/></button>
             </form>
         </div>
-        {updates.map(update => <article key={update.id}>
-            <time className="eyebrow" dateTime={update.date}>{update.date}</time>
-            <h3>{update.title}</h3>
-            <ul>{update.notes.map(note => <li key={note}>{note}</li>)}</ul>
-        </article>)}
+        <div className="update-history">
+            {updates.map(update => <details key={update.id} open={update === latest}>
+                <summary>
+                    <span>
+                        <time className="eyebrow" dateTime={update.date}>{update.date}</time>
+                        <strong>{update.title}</strong>
+                    </span>
+                    <Icon name="back" size={16}/>
+                </summary>
+                <ul>{update.notes.map(note => <li key={note}>{note}</li>)}</ul>
+            </details>)}
+        </div>
     </dialog>;
 }
 
-export function UpdateButton({preview = false}: {preview?: boolean}) {
+export function UpdateButton({preview = false}: { preview?: boolean }) {
     const [open, setOpen] = useState(false);
     return <>
         <button type="button" className={preview ? 'update-preview' : 'text-button'} aria-haspopup="dialog"
@@ -68,9 +63,11 @@ export function UpdateNotice() {
                 // Avoid repeated prompts if we cannot remember the first display.
             }
         }
+
         function onRestore(event: PageTransitionEvent) {
             if (event.persisted) setVisible(false);
         }
+
         window.addEventListener('pageshow', onRestore);
         document.addEventListener('visibilitychange', showOnce);
         showOnce();

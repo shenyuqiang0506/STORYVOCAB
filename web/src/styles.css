@@ -260,20 +260,71 @@ nav [aria-current], .account [aria-current] {
     background: var(--tint);
 }
 
-.update-dialog article {
-    margin-top: .75rem;
-    padding-top: 1rem;
+.update-dialog[open] {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0;
+}
+
+.update-dialog > .section-head {
+    padding: .8rem 1.15rem;
+    border-bottom: 1px solid var(--line);
+}
+
+.update-history {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-inline: 1.15rem;
+}
+
+.update-history details + details {
     border-top: 1px solid var(--line);
 }
 
-.update-dialog h3 {
-    margin: .3rem 0 .7rem;
+.update-history summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
+    padding-block: .9rem;
+    list-style: none;
+    color: var(--ink);
+    outline-offset: -2px;
+}
+
+.update-history summary::-webkit-details-marker {
+    display: none;
+}
+
+.update-history strong {
+    display: block;
+    margin-top: .15rem;
+    text-wrap: pretty;
+}
+
+.update-history time {
+    color: var(--muted);
+}
+
+.update-history summary .ui-icon {
+    transform: rotate(-90deg);
+    color: var(--green);
+}
+
+.update-history details[open] .ui-icon {
+    transform: rotate(90deg);
+}
+
+.update-history details[open] strong, .update-history summary:hover {
+    color: var(--green);
 }
 
 .update-dialog ul {
     display: grid;
     gap: .6rem;
     padding-left: 1.25rem;
+    padding-bottom: 1rem;
     font-size: .94rem;
     color: var(--muted);
     text-wrap: pretty;
