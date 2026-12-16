@@ -1,6 +1,7 @@
 import {useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent} from 'react';
 import {closeSpelling, isTargetWord, readingSentences, segmentText, type Sentence} from '../../shared/cloze.mjs';
 import {Dictionary} from './Dictionary';
+import {renderEnglish} from './english';
 import {api, formatTime, message, type Practice as Result, type Session, type StoryRecord} from './api';
 import {markStoryHandled, sessionOwner} from './storage';
 
@@ -251,15 +252,15 @@ export function Practice({id, session}: { id: string; session: Session }) {
     const filling = mode === 'cloze' && !reveal;
 
     function renderWords(segments: ReturnType<typeof segmentText>) {
-        return segments.map(({text, group_id: group}, index) => {
+        return renderEnglish(segments, ({text, group_id: group}) => {
             if (group !== undefined && filling) {
                 const grade = grades.get(group);
                 const answer = answers[group] ?? '';
                 const near = grade === false && closeSpelling(answer, story.vocabulary[group - 1]);
                 const blankWidth = answer.length > 6
-                    ? `min(100%, calc(${Math.min(answer.length + 1, 40)}ch + 1.15em))`
+                    ? `calc(${Math.min(answer.length + 1, 36)}ch + 1.15em)`
                     : undefined;
-                return <span key={index} className="blank-pair">
+                return <span className="blank-pair">
                     <input className={`blank ${grade === true ? 'correct' : grade === false ? 'incorrect' : ''}`}
                            style={blankWidth ? {width: blankWidth} : undefined}
                            name={String(group)} aria-label={`空格 ${group}`} aria-invalid={grade === false || undefined}
@@ -271,14 +272,14 @@ export function Practice({id, session}: { id: string; session: Session }) {
                     </span>}
                 </span>;
             }
-            if (!isTargetWord(text) || text.length > 60) return <span key={index}>{text}</span>;
-            const word = <button key={index} type="button" className="word-lookup"
+            if (!isTargetWord(text) || text.length > 60) return null;
+            const word = <button type="button" className="word-lookup"
                                  tabIndex={filling ? -1 : undefined} aria-label={`查询 ${text}`}
                                  onClick={() => setLookup({
                                      word: text,
                                      meaning: group === undefined ? undefined : story.vocabulary[group - 1]?.meaning
                                  })}>{text}</button>;
-            return group === undefined ? word : <mark key={index}>{word}</mark>;
+            return group === undefined ? word : <mark>{word}</mark>;
         });
     }
 

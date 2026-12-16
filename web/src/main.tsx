@@ -153,9 +153,11 @@ function HistoryPage({session}: { session: Session }) {
         <header className="page-header"><p className="eyebrow">YOUR STORIES</p><h1>练习历史</h1>
             <p>重开已保存的短文，或点击任意已练单词查看一词多境与掌握度。</p></header>
         {reviews && reviews.mastery_counts.total > 0 && <section className="surface mastery-panel" aria-label="个人词库掌握度">
-            <div className="section-head small">
-                <strong>个人词库掌握度 · {reviews.mastery_counts.total} 词</strong>
-                <span className="muted small">点击档位查看单词与历史原句</span>
+            <div className="section-head mastery-head">
+                <div>
+                    <h2 className="mastery-title">个人词库掌握度 · 共 {reviews.mastery_counts.total} 词</h2>
+                    <p className="muted small">点击下方档位筛选单词，点击单词查看历史原句与多语境词义</p>
+                </div>
             </div>
             <div className="mastery-tiers" role="group" aria-label="掌握度梯队">
                 {masteryLevels.map(level => {
@@ -165,11 +167,11 @@ function HistoryPage({session}: { session: Session }) {
                                    data-level={level}
                                    aria-pressed={open}
                                    onClick={() => setActiveTier(open ? null : level)}>
-                        <span className="mastery-badge" data-level={level}>
-                            <i className="mastery-dot" aria-hidden="true"/>
-                            {masteryLabels[level]}
+                        <span className="mastery-tier-label">
+                            <i className="mastery-dot" data-level={level} aria-hidden="true"/>
+                            <span>{masteryLabels[level]}</span>
                         </span>
-                        <strong>{reviews.mastery_counts[level]}</strong>
+                        <strong className="mastery-tier-count">{reviews.mastery_counts[level]}<small>词</small></strong>
                     </button>;
                 })}
             </div>
@@ -190,10 +192,18 @@ function HistoryPage({session}: { session: Session }) {
                 <p className="empty">{history ? '当前页暂无短文。' : '正在加载历史…'}</p>}
             {!!history?.items.length && <ul className="history-list">{history.items.map(item => <li key={item.id}>
                 <div className="history-entry">
-                    <a className="history-title-link" href={`/stories/${item.id}`}>
-                        <strong>{item.title}</strong>
-                        <span className="muted small">{formatTime(item.created_at)}</span>
-                    </a>
+                    <div className="history-row-top">
+                        <a className="history-title-link" href={`/stories/${item.id}`}>
+                            <strong>{item.title}</strong>
+                        </a>
+                        <div className="history-meta-actions">
+                            <span className="muted small">{formatTime(item.created_at)}</span>
+                            <button className="text-button history-delete" type="button" aria-label={`删除 ${item.title}`}
+                                    disabled={deleting !== null} onClick={() => void deleteStory(item.id, item.title)}>
+                                {deleting === item.id ? '删除中…' : '删除'}
+                            </button>
+                        </div>
+                    </div>
                     <div className="history-words">
                         {item.input_words.map(word => {
                             const m = masteryByKey.get(normalizeWord(word));
@@ -206,10 +216,6 @@ function HistoryPage({session}: { session: Session }) {
                         })}
                     </div>
                 </div>
-                <button className="text-button history-delete" type="button" aria-label={`删除 ${item.title}`}
-                        disabled={deleting !== null} onClick={() => void deleteStory(item.id, item.title)}>
-                    {deleting === item.id ? '删除中…' : '删除'}
-                </button>
             </li>)}</ul>}
             <div className="button-row">{page > 1 &&
                 <a className="button subtle" href={`/history?page=${page - 1}`}>上一页</a>}

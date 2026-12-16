@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState, type FormEvent, type KeyboardEvent} from 'react';
 import {normalizeWord} from '../../shared/cloze.mjs';
+import {renderEnglish} from './english';
 import {
     api,
     masteryLabels,
@@ -118,10 +119,10 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose}
         const answer = answers[index] ?? '';
         const graded = result?.items[index];
         return <p className="english flash-sentence" lang="en">
-            {card.segments.map((seg, sIdx) => {
-                if (!seg.hit) return <span key={sIdx}>{seg.text}</span>;
+            {renderEnglish(card.segments, seg => {
+                if (!seg.hit) return null;
                 if (result && graded) {
-                    return <span key={sIdx} className="blank-pair">
+                    return <span className="blank-pair">
                         <span className={`flash-filled ${graded.correct ? 'correct' : 'incorrect'}`}>
                             {answer.trim() || '（未填）'}
                         </span>
@@ -131,16 +132,16 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose}
                     </span>;
                 }
                 if (mode === 'choice') {
-                    return <button key={sIdx} type="button"
+                    return <button type="button"
                                    className={`flash-slot ${answer ? 'filled' : ''} ${activeIndex === index ? 'active' : ''}`}
                                    onClick={() => setActiveIndex(index)}>
                         {answer || `第 ${index + 1} 题`}
                     </button>;
                 }
                 const blankWidth = answer.length > 6
-                    ? `min(100%, calc(${Math.min(answer.length + 1, 36)}ch + 1.15em))`
+                    ? `calc(${Math.min(answer.length + 1, 34)}ch + 1.15em)`
                     : undefined;
-                return <input key={sIdx} className="blank"
+                return <input className="blank"
                               data-flash-index={index}
                               style={blankWidth ? {width: blankWidth} : undefined}
                               aria-label={`闪练第 ${index + 1} 题`}
@@ -163,17 +164,15 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose}
                 <p className="eyebrow">ZERO-AI FLASH DRILL</p>
                 <h2>错词闪练</h2>
             </div>
-            <div className="button-row">
-                {!result && items.length > 0 && <div className="switches" role="group" aria-label="闪练模式">
-                    <button type="button" aria-pressed={mode === 'choice'} disabled={submitting}
-                            onClick={() => setMode('choice')}>四选一热身
-                    </button>
-                    <button type="button" aria-pressed={mode === 'spell'} disabled={submitting}
-                            onClick={() => setMode('spell')}>单句拼写
-                    </button>
-                </div>}
-                <button type="button" className="button subtle" onClick={onClose}>收起</button>
-            </div>
+            {!result && items.length > 0 && <div className="switches" role="group" aria-label="闪练模式">
+                <button type="button" aria-pressed={mode === 'choice'} disabled={submitting}
+                        onClick={() => setMode('choice')}>四选一热身
+                </button>
+                <button type="button" aria-pressed={mode === 'spell'} disabled={submitting}
+                        onClick={() => setMode('spell')}>单句拼写
+                </button>
+            </div>}
+            <button type="button" className="button subtle" onClick={onClose}>收起</button>
         </div>
 
         {loading && <p className="empty" role="status">正在从历史短文中抽取错词单句…</p>}
