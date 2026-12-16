@@ -6,6 +6,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import express from 'express';
 import {MongoClient} from 'mongodb';
 import {createIndexes} from '../api/database.mjs';
+import {abortUserGenerations} from '../api/active-tasks.mjs';
 import {
     getUserDailyQuotaUsed, quotaBucketId, recoverDailyQuotas, reserveDailyQuota, reserveModelTokens,
     resetUserDailyQuota, withQuota
@@ -25,7 +26,7 @@ const reply = (total_tokens, content = valid, finish_reason = 'stop') => Respons
     usage: {total_tokens}, choices: [{finish_reason, message: {content: JSON.stringify(content)}}]
 });
 
-async function setup(t, request, deadline = 5000) {
+async function setup(t, request, deadline = 5000, deepDeadline) {
     const client = new MongoClient(uri);
     const db = client.db('ai_test_' + randomUUID().replaceAll('-', ''));
     const config = {AI_MODE: 'compatible', AI_API_KEY: 'fixture', AI_MODEL: 'local-test',
@@ -44,7 +45,7 @@ async function setup(t, request, deadline = 5000) {
     registerStories(app, db, (req, _res, next) => {
         req.session = {user_id: req.get('User'), history_version: 0};
         next();
-    }, {request, deadline});
+    }, {request, deadline, ...(deepDeadline !== undefined && {deepDeadline})});
     app.use((error, _req, res, _next) => res.status(error.status ?? 500).json({code: error.code, message: error.message}));
     const server = app.listen(0, '127.0.0.1');
     t.after(async () => {
@@ -350,4 +351,56 @@ test('a failed database save refunds the attempt without erasing its model usage
     assert.equal(await used('__site_global__'), 0);
     assert.equal(await tokens(), 50);
     assert.equal(await stories.countDocuments(), 0);
+});
+
+test('deep thinking background tasks use extended outer deadline across two rounds', options, async t => {
+    let calls = 0;
+    const partial = {
+        title: 'Draft',
+        paragraphs: [{sentences: [{en: 'Art only.', zh: '只有艺术。'}]}],
+        vocabulary: [{word: 'art', meaning: '艺术'}, {word: 'recall', meaning: '回想'}],
+    };
+    const {post, get} = await setup(t, async (_url, {signal}) => {
+        calls++;
+        await delay(70, null, {signal});
+        return calls % 2 === 1 ? reply(40, partial) : reply(50, valid);
+    }, 100, 600);
+
+    const deepJob = {...body(), deep_thinking: true, background: true};
+    await post('generate', deepJob, 202);
+    const result = await finished(get, `generate/${deepJob.request_id}`);
+    assert.equal(result.status, 'succeeded');
+    assert.equal(calls, 2);
+
+    const regularJob = {...body(), deep_thinking: false, background: true};
+    await post('generate', regularJob, 202);
+    const timedOut = await finished(get, `generate/${regularJob.request_id}`);
+    assert.equal(timedOut.status, 'failed');
+    assert.equal(timedOut.code, 'model_timeout');
+});
+
+test('disabling an account aborts in-flight background generation, releases quota, and refuses persistence', options, async t => {
+    const {promise: entered, resolve: started} = Promise.withResolvers();
+    let upstreamSignal;
+    const {db, post, get, used, stories} = await setup(t, async (_url, {signal}) => {
+        upstreamSignal = signal;
+        started();
+        await delay(5000, null, {signal});
+        return reply(30);
+    });
+    await db.collection('users').insertOne({_id: 'alice', created_at: new Date(), history_version: 0});
+    const input = {...body(), background: true};
+    const path = `generate/${input.request_id}`;
+    await post('generate', input, 202);
+    await entered;
+
+    await db.collection('users').updateOne({_id: 'alice'}, {$set: {disabled_at: new Date()}});
+    assert.equal(abortUserGenerations(db, 'alice'), 1);
+
+    const terminal = await finished(get, path);
+    assert.equal(terminal.status, 'cancelled');
+    assert.ok(upstreamSignal.aborted);
+    assert.equal(await used('alice'), 0);
+    assert.equal(await stories.countDocuments({user_id: 'alice'}), 0);
+    assert.equal((await post('generate', body(), 403)).code, 'account_disabled');
 });

@@ -34,6 +34,121 @@ export function isTargetWord(word) {
     return targetPattern.test(word);
 }
 
+function undouble(stem) {
+    return /([b-df-hj-np-tv-z])\1$/.test(stem) ? stem.slice(0, -1) : null;
+}
+
+function pushStemCandidates(key, push) {
+    if (key.length < 4) return;
+
+    if (key.endsWith('ies') && key.length >= 5) {
+        push(`${key.slice(0, -3)}y`);
+        push(key.slice(0, -1));
+    }
+    if (key.endsWith('ves') && key.length >= 5) {
+        push(`${key.slice(0, -3)}f`);
+        push(`${key.slice(0, -3)}fe`);
+    }
+    if (key.endsWith('es')) {
+        push(key.slice(0, -1));
+        push(key.slice(0, -2));
+        push(`${key.slice(0, -2)}is`);
+    } else if (key.endsWith('s') && !/(?:ss|us|is)$/.test(key)) {
+        push(key.slice(0, -1));
+    }
+
+    if (key.endsWith('ied') && key.length >= 5) {
+        push(`${key.slice(0, -3)}y`);
+        push(key.slice(0, -1));
+    } else if (key.endsWith('ed')) {
+        const stem = key.slice(0, -2);
+        push(undouble(stem));
+        push(stem);
+        push(key.slice(0, -1));
+    }
+
+    if (key.endsWith('ing') && key.length >= 5) {
+        if (key.endsWith('ying')) push(`${key.slice(0, -4)}ie`);
+        const stem = key.slice(0, -3);
+        push(undouble(stem));
+        push(stem);
+        push(`${stem}e`);
+    }
+
+    if (key.endsWith('ier') && key.length >= 5) {
+        push(`${key.slice(0, -3)}y`);
+    } else if (key.endsWith('er')) {
+        const stem = key.slice(0, -2);
+        push(undouble(stem));
+        push(stem);
+        push(key.slice(0, -1));
+    }
+
+    if (key.endsWith('iest') && key.length >= 6) {
+        push(`${key.slice(0, -4)}y`);
+    } else if (key.endsWith('est') && key.length >= 5) {
+        const stem = key.slice(0, -3);
+        push(undouble(stem));
+        push(stem);
+        push(key.slice(0, -2));
+    }
+}
+
+export function lemmaCandidates(word) {
+    const key = normalizeWord(word);
+    const candidates = [];
+    const push = value => {
+        if (value && value.length >= 2 && !candidates.includes(value)) candidates.push(value);
+    };
+    if (key.endsWith("'s") && key.length >= 4) {
+        const base = key.slice(0, -2);
+        push(base);
+        pushStemCandidates(base, push);
+    }
+    pushStemCandidates(key, push);
+    return candidates;
+}
+
+export function inferVocabularyForms(paragraphs, vocabulary) {
+    if (!paragraphs.length || !vocabulary.length) return vocabulary;
+    const headwordToIndex = new Map();
+    vocabulary.forEach(({word}, index) => {
+        const key = normalizeWord(word);
+        if (!headwordToIndex.has(key)) headwordToIndex.set(key, index);
+    });
+    const declared = buildWordGroups(vocabulary);
+    const additions = vocabulary.map(() => []);
+    const seenPerTarget = vocabulary.map(({word, forms}) => new Set([
+        normalizeWord(word),
+        ...(Array.isArray(forms) ? forms.filter(f => typeof f === 'string').map(normalizeWord) : []),
+    ]));
+
+    const fullText = paragraphs.map(({en}) => en).join('\n');
+    for (const {0: token} of fullText.matchAll(wordPattern)) {
+        if (token.length > 60 || !isTargetWord(token)) continue;
+        const norm = normalizeWord(token);
+        if (headwordToIndex.has(norm) || declared.has(norm)) continue;
+        const matched = [...new Set(
+            lemmaCandidates(norm)
+                .map(lemma => headwordToIndex.get(lemma))
+                .filter(index => index !== undefined)
+        )];
+        if (matched.length !== 1) continue;
+        const targetIndex = matched[0];
+        if (!seenPerTarget[targetIndex].has(norm)) {
+            seenPerTarget[targetIndex].add(norm);
+            additions[targetIndex].push(token);
+        }
+    }
+
+    return vocabulary.map((entry, index) => {
+        const extra = additions[index];
+        if (!extra.length) return entry;
+        const merged = [...(entry.forms ?? []), ...extra].slice(0, 12);
+        return {...entry, forms: merged};
+    });
+}
+
 // A spelling hint never changes the server's exact, group-based score.
 export function closeSpelling(answer, {word, forms = []}) {
     const typed = normalizeWord(answer);

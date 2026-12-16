@@ -42,6 +42,9 @@ services:
       REGISTRATION_INVITE_CODE: ${REGISTRATION_INVITE_CODE:-}
       DAILY_USER_AI_LIMIT: ${DAILY_USER_AI_LIMIT:-20}
       DAILY_GLOBAL_AI_LIMIT: ${DAILY_GLOBAL_AI_LIMIT:-0}
+      DAILY_GLOBAL_TOKEN_LIMIT: ${DAILY_GLOBAL_TOKEN_LIMIT:-0}
+      AI_PAUSED: ${AI_PAUSED:-false}
+      ADMIN_ALLOWED_IPS: ${ADMIN_ALLOWED_IPS:-}
     depends_on:
       mongo:
         condition: service_healthy

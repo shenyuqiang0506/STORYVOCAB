@@ -4,7 +4,7 @@ import {registerAdmin} from './admin.mjs';
 import {getStoredToken, registerAuth} from './auth.mjs';
 import {connectDatabase, createIndexes} from './database.mjs';
 import {findWord} from './dictionary.mjs';
-import {HttpError, badInput} from './errors.mjs';
+import {HttpError, badInput, isServerFault} from './errors.mjs';
 import {configureMaimemo} from './maimemo.mjs';
 import {recoverDailyQuotas} from './quotas.mjs';
 import {registerStories} from './stories.mjs';
@@ -75,7 +75,7 @@ app.get('/api/stats/forget', authorize, async (req, res) => {
 
 app.use('/api', (_req, _res, next) => next(new HttpError(404, 'not_found', '找不到这个接口。')));
 app.use((error, _req, res, _next) => {
-    if (error instanceof HttpError && error.status >= 500) console.error('Request failed:', error.code);
+    if (error instanceof HttpError && isServerFault(error)) console.error('Request failed:', error.code);
     if (error instanceof HttpError) return res.status(error.status).json({
         code: error.code,
         message: error.message,

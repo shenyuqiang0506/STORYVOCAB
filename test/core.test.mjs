@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
+import {execFile} from 'node:child_process';
+import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import test from 'node:test';
-import { closeSpelling, missingWords, scoreAnswers, segmentText } from '../shared/cloze.mjs';
-import {reviewSchedule} from '../api/reviews.mjs';
+import {promisify} from 'node:util';
+import { closeSpelling, inferVocabularyForms, missingWords, scoreAnswers, segmentText } from '../shared/cloze.mjs';
+import { clientIp, normalizeIp } from '../api/client-ip.mjs';
+import { HttpError, isServerFault } from '../api/errors.mjs';
+import { reviewSchedule, userReviews } from '../api/reviews.mjs';
 import { importStory, generateStory, generationAvailability, ownStory, translateReadingParagraph } from '../api/stories.mjs';
 import { configureMaimemo, readToday } from '../api/maimemo.mjs';
 import { studyDate } from '../api/study.mjs';
@@ -312,5 +319,148 @@ test('the bundled dictionary resolves UK spellings and common inflected word for
   assert.equal(findWord('sidestepping')?.word, 'sidestep');
   assert.equal(findWord('trendier')?.word, 'trendy');
   assert.equal(findWord('slimmest')?.word, 'slim');
+  assert.equal(findWord("author's")?.word, 'author');
+  assert.equal(findWord('author’s')?.word, 'author');
   assert.equal(findWord('zzznotaword'), null);
+});
+
+test('manual paste infers regular inflections and possessives without attaching ambiguous forms', () => {
+  const paragraphs = [{en: "She recalled the author’s central hypotheses while axes lay nearby."}];
+  const inferred = inferVocabularyForms(paragraphs, [
+    {word: 'recall'}, {word: 'author'}, {word: 'hypothesis'}, {word: 'axis'}, {word: 'axe'}
+  ]);
+  assert.deepEqual(inferred[0].forms, ['recalled']);
+  assert.deepEqual(inferred[1].forms, ['author’s']);
+  assert.deepEqual(inferred[2].forms, ['hypotheses']);
+  assert.equal(inferred[3].forms, undefined);
+  assert.equal(inferred[4].forms, undefined);
+
+  const story = importStory({
+    en_paragraphs: ["Critics recalled the author's stance on competing hypotheses."],
+    vocabulary: [{word: 'recall'}, {word: 'author'}, {word: 'hypothesis'}]
+  });
+  assert.deepEqual(story.vocabulary, [
+    {word: 'recall', forms: ['recalled']},
+    {word: 'author', forms: ["author's"]},
+    {word: 'hypothesis', forms: ['hypotheses']},
+  ]);
+  assert.equal(scoreAnswers(story.vocabulary, {1: 'recall', 2: 'author', 3: 'hypotheses'}).correct_count, 3);
+  assert.equal(scoreAnswers(story.vocabulary, {1: 'recalled', 2: "author's", 3: 'hypothesis'}).correct_count, 3);
+});
+
+test('clientIp honors TRUST_PROXY_IP over HTTP and normalizes IPv6 and IPv4-mapped addresses', t => {
+  const prev = process.env.TRUST_PROXY_IP;
+  t.after(() => {
+    if (prev === undefined) delete process.env.TRUST_PROXY_IP;
+    else process.env.TRUST_PROXY_IP = prev;
+  });
+  const reqFor = (realIp, socketIp = '172.18.0.5') => ({
+    ip: socketIp,
+    get: header => header.toLowerCase() === 'x-real-ip' ? realIp : undefined
+  });
+
+  process.env.TRUST_PROXY_IP = 'true';
+  const httpOrigin = new URL('http://127.0.0.1:15173');
+  assert.equal(clientIp(reqFor('203.0.113.8'), httpOrigin), '203.0.113.8');
+  assert.equal(clientIp(reqFor('::ffff:203.0.113.8'), httpOrigin), '203.0.113.8');
+  assert.equal(clientIp(reqFor('2001:0db8:0000:0000::0001'), httpOrigin), '2001:db8::1');
+  assert.equal(normalizeIp('2001:db8:0::1'), '2001:db8::1');
+
+  delete process.env.TRUST_PROXY_IP;
+  assert.equal(clientIp(reqFor('203.0.113.8', '::ffff:127.0.0.1'), httpOrigin), '127.0.0.1');
+  assert.equal(clientIp(reqFor('::ffff:198.51.100.4'), new URL('https://vocab.example.test')), '198.51.100.4');
+});
+
+test('compose and env templates propagate DAILY_GLOBAL_TOKEN_LIMIT, AI_PAUSED, and ADMIN_ALLOWED_IPS', {
+  skip: !existsSync(new URL('../.env.example', import.meta.url))
+}, () => {
+  for (const file of ['.env.example', 'compose.yaml', 'compose.preview.yaml']) {
+    const content = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+    for (const key of ['DAILY_GLOBAL_TOKEN_LIMIT', 'AI_PAUSED', 'ADMIN_ALLOWED_IPS']) {
+      assert.match(content, new RegExp(`\\b${key}\\b`), `${file} should reference ${key}`);
+    }
+  }
+  const publicCompose = readFileSync(new URL('../compose.public.yaml', import.meta.url), 'utf8');
+  assert.equal((publicCompose.match(/^\s*ADMIN_ALLOWED_IPS:/gm) ?? []).length, 2);
+});
+
+test('health checks ignore expected maintenance and upstream model errors while alerting on real faults', async t => {
+  for (const code of ['ai_paused', 'model_not_configured', 'deep_thinking_unavailable', 'model_invalid_story', 'model_timeout']) {
+    assert.equal(isServerFault(new HttpError(503, code, 'expected')), false);
+  }
+  assert.equal(isServerFault(new HttpError(503, 'token_key_required', 'fault')), true);
+  assert.equal(isServerFault(new HttpError(503, 'admin_totp_unavailable', 'fault')), true);
+  assert.equal(isServerFault(new Error('MongoNetworkError')), true);
+
+  const scriptPath = new URL('../deploy/check-health.sh', import.meta.url).pathname;
+  if (!existsSync(scriptPath)) return;
+
+  const dir = mkdtempSync(join(tmpdir(), 'storyvocab-health-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const binDir = join(dir, 'bin');
+  const stateDir = join(dir, 'state');
+  const logFile = join(dir, 'docker.log');
+  mkdirSync(binDir, {recursive: true});
+  writeFileSync(join(binDir, 'curl'), '#!/bin/sh\nprintf \'{"status":"ok","mongo":"ok"}\\n\'\n');
+  writeFileSync(join(binDir, 'docker'), `#!/bin/sh\ncat "${logFile}"\n`);
+  chmodSync(join(binDir, 'curl'), 0o755);
+  chmodSync(join(binDir, 'docker'), 0o755);
+
+  const runCheck = () => promisify(execFile)('/bin/sh', [
+    scriptPath,
+    'http://127.0.0.1:3000/api/health',
+    stateDir,
+    'storyvocab-api'
+  ], {env: {...process.env, PATH: `${binDir}:${process.env.PATH}`}});
+
+  writeFileSync(logFile, [
+    'StoryVocab API listening on :3000',
+    'Request failed: ai_paused',
+    'Request failed: model_not_configured',
+    'Request failed: model_invalid_story',
+  ].join('\n') + '\n');
+  await runCheck();
+  assert.equal(readFileSync(join(stateDir, 'health'), 'utf8').trim(), 'ok');
+
+  writeFileSync(logFile, 'Request failed: MongoServerSelectionError\n');
+  await assert.rejects(runCheck(), err => {
+    assert.match(err.stderr, /ALERT StoryVocab health state: api_errors/);
+    return true;
+  });
+});
+
+test('userReviews avoids generations lookup when practice_sessions store words and batches legacy rows', async () => {
+  let generationQueries = 0;
+  const mockDb = (rows, stories = []) => ({
+    collection(name) {
+      if (name === 'practice_sessions') {
+        return {
+          find: () => ({
+            sort: () => ({toArray: async () => rows})
+          })
+        };
+      }
+      if (name === 'generations') {
+        generationQueries++;
+        return {
+          find: () => ({toArray: async () => stories})
+        };
+      }
+      throw new Error(`unexpected collection ${name}`);
+    }
+  });
+
+  const yesterday = new Date(Date.now() - 86_400_000);
+  const denormalized = await userReviews(mockDb([
+    {checked_at: yesterday, words: ['art', 'recall'], answer_items: [{group_id: 1, correct: false}, {group_id: 2, correct: true}]}
+  ]), 'alice');
+  assert.deepEqual(denormalized.due, ['art']);
+  assert.equal(generationQueries, 0);
+
+  const legacy = await userReviews(mockDb([
+    {generation_id: 'g1', checked_at: yesterday, answer_items: [{group_id: 2, correct: false}]},
+    {generation_id: 'deleted', checked_at: yesterday, answer_items: [{group_id: 1, correct: false}]},
+  ], [{_id: 'g1', input_words: ['art', 'recall']}]), 'alice');
+  assert.deepEqual(legacy.due, ['recall']);
+  assert.equal(generationQueries, 1);
 });

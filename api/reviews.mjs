@@ -33,17 +33,48 @@ export async function reviewSchedule(attempts, now = new Date()) {
     };
 }
 
-export function userReviews(db, userId) {
-    const rows = db.collection('practice_sessions').aggregate([
-        {$match: {user_id: userId}},
-        {$sort: {checked_at: 1, _id: 1}},
-        {$lookup: {
-            from: 'generations', localField: 'generation_id', foreignField: '_id',
-            pipeline: [{$match: {user_id: userId}}, {$project: {words: {$ifNull: ['$input_words', '$story.vocabulary.word']}}}],
-            as: 'source'
-        }},
-        {$unwind: '$source'},
-        {$project: {_id: 0, checked_at: 1, words: '$source.words', 'answer_items.group_id': 1, 'answer_items.correct': 1}}
-    ]);
-    return reviewSchedule(rows);
+export async function userReviews(db, userId) {
+    const rows = await db.collection('practice_sessions').find({user_id: userId}, {
+        projection: {
+            _id: 1,
+            generation_id: 1,
+            checked_at: 1,
+            words: 1,
+            'answer_items.group_id': 1,
+            'answer_items.correct': 1,
+        }
+    }).sort({checked_at: 1, _id: 1}).toArray();
+
+    const missingGenerationIds = [];
+    const seenIds = new Set();
+    for (const row of rows) {
+        if (!Array.isArray(row.words) && row.generation_id) {
+            const key = String(row.generation_id);
+            if (!seenIds.has(key)) {
+                seenIds.add(key);
+                missingGenerationIds.push(row.generation_id);
+            }
+        }
+    }
+
+    let wordsByGeneration = null;
+    if (missingGenerationIds.length) {
+        const stories = await db.collection('generations').find(
+            {_id: {$in: missingGenerationIds}, user_id: userId},
+            {projection: {input_words: 1, 'story.vocabulary.word': 1}}
+        ).toArray();
+        wordsByGeneration = new Map(stories.map(doc => [
+            String(doc._id),
+            Array.isArray(doc.input_words) ? doc.input_words : doc.story?.vocabulary?.map(item => item.word),
+        ]));
+    }
+
+    const attempts = [];
+    for (const row of rows) {
+        const words = Array.isArray(row.words) ? row.words : wordsByGeneration?.get(String(row.generation_id));
+        if (Array.isArray(words)) {
+            attempts.push({checked_at: row.checked_at, words, answer_items: row.answer_items});
+        }
+    }
+    return reviewSchedule(attempts);
 }

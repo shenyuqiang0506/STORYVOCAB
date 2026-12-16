@@ -1,6 +1,7 @@
 import {ObjectId} from 'mongodb';
-import {isTargetWord, maxTargetWords, normalizeWord, readingSentences, scoreAnswers, wordCoverage} from '../shared/cloze.mjs';
-import {HttpError, badInput, text} from './errors.mjs';
+import {inferVocabularyForms, isTargetWord, maxTargetWords, normalizeWord, readingSentences, scoreAnswers, wordCoverage} from '../shared/cloze.mjs';
+import {trackUserTask} from './active-tasks.mjs';
+import {HttpError, badInput, isServerFault, text} from './errors.mjs';
 import {hash} from './maimemo.mjs';
 import {withQuota} from './quotas.mjs';
 import {userReviews} from './reviews.mjs';
@@ -68,11 +69,13 @@ function assertCoverage(story) {
 export function importStory(body) {
     const en = paragraphs(body?.en_paragraphs, '英文段落');
     const zh = paragraphs(body?.zh_paragraphs, '中文段落', true);
+    const mappedParagraphs = en.map((value, index) => ({en: value, zh: zh[index] || undefined}));
+    const vocabulary = inferVocabularyForms(mappedParagraphs, targetVocabulary(body?.vocabulary));
     return assertCoverage({
         title: text(body?.title, 150, '标题', true) || '未命名短文',
-        paragraphs: en.map((value, index) => ({en: value, zh: zh[index] || undefined})),
+        paragraphs: mappedParagraphs,
         extra_zh: zh.slice(en.length).filter(Boolean),
-        vocabulary: targetVocabulary(body?.vocabulary),
+        vocabulary,
     });
 }
 
@@ -271,6 +274,7 @@ export async function generateStory(body, request = fetch, reserve = async () =>
     let incompleteStory;
     let usage;
     for (let attempt = 0; attempt < 2; attempt++) {
+        await context.assertActive?.();
         context.progress?.(attempt === 0 ? 'writing' : incompleteStory ? 'supplementing' : 'rewriting');
         const requestedWords = incompleteStory ? missing : words;
         const prompt = incompleteStory ? supplementPrompt : [articlePrompt, paragraphTargets && groupedPrompt].filter(Boolean).join(' ');
@@ -365,12 +369,25 @@ function modelTask(work, timeout) {
     return task;
 }
 
-export function registerStories(app, db, authorize, {request = fetch, deadline = 130_000} = {}) {
+export function registerStories(app, db, authorize, {request = fetch, deadline, deepDeadline} = {}) {
+    const regularDeadline = deadline ?? 130_000;
+    const thinkingDeadline = deepDeadline ?? deadline ?? 195_000;
     const stories = db.collection('generations');
     const attempts = db.collection('practice_sessions');
+    const users = db.collection('users');
     const translations = new Map();
     const generations = new Map();
     const failures = new Map();
+
+    async function assertSessionWritable({user_id, history_version}) {
+        const user = await users.findOne({_id: user_id}, {projection: {history_version: 1, disabled_at: 1}});
+        if (user?.disabled_at) {
+            throw new HttpError(403, 'account_disabled', '该账号已被停用，请联系站点管理员。');
+        }
+        if ((user?.history_version ?? 0) !== (history_version ?? 0)) {
+            throw new HttpError(409, 'history_cleared', '学习数据已清空，请重新开始。');
+        }
+    }
 
     async function save({user_id, history_version}, source, record) {
         const created_at = new Date();
@@ -435,15 +452,20 @@ export function registerStories(app, db, authorize, {request = fetch, deadline =
                 if (saved && saved.request_hash !== fingerprint) throw conflict();
                 return saved;
             });
+            const taskDeadline = deep_thinking === true ? thinkingDeadline : regularDeadline;
             task = modelTask(async (current, signal) => {
                 const saved = await lookup;
                 if (saved) return {id: saved._id, source: saved.source, story: saved.story, created_at: saved.created_at};
                 checkGeneration(signal);
+                await assertSessionWritable(req.session);
                 return withQuota(db, user_id, 'generation', async (reserve, receipt) => {
                     const story = await generateStory(req.body, request, reserve, {
-                        db, signal, progress: stage => { current.stage = stage; }
+                        db, signal,
+                        assertActive: () => assertSessionWritable(req.session),
+                        progress: stage => { current.stage = stage; }
                     });
                     checkGeneration(signal);
+                    await assertSessionWritable(req.session);
                     // This is the commit point. A late cancel must not undo a saved result.
                     current.saving = true;
                     return save(req.session, 'ai', {
@@ -451,7 +473,8 @@ export function registerStories(app, db, authorize, {request = fetch, deadline =
                         ...(key && {request_key: key, request_hash: fingerprint})
                     });
                 });
-            }, deadline);
+            }, taskDeadline);
+            trackUserTask(db, user_id, task);
             if (key) {
                 task.lookup = lookup;
                 task.started = Date.now();
@@ -466,7 +489,7 @@ export function registerStories(app, db, authorize, {request = fetch, deadline =
                         ? {status: error.code === 'generation_cancelled' ? 'cancelled' : 'failed',
                             code: error.code, message: error.message}
                         : {status: 'failed', code: 'service_unavailable', message: '暂时无法生成，请稍后重试。'};
-                    if (!(error instanceof HttpError) || error.status >= 500) console.error('Request failed:', failure.code);
+                    if (isServerFault(error)) console.error('Request failed:', failure.code);
                     if (failures.size >= 1000) failures.delete(failures.keys().next().value);
                     failures.set(key, {result: failure, until: Date.now() + 900_000});
                 });
@@ -521,8 +544,10 @@ export function registerStories(app, db, authorize, {request = fetch, deadline =
         let task = translations.get(key);
         if (!task) {
             task = modelTask((current, signal) => withQuota(db, user_id, 'translation', async (reserve, receipt) => {
+                await assertSessionWritable(req.session);
                 const sentences = await translateReadingParagraph(paragraph, reserve, request, {db, signal});
                 checkGeneration(signal);
+                await assertSessionWritable(req.session);
                 current.saving = true;
                 const field = `story.paragraphs.${index}.sentences`;
                 const updated = await stories.updateOne({
@@ -532,7 +557,8 @@ export function registerStories(app, db, authorize, {request = fetch, deadline =
                     throw new HttpError(409, 'paragraph_changed', '段落已更新或删除，请刷新后查看译文。');
                 }
                 return sentences;
-            }), deadline);
+            }), regularDeadline);
+            trackUserTask(db, user_id, task);
             task.promise = task.promise.finally(() => translations.delete(key));
             translations.set(key, task);
         }
@@ -556,7 +582,9 @@ export function registerStories(app, db, authorize, {request = fetch, deadline =
                 _id: 0,
                 user_id: 0,
                 generation_id: 0,
-                answer_hash: 0
+                answer_hash: 0,
+                words: 0,
+                history_version: 0,
             }
         })
             .sort({checked_at: -1}).limit(30).toArray();
@@ -588,9 +616,10 @@ export function registerStories(app, db, authorize, {request = fetch, deadline =
             }
         }
         const score = scoreAnswers(story.vocabulary, answers);
+        const words = story.vocabulary.map(({word}) => word);
         const answer_hash = hash(JSON.stringify(score.answer_items.map(item => item.answer)));
         const _id = attemptKey(user_id, generation_id, attempt_id);
-        const record = {user_id, history_version, generation_id, attempt_id, answer_hash, ...score, checked_at: new Date()};
+        const record = {user_id, history_version, generation_id, attempt_id, words, answer_hash, ...score, checked_at: new Date()};
         const saved = await attempts.findOneAndUpdate({_id}, {$setOnInsert: record}, {
             upsert: true,
             returnDocument: 'after'

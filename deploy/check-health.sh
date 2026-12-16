@@ -17,7 +17,9 @@ if ! payload=$(curl -fsS --max-time 10 "$url" 2>/dev/null) ||
 elif [ -n "$api_container" ]; then
     if ! logs=$(docker logs --since 5m "$api_container" 2>&1); then
         state=logs_unavailable
-    elif printf '%s\n' "$logs" | grep -q '^Request failed:'; then
+    elif printf '%s\n' "$logs" |
+        grep -Ev '^Request failed: (ai_paused|model_not_configured|deep_thinking_unavailable|admin_disabled|study_date_changed|model_invalid_story|model_invalid_translation|model_unavailable|model_timeout|maimemo_unreachable|maimemo_invalid_response|maimemo_error|oidc_identity)([[:space:]]|$)' |
+        grep -q '^Request failed:'; then
         state=api_errors
     fi
 fi
