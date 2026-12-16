@@ -7,6 +7,7 @@ const trackedCollections = [
     'users',
     'generations',
     'practice_sessions',
+    'exam_papers',
     'study_snapshots',
     'sessions',
     'invite_codes',

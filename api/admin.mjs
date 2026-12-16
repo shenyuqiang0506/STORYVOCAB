@@ -1,5 +1,6 @@
 import {randomBytes, timingSafeEqual} from 'node:crypto';
 import {recordAdminAudit} from './admin-audit.mjs';
+import {registerAdminPapers} from './admin-papers.mjs';
 import {registerAdminSettings} from './admin-settings.mjs';
 import {registerAdminSystem} from './admin-system.mjs';
 import {adminTotp, alreadyEnrolled, limitAdminAttempts} from './admin-totp.mjs';
@@ -393,6 +394,7 @@ export function registerAdmin(app, db, origin) {
         });
     });
 
+    registerAdminPapers(app, db, requireAdmin);
     registerAdminUsers(app, db, origin, requireAdmin);
     registerAdminSettings(app, db, requireAdmin);
     registerAdminSystem(app, db, requireAdmin, requestSessionId);

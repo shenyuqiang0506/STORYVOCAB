@@ -46,7 +46,12 @@ app.use('/api', (req, res, next) => {
     }
     next();
 });
-app.use('/api', express.json({limit: '256kb'}));
+const parseJson = express.json({limit: '256kb'});
+app.use('/api', (req, res, next) => {
+    // Read larger paper payloads only after the admin session has been verified.
+    if (req.method === 'POST' && req.path === '/admin/papers') return next();
+    return parseJson(req, res, next);
+});
 
 const authorize = registerAuth(app, db, origin);
 registerAccountData(app, db, authorize);

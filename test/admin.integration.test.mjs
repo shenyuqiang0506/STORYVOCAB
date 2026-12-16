@@ -170,7 +170,7 @@ test('admin key is only for enrollment, later logins require a fresh Google Auth
     assert.equal((await login(previousStep)).status, 401);
 });
 
-test('admin 4-tab APIs cover token analytics, user controls, dynamic site settings, invite codes, one-time password reset, and audit logs', {
+test('admin APIs cover analytics, papers, users, site settings, invite codes, password reset and audit logs', {
     skip: !mongoUri, timeout: 25_000
 }, async t => {
     const uri = new URL(mongoUri);
@@ -272,6 +272,82 @@ test('admin 4-tab APIs cover token analytics, user controls, dynamic site settin
     await admin1.call('/admin/login', {body: {challenge: challenge.challenge, code: codeFor(challenge.setup.secret)}});
     t.mock.timers.enable({apis: ['Date'], now: Date.now() + step});
     await admin2.call('/admin/login', {body: {code: codeFor(challenge.setup.secret)}});
+
+    await t.test('private paper intake, review, stale writes, archive, recovery and removal', async () => {
+        const path = '/admin/papers';
+        const draft = {action: 'create', title: 'Reading [1]', year: 2025, exam: 'postgraduate1',
+            source: 'A private passage.\n21. Which?\n[A] One [B] Two [C] Three [D] Four'};
+        await alice.call(path, {status: 401});
+        await alice.call(path, {body: draft, status: 401});
+        await admin1.call(path + '?exam=unknown', {status: 400});
+        const {id, revision} = await admin1.call(path, {body: {...draft, state: 'reviewed', issues: 0}});
+        await alice.call(path + '/' + id, {status: 401});
+        const paper = await admin1.call(path + '/' + id);
+        assert.equal(paper.state, 'draft');
+        assert.equal(paper.issues, 1);
+        assert.equal(paper.source, draft.source);
+        const system = await admin1.call('/admin/system');
+        assert.equal(system.collections.find(item => item.name === 'exam_papers')?.count, 1);
+        await admin2.call(path, {body: {...draft, source: draft.source.replace('A private', 'A  private')}, status: 409});
+        const update = (action, version, status = 200, extra = {}) => admin1.call(path, {
+            body: {...extra, id, revision: version, action}, status
+        });
+        await update('review', revision, 400, {answers: '21A'});
+        const saved = await update('save', revision, 200, {...draft, answers: '21A'});
+        await update('save', revision, 409, draft);
+        await update('delete', revision, 409, {confirmed: true});
+        const reviewed = await update('review', saved.revision);
+        await update('save', reviewed.revision, 400, draft);
+        const matches = await admin1.call(path + '?year=2025&state=reviewed&exam=postgraduate1&q=%5B1%5D');
+        assert.equal(matches.total, 1);
+        assert.equal(matches.items[0].answered, 1);
+        assert.equal(matches.items[0].answers, undefined);
+        assert.equal(matches.items[0].source, undefined);
+        const archived = await update('archive', reviewed.revision);
+        assert.equal((await admin1.call(path + '?state=reviewed')).total, 0);
+        const reopened = await update('reopen', archived.revision);
+        await update('delete', reopened.revision, 400);
+        await update('delete', reopened.revision, 200, {confirmed: true});
+        await admin1.call(path + '/' + id, {status: 404});
+        const logs = await db.collection('admin_audit_logs').find({target: id}).toArray();
+        assert.equal(logs.length, 6);
+        assert.ok(!JSON.stringify(logs).includes('private passage'));
+    });
+
+    await t.test('paper originals are private, validated, versioned and removed with the draft', async () => {
+        const path = '/admin/papers';
+        const image = {number: 21, filename: 'original.png',
+            data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='};
+        const draft = {action: 'create', title: 'Picture', year: 2022, exam: 'postgraduate1', answers: '21B',
+            source: 'A picture.\n21. Which?\n[A] One [B] Two [C] Three [D] Four'};
+        for (const invalid of [[{...image, data: 'data:image/png;base64,PHN2Zz4='}], [image, image],
+            [{...image, data: 'https://example.org/image.png'}], [{...image, number: 999}], [null]]) {
+            await admin1.call(path, {body: {...draft, images: invalid}, status: 400});
+        }
+        const {id, revision} = await admin1.call(path, {body: {...draft, images: [image]}});
+        await alice.call(path + '/' + id, {status: 401});
+        const read = () => admin1.call(path + '/' + id);
+        assert.deepEqual((await read()).images, [image]);
+        const listed = (await admin1.call(path)).items[0];
+        assert.equal(listed.images, undefined);
+        assert.equal(listed.image_count, 1);
+        const save = (rev, extra = {}, status = 200) => admin1.call(path, {
+            body: {...draft, action: 'save', id, revision: rev, ...extra}, status
+        });
+        const edited = await save(revision, {title: 'Revised'});
+        await save(revision, {images: []}, 409);
+        assert.deepEqual((await read()).images, [image]);
+        const removed = await save(edited.revision, {images: []});
+        assert.deepEqual((await read()).images, []);
+        const restored = await save(removed.revision, {images: [image]});
+        const locked = await admin1.call(path, {body: {action: 'review', id, revision: restored.revision}});
+        await save(locked.revision, {images: []}, 400);
+        const reopened = await admin1.call(path, {body: {action: 'reopen', id, revision: locked.revision}});
+        assert.deepEqual((await read()).images, [image]);
+        await admin1.call(path, {body: {action: 'delete', id, confirmed: true, revision: reopened.revision}});
+        assert.equal(await db.collection('exam_papers').countDocuments({}), 0);
+        assert.ok(!JSON.stringify(await db.collection('admin_audit_logs').find({target: id}).toArray()).includes(image.filename));
+    });
 
     // 1. Overview analytics: tokens, 30-day trends, content preferences
     const overview = await admin1.call('/admin/overview');
@@ -484,10 +560,14 @@ test('admin 4-tab APIs cover token analytics, user controls, dynamic site settin
     });
     assert.equal(upgraderRes.status, 201);
 
-    const audits = await admin1.call('/admin/audit-logs');
-    const actions = new Set(audits.items.map(item => item.action));
+    const actions = new Set();
+    for (let page = 1; ; page++) {
+        const audits = await admin1.call('/admin/audit-logs?page=' + page);
+        for (const item of audits.items) actions.add(item.action);
+        if (!audits.has_more) break;
+    }
     for (const expected of [
-        'admin.enroll', 'admin.login', 'user.quota', 'settings.update',
+        'admin.enroll', 'admin.login', 'user.quota', 'settings.update', 'paper.create', 'paper.save', 'paper.delete',
         'invite.create', 'invite.revoke', 'user.disable', 'user.enable',
         'user.reset_token', 'admin.revoke_other_sessions',
     ]) {

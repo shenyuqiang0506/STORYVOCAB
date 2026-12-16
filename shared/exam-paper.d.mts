@@ -1,0 +1,26 @@
+export const examNames: Record<'postgraduate1' | 'postgraduate2' | 'cet4' | 'cet6', string>;
+export const paperStates: Record<'draft' | 'reviewed' | 'archived', string>;
+export type ParsedPaper = {
+    sections: Array<{
+        title: string;
+        sourceLine?: number;
+        kind?: 'cloze' | 'matching' | 'translation' | 'writing';
+        passage: string;
+        questions: Array<{
+            number: number;
+            stem: string;
+            options: Record<string, string>;
+            answer?: string;
+            explanation?: string;
+        }>;
+    }>;
+    count: number;
+    answered: number;
+    issues: string[];
+};
+export const paperImageLimits: {perFile: number; total: number; pixels: number};
+export type PaperImage = {number: number; filename: string; data: string};
+export function parsePaper(source: string, answers?: string, imageNumbers?: number[]): ParsedPaper;
+export function splitExamDocument(input: string): {
+    source: string; answers: string; year?: string; exam?: keyof typeof examNames;
+};
