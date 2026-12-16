@@ -1,4 +1,5 @@
 import {useEffect, useMemo, useState, type ReactNode} from 'react';
+import {BrandMark} from './Icons';
 import {createRoot} from 'react-dom/client';
 import {normalizeWord} from '../../shared/cloze.mjs';
 import {Account, Login} from './Account';
@@ -60,8 +61,7 @@ function Shell({session, children}: { session: Session | null; children: ReactNo
     return <>
         <header className="topbar">
             <div className="topbar-inner">
-                <a className="brand" href={mode ? '/study/today' : '/'}><span className="brand-mark"
-                                                                              aria-hidden>词</span><span>词境 <small>STORYVOCAB</small></span></a>
+                <a className="brand" href={mode ? '/study/today' : '/'}><BrandMark/><span>词境 <small>STORYVOCAB</small></span></a>
                 {mode && <nav aria-label="主导航"><a href="/study/today"
                                                      aria-current={path === '/study/today' ? 'page' : undefined}>今日选词</a><a
                     href="/history" aria-current={path === '/history' ? 'page' : undefined}>练习历史</a></nav>}

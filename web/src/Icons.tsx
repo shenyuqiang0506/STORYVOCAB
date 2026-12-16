@@ -1,0 +1,34 @@
+export function BrandMark() {
+    return <img className="brand-mark" src="/icon.svg?v=3" width="38" height="38" alt=""/>;
+}
+
+// Use the same rounded strokes in the reader, practice controls and admin panels.
+const paths = {
+    arrow: 'M3.5 12h16m-6-6.5L20 12l-6.5 6.5',
+    previous: 'M20.5 12h-16m6-6.5L4 12l6.5 6.5',
+    back: 'M15 5l-7 7 7 7',
+    open: 'M5.5 18.5l13-13M7.5 5.5h11v11',
+    exit: 'M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4m0-8h11m-4.5-4.5L21 12l-4.5 4.5',
+    refresh: 'M20.5 9A9 9 0 0 0 5.6 5.6L3.5 8M3.5 3v5h5m-5 7a9 9 0 0 0 14.9 3.4l2.1-2.4m0 5v-5h-5',
+    search: 'M17.5 10.25a7.25 7.25 0 1 1-14.5 0 7.25 7.25 0 0 1 14.5 0ZM15.5 15.5 21 21',
+    key: 'M10.2 10.3a5.6 5.6 0 1 1 3.5 3.5L11 16.5H8.5V19H6v2H3v-3.5zM16.5 7.5h.25',
+    eye: 'M2 12c2.3-4.4 5.7-7 10-7s7.7 2.6 10 7c-2.3 4.4-5.7 7-10 7s-7.7-2.6-10-7ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+    hidden: 'M3 3l18 18M9.5 5.3A11 11 0 0 1 12 5c4.3 0 7.7 2.6 10 7a16 16 0 0 1-2.8 3.8M6.1 6.9A16 16 0 0 0 2 12c2.3 4.4 5.7 7 10 7 2.2 0 4.1-.6 5.8-1.8M9.9 9.9a3 3 0 0 0 4.2 4.2',
+    users: 'M12.5 8a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM2 20v-1a5 5 0 0 1 5-5h3.5a5 5 0 0 1 5 5v1M16 4.5a3.7 3.7 0 0 1 0 7.1M18 14.3a5 5 0 0 1 4 4.9v.8',
+    book: 'M12 6.5C9.7 4.9 6 4 2.5 5v13.5c3.6-.9 7.1 0 9.5 1.5 2.4-1.5 5.9-2.4 9.5-1.5V5c-3.5-1-7.2-.1-9.5 1.5ZM12 6.5V20M16 4.8v6l1.7-1 1.7 1V4.7',
+    layers: 'M3 7l9-4.5L21 7l-9 4.5L3 7Zm0 5 9 4.5 9-4.5M3 17l9 4.5 9-4.5',
+    practice: 'M8 4H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2M9 2.5h6a1 1 0 0 1 1 1V6H8V3.5a1 1 0 0 1 1-1ZM8.5 13l2.4 2.4 4.8-5',
+    paper: 'M6 2.5h12a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2ZM14 3v6l1.8-1.4L17.5 9V3M7.5 8h3m-3 5h9m-9 4h6',
+    plus: 'M4.5 12h15M12 4.5v15',
+    close: 'M5.5 5.5l13 13m0-13-13 13',
+    check: 'M4 12.5l5 5 11-11',
+    near: 'M12 4v10m0 5v.2',
+};
+
+export function Icon({name, size = 18}: {name: keyof typeof paths; size?: number}) {
+    return <svg className="ui-icon" aria-hidden="true" focusable="false" width={size} height={size}
+                viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={size < 17 ? 2.2 : 1.85}
+                strokeLinecap="round" strokeLinejoin="round">
+        <path d={paths[name]}/>
+    </svg>;
+}

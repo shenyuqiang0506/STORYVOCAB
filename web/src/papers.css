@@ -114,11 +114,6 @@
     text-wrap: balance;
 }
 
-.papers .admin-heading button span {
-    display: inline;
-    color: inherit;
-}
-
 .paper-empty svg {
     width: 2.7rem;
     height: 2.7rem;

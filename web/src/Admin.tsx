@@ -1,4 +1,5 @@
 import {Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent} from 'react';
+import {BrandMark, Icon} from './Icons';
 import {api, ApiError, message} from './api';
 import './admin.css';
 import {AdminPapers} from './AdminPapers';
@@ -228,27 +229,6 @@ type AuditLogResponse = {
     }>;
 };
 
-const icons = {
-    arrow: 'M4 12h16m-6-6 6 6-6 6',
-    exit: 'M10 4H4v16h6m0-8h11m-4-4 4 4-4 4',
-    refresh: 'M20 10a8 8 0 1 0-.8 6M20 4v6h-6',
-    search: 'M17.5 10.5a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5L21 21',
-    key: 'M14 14a6 6 0 1 0-4-4L3 17v4h4v-3h3zM16 8h.1',
-    eye: 'M2 12Q12-4 22 12 12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
-    hidden: 'M3 3l18 18M9 5.5q7-2 13 6.5l-3 4M6 7l-4 5q8 12 16 5M10 10a3 3 0 0 0 4 4',
-    users: 'M13 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM2 20a7 5 0 0 1 14 0M16 4a4 4 0 0 1 0 8m2 3q4 1 4 5',
-    book: 'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
-    layers: 'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
-    shield: 'M12 3l8 3v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6l8-3z',
-};
-
-function Icon({name}: { name: keyof typeof icons }) {
-    return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d={icons[name]}/>
-    </svg>;
-}
-
 function formatBytes(bytes: number) {
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -388,7 +368,7 @@ function OverviewTab() {
                     导入 {number.format(preferences.import_stories)}</small>
             </div>
             <div className="admin-metric">
-                <span><Icon name="shield"/>累计练习</span>
+                <span><Icon name="practice"/>累计练习</span>
                 <strong>{number.format(preferences.total_practices)}<small>次</small></strong>
                 <small className="admin-subnote">
                     平均正确率 {preferences.overall_accuracy !== null ? `${Math.round(preferences.overall_accuracy * 100)}%` : '—'}
@@ -1540,7 +1520,7 @@ export function Admin() {
     return <div className="admin">
         <header className="admin-bar">
             <div className="admin-width">
-                <a href="/" className="brand"><span className="brand-mark" aria-hidden>词</span>词境</a>
+                <a href="/" className="brand"><BrandMark/>词境</a>
                 <span>管理后台</span>
                 {session?.authenticated && <nav className="admin-tabs" aria-label="管理后台视图">
                     {tabs.map(([key, label]) => <button key={key} type="button"

@@ -1,4 +1,5 @@
 import {useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent} from 'react';
+import {Icon} from './Icons';
 import {closeSpelling, isTargetWord, readingSentences, segmentText, type Sentence} from '../../shared/cloze.mjs';
 import {Dictionary} from './Dictionary';
 import {renderEnglish} from './english';
@@ -61,11 +62,7 @@ function Translation({text, error, load}: { text?: string; error?: string; load:
             <span aria-hidden={!revealed} role={text ? undefined : error ? 'alert' : 'status'}>
                 {text || error || '正在补齐本段的逐句译文…'}
             </span>
-            {!revealed && <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"
-                               fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-                <path
-                    d="M3 3l18 18M9 5.5c5-1.6 10 1 13 6.5a17 17 0 0 1-3 4M6 7C4.4 8.2 3 10 2 12c4 7 10 9 16 5M10 10a3 3 0 0 0 4 4"/>
-            </svg>}
+            {!revealed && <Icon name="hidden"/>}
         </button>
         {revealed && !text && error &&
             <button className="text-button" type="button" onClick={load}>重试翻译</button>}
@@ -288,7 +285,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
             <section className="surface reading" aria-label="短文练习">
                 <header className="reading-header">
                     <div className="reading-heading">
-                        <a className="reading-back" href="/history" aria-label="返回练习历史">‹</a>
+                        <a className="reading-back" href="/history" aria-label="返回练习历史"><Icon name="back" size={25}/></a>
                         <div>
                             <h1>{story.title}</h1>
                             <p className="muted small">{story.vocabulary.length} 个目标词 · {paragraphs.length} 段</p>

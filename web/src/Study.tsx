@@ -1,4 +1,5 @@
 import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
+import {Icon} from './Icons';
 import {
     inferVocabularyForms,
     isTargetWord,
@@ -128,7 +129,7 @@ function ReviewQueue({queue, failed, onRetry, selected, busy, add, toggle, onOpe
                                title={chipAtLimit ? `最多选择 ${maxTargetWords} 个目标词` : (tier ? masteryLabels[tier] : undefined)}
                                onClick={() => toggle(word)}>
                     {tier && !chipSelected && <i className="mastery-dot" data-level={tier} aria-hidden="true"/>}
-                    {chipSelected ? '✓ ' : ''}{word}
+                    {chipSelected && <Icon name="check" size={15}/>}{word}
                 </button>;
             })}
             {due.length > 10 && <button className="text-button" type="button" aria-expanded={expanded}
@@ -202,7 +203,7 @@ function MasteryOverview({reviews, selected, busy, flashOpen, toggle, onLookup, 
                                 title={isPicked ? `从已选中移除 ${item.word}` : atLimit ? '已选满 30 词' : '加入今日选词'}
                                 aria-label={isPicked ? `移除 ${item.word}` : `选入 ${item.word}`}
                                 onClick={() => toggle(item.word)}>
-                            {isPicked ? '✓' : '+'}
+                            <Icon name={isPicked ? 'check' : 'plus'} size={16}/>
                         </button>
                     </span>;
                 })}
@@ -662,7 +663,7 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                         <button type="button" className="word-lookup" onClick={() => setLookup({word})}
                                 aria-label={`查询 ${word}`}>{word}</button>
                         <button type="button" className="word-remove" disabled={busy} onClick={() => toggleWord(word)}
-                                aria-label={`移除 ${word}`}>×</button>
+                                aria-label={`移除 ${word}`}><Icon name="close" size={16}/></button>
                     </span>)}
                 </div>
                 {!review && words.length === 1 &&

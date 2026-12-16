@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState, type MouseEvent} from 'react';
+import {Icon} from './Icons';
 import {api, formatTime, masteryLabels, message, type DictionaryPayload} from './api';
 
 type Result = DictionaryPayload | { error: string };
@@ -95,7 +96,7 @@ export function Dictionary({word, context, close}: { word: string; context?: str
                                     </span>
                                     {isCurrentStory
                                         ? <span className="muted small">当前短文 · {formatTime(item.created_at)}</span>
-                                        : <a className="small" href={storyHref}>{item.story_title} ↗</a>}
+                                        : <a className="small" href={storyHref}>{item.story_title} <Icon name="open" size={14}/></a>}
                                 </div>
                                 <p className="context-en" lang="en">
                                     {item.segments.map((seg, sIdx) => seg.hit

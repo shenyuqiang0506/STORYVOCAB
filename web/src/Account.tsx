@@ -1,4 +1,5 @@
 import {useState, type FormEvent} from 'react';
+import {Icon} from './Icons';
 import {api, message, type Session} from './api';
 import {clearLearningStorage} from './storage';
 
@@ -262,7 +263,7 @@ export function Account({session, onRefresh}: { session: Session; onRefresh?: ()
                 <TokenForm legacy={false} connected={maimemoConnected} envToken={session.env_token}
                            next="/study/today"/>
                 <a className="button subtle" href={session.token_page} target="_blank" rel="noreferrer">打开墨墨官方
-                    Token 页面 ↗</a>
+                    Token 页面 <Icon name="open" size={14}/></a>
                 {(session.auth_mode === 'oidc' || (!maimemoConnected && !isFixture)) &&
                     <a className="button subtle" href="/api/auth/maimemo/start">
                         {session.auth_mode === 'oidc' ? '前往墨墨授权' : '使用模拟墨墨词表'}

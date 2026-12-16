@@ -131,13 +131,20 @@ ul, ol {
 }
 
 .brand-mark {
-    display: grid;
-    place-items: center;
+    display: block;
+    flex: none;
     width: 38px;
     height: 38px;
-    border-radius: 8px;
-    background: var(--green);
-    color: #fff;
+}
+
+.ui-icon {
+    vertical-align: middle;
+    flex: none;
+    pointer-events: none;
+}
+
+.word-remove .ui-icon {
+    display: block;
 }
 
 nav, .account {
@@ -345,10 +352,10 @@ input:not([type='checkbox']), textarea, select {
 }
 
 @media (forced-colors: none) {
-    .field-grid select, .papers select {
+    .field-grid select, .admin select, .admin .admin-filter-bar select {
         appearance: none;
         padding-inline: .75rem 2.25rem;
-        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3 5.5 5 5 5-5' fill='none' stroke='%2353665d' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m5 9 7 7 7-7' fill='none' stroke='%2353665d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
         background-repeat: no-repeat;
         background-position: right .65rem center;
         background-size: 1rem;

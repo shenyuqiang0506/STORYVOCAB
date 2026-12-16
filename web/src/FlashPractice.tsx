@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState, type FormEvent, type KeyboardEvent} from 'react';
+import {Icon} from './Icons';
 import {normalizeWord} from '../../shared/cloze.mjs';
 import {renderEnglish} from './english';
 import {
@@ -228,10 +229,10 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose}
                 </div>
                 <div className="section-head small">
                     <button type="button" className="text-button small" disabled={activeIndex === 0}
-                            onClick={() => setActiveIndex(i => Math.max(0, i - 1))}>← 上一题
+                            onClick={() => setActiveIndex(i => Math.max(0, i - 1))}><Icon name="previous" size={16}/> 上一题
                     </button>
                     <button type="button" className="text-button small" disabled={activeIndex >= items.length - 1}
-                            onClick={() => setActiveIndex(i => Math.min(items.length - 1, i + 1))}>下一题 →
+                            onClick={() => setActiveIndex(i => Math.min(items.length - 1, i + 1))}>下一题 <Icon name="arrow" size={16}/>
                     </button>
                 </div>
             </div> : <div className="flash-list">
@@ -291,14 +292,15 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose}
                                     {card.word}
                                 </button>
                                 <span className={`status ${graded?.correct ? '' : 'forget'}`}>
-                                    {graded?.correct ? '✓ 答对' : graded?.near ? '✗ 拼写接近' : '✗ 答错'}
+                                    <Icon name={graded?.correct ? 'check' : graded?.near ? 'near' : 'close'} size={14}/>{' '}
+                                    {graded?.correct ? '答对' : graded?.near ? '拼写接近' : '答错'}
                                 </span>
                                 {updated && <span className="mastery-badge" data-level={updated.level}>
                                     <i className="mastery-dot" aria-hidden="true"/>
                                     {masteryLabels[updated.level]}
                                 </span>}
                             </div>
-                            <a className="small" href={`/stories/${card.story_id}`}>{card.story_title} ↗</a>
+                            <a className="small" href={`/stories/${card.story_id}`}>{card.story_title} <Icon name="open" size={14}/></a>
                         </div>
                         {renderCardSentence(card, idx)}
                         {card.zh && <p className="context-zh muted small">{card.zh}</p>}

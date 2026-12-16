@@ -1,4 +1,5 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
+import {Icon} from './Icons';
 import {examNames, paperStates, parsePaper, splitExamDocument, type ParsedPaper, type PaperImage} from '../../shared/exam-paper.mjs';
 import {api, formatTime, message} from './api';
 import {OriginalFigure, PaperImages, readOriginal} from './PaperImages';
@@ -41,13 +42,6 @@ A small city garden opened beside the library last spring. The volunteers expect
 [D] To find work.`,
     answers: '21B | 第一句中的 beside the library 说明了花园的位置。\n22A | 最后一句点明了人们来访的原因。'
 };
-
-function SheetIcon() {
-    return <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M5 3h10l5 5v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Zm9 0v6h6M8 9h2m-2 4h8m-8 4h5"/>
-    </svg>;
-}
 
 function Preview({paper, images, locate}: { paper: ParsedPaper; images: PaperImage[]; locate?: (line: number) => void }) {
     const [show, setShow] = useState(false);
@@ -438,7 +432,7 @@ export function AdminPapers() {
         <div className="admin-heading">
             <h1>题库管理</h1>
             <button disabled={opening} className="admin-primary-btn" onClick={() => setEditor(blank)}>
-                <span aria-hidden="true">＋</span>新建试卷
+                <Icon name="plus"/>新建试卷
             </button>
         </div>
         <section className="admin-panel">
@@ -471,7 +465,7 @@ export function AdminPapers() {
                 : listing && (listing.items.length ? <ul className="paper-list">
                 {listing.items.map(row => <li key={row._id}>
                     <div className="paper-identity">
-                        <SheetIcon/>
+                        <Icon name="paper" size={24}/>
                         <div><strong>{row.title}</strong>
                             <small>{examNames[row.exam]} · {row.year}{row.edition && ' · ' + row.edition}</small>
                         </div>
@@ -486,7 +480,7 @@ export function AdminPapers() {
                             onClick={() => void open(row._id)}>{row.state === 'draft' ? '编辑校对' : '查看试卷'}</button>
                 </li>)}
             </ul> : <div className="paper-empty">
-                <SheetIcon/>
+                <Icon name="paper" size={24}/>
                 <h2>{filtered ? '没有匹配的试卷' : '还没有试卷'}</h2>
                 {filtered ? <button onClick={() => change({q: '', exam: '', year: '', state: ''})}>清空筛选</button> :
                     <><p>导入考研英语一整卷或单篇阅读。支持 Markdown、文字版 PDF、TXT 和直接粘贴。</p>
