@@ -10,12 +10,18 @@ import {
 } from '../../shared/cloze.mjs';
 import {useGenerationJob} from './useGenerationJob';
 import {Dictionary} from './Dictionary';
+import {FlashPractice} from './FlashPractice';
 import {sessionOwner} from './storage';
 import {
     api,
     feedback,
     formatTime,
+    masteryLabels,
+    masteryLevels,
     message,
+    type MasteryItem,
+    type MasteryLevel,
+    type Reviews,
     type Session,
     type Snapshot,
     type StudyItem,
@@ -76,28 +82,30 @@ function loadDraft(key: string): StudyDraft {
 
 type Review = { key: string; words: string[] };
 
-type Reviews = { due: string[]; next_date: string | null; pending: number };
-
-function ReviewQueue({selected, busy, add, toggle}: {
-    selected: Set<string>; busy: boolean; add: (words: string[]) => void; toggle: (word: string) => void;
+function ReviewQueue({queue, failed, onRetry, selected, busy, add, toggle, onOpenFlash}: {
+    queue: Reviews | null;
+    failed: boolean;
+    onRetry: () => void;
+    selected: Set<string>;
+    busy: boolean;
+    add: (words: string[]) => void;
+    toggle: (word: string) => void;
+    onOpenFlash: () => void;
 }) {
-    const [queue, setQueue] = useState<Reviews | null>(null);
-    const [failed, setFailed] = useState(false);
-    const [reload, setReload] = useState(0);
     const [expanded, setExpanded] = useState(false);
-    useEffect(() => {
-        const controller = new AbortController();
-        setFailed(false);
-        void api<Reviews>('/reviews', {signal: controller.signal}).then(setQueue).catch(() => {
-            if (!controller.signal.aborted) setFailed(true);
-        });
-        return () => controller.abort();
-    }, [reload]);
     if (failed) return <p className="muted small">暂时无法读取待复练词。
-        <button type="button" className="text-button" onClick={() => setReload(n => n + 1)}>重试</button></p>;
-    if (!queue?.pending) return null;
-    const {due, next_date} = queue;
-    if (!due.length) return <p className="muted small">今日暂无到期错词 · 下次复练 {next_date}</p>;
+        <button type="button" className="text-button" onClick={onRetry}>重试</button></p>;
+    if (!queue) return null;
+    const {due, next_date, pending, flash_available, mastery} = queue;
+    const masteryByKey = new Map(mastery.map(item => [item.key, item]));
+    if (!pending && !flash_available) return null;
+    if (!due.length) {
+        return <div className="review-idle-bar">
+            <p className="muted small">今日暂无到期错词{next_date ? ` · 下次复练 ${next_date}` : ''}</p>
+            {flash_available > 0 && <button type="button" className="button subtle small-button" disabled={busy}
+                                            onClick={onOpenFlash}>错词闪练（{Math.min(8, flash_available)} 词热身）</button>}
+        </div>;
+    }
     const batch = due.filter(word => !selected.has(normalizeWord(word))).slice(0, maxTargetWords - selected.size);
     return <section className="surface review-queue" aria-label="间隔复习">
         <div className="section-head">
@@ -105,26 +113,101 @@ function ReviewQueue({selected, busy, add, toggle}: {
                 <h2>今日待复练 · {due.length} 词</h2>
                 <p className="muted small">答错后次日复练。连续答对，复练间隔延长到 3 天、7 天。</p>
             </div>
-            <button className="button subtle" type="button" disabled={busy || !batch.length}
-                    onClick={() => add(batch)}>{batch.length ? `选入 ${batch.length} 个错词`
-                : selected.size >= maxTargetWords ? '已选满' : '已全部选入'}</button>
+            <div className="button-row">
+                {flash_available > 0 && <button className="button primary" type="button" disabled={busy}
+                                                onClick={onOpenFlash}>
+                    错词闪练
+                </button>}
+                <button className="button subtle" type="button" disabled={busy || !batch.length}
+                        onClick={() => add(batch)}>{batch.length ? `选入 ${batch.length} 个错词`
+                    : selected.size >= maxTargetWords ? '已选满' : '已全部选入'}</button>
+            </div>
         </div>
         <div className="word-tray">
             {(expanded ? due : due.slice(0, 10)).map(word => {
-                const chipSelected = selected.has(normalizeWord(word));
+                const key = normalizeWord(word);
+                const chipSelected = selected.has(key);
                 const chipAtLimit = !chipSelected && selected.size >= maxTargetWords;
+                const tier = masteryByKey.get(key)?.level;
                 return <button type="button" key={word}
                                className="word-chip"
                                aria-pressed={chipSelected}
                                disabled={busy || chipAtLimit}
-                               title={chipAtLimit ? `最多选择 ${maxTargetWords} 个目标词` : undefined}
-                               onClick={() => toggle(word)}>{chipSelected ? '✓ ' : ''}{word}</button>;
+                               title={chipAtLimit ? `最多选择 ${maxTargetWords} 个目标词` : (tier ? masteryLabels[tier] : undefined)}
+                               onClick={() => toggle(word)}>
+                    {tier && !chipSelected && <i className="mastery-dot" data-level={tier} aria-hidden="true"/>}
+                    {chipSelected ? '✓ ' : ''}{word}
+                </button>;
             })}
             {due.length > 10 && <button className="text-button" type="button" aria-expanded={expanded}
                                         onClick={() => setExpanded(!expanded)}>{expanded ? '收起' : '查看全部'}</button>}
         </div>
         {due.length === 1 && selected.size === 1 && selected.has(normalizeWord(due[0])) &&
             <p className="muted small" role="status">已选入今日待复练词，再选至少 1 个词即可开始练习。</p>}
+    </section>;
+}
+
+function MasteryOverview({reviews, selected, busy, toggle, onLookup, onOpenFlash}: {
+    reviews: Reviews | null;
+    selected: Set<string>;
+    busy: boolean;
+    toggle: (word: string) => void;
+    onLookup: (word: string) => void;
+    onOpenFlash: () => void;
+}) {
+    const [activeTier, setActiveTier] = useState<MasteryLevel | null>(null);
+    if (!reviews || reviews.mastery_counts.total === 0) return null;
+    const {mastery_counts, mastery, flash_available} = reviews;
+    const filtered = activeTier ? mastery.filter(item => item.level === activeTier) : [];
+
+    return <section className="surface mastery-panel" aria-label="个人词库与掌握度">
+        <div className="section-head small">
+            <div>
+                <strong>个人词库掌握度 · 共 {mastery_counts.total} 词</strong>
+                <span className="muted small">（点按档位查看词表与一词多境）</span>
+            </div>
+            {flash_available > 0 && <button type="button" className="text-button small" disabled={busy}
+                                            onClick={onOpenFlash}>开启错词闪练 →</button>}
+        </div>
+        <div className="mastery-tiers" role="group" aria-label="按掌握度筛选词库">
+            {masteryLevels.map(level => {
+                const count = mastery_counts[level];
+                const open = activeTier === level;
+                return <button key={level} type="button"
+                               className="mastery-tier-btn"
+                               data-level={level}
+                               aria-pressed={open}
+                               onClick={() => setActiveTier(open ? null : level)}>
+                    <span className="mastery-badge" data-level={level}>
+                        <i className="mastery-dot" aria-hidden="true"/>
+                        {masteryLabels[level]}
+                    </span>
+                    <strong>{count}</strong>
+                </button>;
+            })}
+        </div>
+        {activeTier && <div className="mastery-drawer">
+            {filtered.length > 0 ? <div className="word-tray">
+                {filtered.map(item => {
+                    const isPicked = selected.has(item.key);
+                    const atLimit = !isPicked && selected.size >= maxTargetWords;
+                    return <span key={item.key} className="word-chip mastery-word-chip" data-level={item.level}>
+                        <button type="button" className="word-lookup" onClick={() => onLookup(item.word)}
+                                aria-label={`查询 ${item.word} 的一词多境`}>
+                            {item.word}
+                        </button>
+                        <small className="muted">{Math.round(item.accuracy * 100)}%</small>
+                        <button type="button" className="word-remove"
+                                disabled={busy || atLimit}
+                                title={isPicked ? `从已选中移除 ${item.word}` : atLimit ? '已选满 30 词' : `加入今日选词`}
+                                aria-label={isPicked ? `移除 ${item.word}` : `选入 ${item.word}`}
+                                onClick={() => toggle(item.word)}>
+                            {isPicked ? '✓' : '+'}
+                        </button>
+                    </span>;
+                })}
+            </div> : <p className="muted small">该档位当前暂无单词。</p>}
+        </div>}
     </section>;
 }
 
@@ -180,7 +263,11 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
     const [skipRecent, setSkipRecent] = useState(false);
     const [selectionNote, setSelectionNote] = useState('');
     const prepare = useRef<HTMLElement>(null);
-    const [lookup, setLookup] = useState<string | null>(null);
+    const [lookup, setLookup] = useState<{ word: string; meaning?: string } | null>(null);
+    const [reviews, setReviews] = useState<Reviews | null>(null);
+    const [reviewsFailed, setReviewsFailed] = useState(false);
+    const [reviewsReload, setReviewsReload] = useState(0);
+    const [flashOpen, setFlashOpen] = useState(false);
     const [manual, setManual] = useState('');
     const [title, setTitle] = useState(() => initialDraft.title ?? '');
     const [en, setEn] = useState(() => initialDraft.en ?? '');
@@ -209,6 +296,19 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
         } catch {
         }
     }, [draftKey, words, title, en, zh, level, style, form, deepThinking]);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        setReviewsFailed(false);
+        void api<Reviews>('/reviews', {signal: controller.signal})
+            .then(data => {
+                if (!controller.signal.aborted) setReviews(data);
+            })
+            .catch(() => {
+                if (!controller.signal.aborted) setReviewsFailed(true);
+            });
+        return () => controller.abort();
+    }, [reviewsReload]);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -241,6 +341,9 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
     });
     const selected = new Set(words.map(({word}) => normalizeWord(word)));
     const recent = useMemo(() => new Set(snapshot?.recent_words), [snapshot]);
+    const masteryByKey = useMemo(() => new Map<string, MasteryItem>(
+        (reviews?.mastery ?? []).map(item => [item.key, item])
+    ), [reviews]);
     const matches = useMemo(() => form === 'import' ? importMatches(en, items, skipRecent ? recent : new Set()) : [],
         [form, en, items, skipRecent, recent]);
     const suggestions = matches.filter(word => !selected.has(normalizeWord(word)));
@@ -391,7 +494,30 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
             <strong>{job.progress}</strong>
             <a href="#generation-controls">查看进度与取消</a>
         </div>}
-        {!review && <ReviewQueue selected={selected} busy={busy} add={addWords} toggle={toggleWord}/>}
+        {flashOpen && <FlashPractice
+            onReviewsUpdated={setReviews}
+            onPickWords={picked => {
+                addWords(picked);
+                setFlashOpen(false);
+            }}
+            onLookup={(word, meaning) => setLookup({word, meaning})}
+            onClose={() => setFlashOpen(false)}/>}
+        {!review && !flashOpen && <ReviewQueue
+            queue={reviews}
+            failed={reviewsFailed}
+            onRetry={() => setReviewsReload(n => n + 1)}
+            selected={selected}
+            busy={busy}
+            add={addWords}
+            toggle={toggleWord}
+            onOpenFlash={() => setFlashOpen(true)}/>}
+        {!review && <MasteryOverview
+            reviews={reviews}
+            selected={selected}
+            busy={busy}
+            toggle={toggleWord}
+            onLookup={word => setLookup({word})}
+            onOpenFlash={() => setFlashOpen(true)}/>}
         <div className={review ? 'columns reviewing' : 'columns'}>
             <section className="surface" aria-labelledby="study-heading">
                 <div className="section-head">
@@ -456,8 +582,10 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                     {visible.length ? <ul className="study-list">
                         {visible.map(item => {
                             const validWord = selectable(item.spelling);
-                            const isSelected = validWord && selected.has(normalizeWord(item.spelling));
+                            const normKey = normalizeWord(item.spelling);
+                            const isSelected = validWord && selected.has(normKey);
                             const atLimit = validWord && !isSelected && words.length >= maxTargetWords;
+                            const wordMastery = validWord ? masteryByKey.get(normKey) : undefined;
                             return <li key={item.voc_id}>
                                 <div className="study-row">
                                     <input type="checkbox"
@@ -468,9 +596,14 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                                            onChange={() => validWord && toggleWord(item.spelling)}/>
                                     {validWord ? <span className="study-spelling"><button type="button"
                                                                                           className="study-word word-lookup"
-                                                                                          onClick={() => setLookup(item.spelling)}
+                                                                                          onClick={() => setLookup({word: item.spelling})}
                                                                                           aria-label={`查询 ${item.spelling}`}>{item.spelling}</button>
-                                            {recent.has(normalizeWord(item.spelling)) &&
+                                            {wordMastery && <span className="mastery-badge compact" data-level={wordMastery.level}
+                                                                  title={`累计正确率 ${Math.round(wordMastery.accuracy * 100)}%`}>
+                                                <i className="mastery-dot" aria-hidden="true"/>
+                                                {masteryLabels[wordMastery.level]}
+                                            </span>}
+                                            {recent.has(normKey) &&
                                                 <small className="recent-word"
                                                        title="近 7 天内已用于生成或导入短文">近期已练</small>}
                                     </span>
@@ -523,7 +656,7 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                 <div className="word-tray" aria-label="已选目标词">
                     {words.length === 0 && <span className="muted small">选择 2–{maxTargetWords} 个目标词</span>}
                     {words.map(({word}) => <span key={word} className="word-chip">
-                        <button type="button" className="word-lookup" onClick={() => setLookup(word)}
+                        <button type="button" className="word-lookup" onClick={() => setLookup({word})}
                                 aria-label={`查询 ${word}`}>{word}</button>
                         <button type="button" className="word-remove" disabled={busy} onClick={() => toggleWord(word)}
                                 aria-label={`移除 ${word}`}>×</button>
@@ -531,7 +664,8 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                 </div>
                 {!review && words.length === 1 &&
                     <p className="notice" role="status">已选 1 个目标词，再选至少 1 个词即可开始练习。</p>}
-                {lookup && <Dictionary key={lookup} word={lookup} close={() => setLookup(null)}/>}
+                {lookup && <Dictionary key={lookup.word} word={lookup.word} context={lookup.meaning}
+                                       close={() => setLookup(null)}/>}
                 <div className="switches" aria-label="短文来源">
                     <button type="button" aria-pressed={form === 'ai'}
                             disabled={generation.mode === 'unavailable' || busy}

@@ -78,13 +78,13 @@
 
 ### 1. 盘活存量语料的核心特色（0 Token）
 
-- [ ] **⭐ 一词多境（兼顾零成本「熟词生义」对比）** · `api/stories.mjs`、`api/database.mjs`、`web/src/Dictionary.tsx`
+- [x] **⭐ 一词多境（兼顾零成本「熟词生义」对比）** · `api/stories.mjs`、`api/database.mjs`、`web/src/Dictionary.tsx`
   - **实现方案**：为 `generations` 补充 `{user_id: 1, input_words: 1}` 多键索引；打开查词弹窗或单词详情时，除 ECDICT 词典释义外，聚合该词在用户所有历史短文中出现过的**当篇语境释义 `vocabulary.meaning` + 英文原句（高亮实际屈折词形）+ 单句中译 + 原文跳转链接**。不同文章中的差异化 `meaning` 天然呈现一词多义与熟词生义。
   - **验收**：点击任意练过的词可秒查历史出现过的所有原句与当篇词义，无需调用大模型。
-- [ ] **⭐ 错词闪练（跨篇单句快刷 + 本地四选一热身）** · `api/reviews.mjs`、`api/stories.mjs`、`shared/cloze.mjs`、`web/src/Study.tsx`（或独立闪练视图）
+- [x] **⭐ 错词闪练（跨篇单句快刷 + 本地四选一热身）** · `api/reviews.mjs`、`api/stories.mjs`、`shared/cloze.mjs`、`web/src/Study.tsx`（或独立闪练视图）
   - **实现方案**：从到期复练词或历史高频错词中抽取 5–10 个目标词，利用 `readingSentences()` 与 `segmentText()` 直接从历史短文中定位包含该词的英文单句、单句中译（导入未补译文章回退至 `meaning` / 段译）及 `forms`；支持**纯本地零 AI 四选一干扰项**（从用户 `study_snapshots` 或内置 ECDICT 按同首字母、相近词长/编辑距离抽取 3 个干扰项）与**单句拼写挖空**两种模式。升级复习记录支持按词粒度写入（同步解决 `BUG-19`），闪练答对直接推进 `[1, 3, 7]` 复习阶梯。
   - **验收**：30 秒内可完成一轮跨篇单句错词抽查，提交后「今日待复练」列表与单词掌握度实时更新，全程 0 Token 消耗。
-- [ ] **⭐ 四档单词掌握度（🔴 经常遗忘 / 🟠 尚不熟练 / 🟡 基本掌握 / 🟢 稳定掌握）** · `api/reviews.mjs`、`web/src/Study.tsx`
+- [x] **⭐ 四档单词掌握度（🔴 经常遗忘 / 🟠 尚不熟练 / 🟡 基本掌握 / 🟢 稳定掌握）** · `api/reviews.mjs`、`web/src/Study.tsx`
   - **实现方案**：直接复用 `reviews.mjs` 现有的 `[1, 3, 7]` 阶梯 `step` 与历史累计答错次数、正确率，在接口中返回每个已练词的掌握档位（如累计连错或 `step=0` 且错 ≥2 次为 🔴、`step=0/1` 为 🟠、`step=2` 为 🟡、完成 7 天阶梯通关为 🟢），在选词页、历史页和个人词库统一展示。
   - **验收**：不同梯队状态与颜色标识准确反映实际答题表现，重错自动降级、按期答对升级。
 

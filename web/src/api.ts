@@ -41,6 +41,93 @@ export type Statistics = {
     difficult: Array<{ spelling: string; days: number; forget: number; vague: number }>
 };
 
+export type MasteryLevel = 'struggling' | 'learning' | 'familiar' | 'mastered';
+export type MasteryItem = {
+    word: string;
+    key: string;
+    level: MasteryLevel;
+    step: number | null;
+    due: string | null;
+    is_due: boolean;
+    correct_count: number;
+    wrong_count: number;
+    accuracy: number;
+    last_checked_at: string;
+};
+export type MasteryCounts = {
+    struggling: number;
+    learning: number;
+    familiar: number;
+    mastered: number;
+    total: number;
+};
+export type Reviews = {
+    due: string[];
+    next_date: string | null;
+    pending: number;
+    mastery: MasteryItem[];
+    mastery_counts: MasteryCounts;
+    flash_available: number;
+};
+export type WordContextItem = {
+    story_id: string;
+    story_title: string;
+    created_at: string;
+    headword: string;
+    forms?: string[];
+    meaning: string | null;
+    surface: string;
+    segments: Array<{ text: string; hit?: boolean }>;
+    zh: string | null;
+};
+export type DictionaryPayload = {
+    entry: { word: string; phonetic: string; meaning: string } | null;
+    contexts?: { distinct_meanings: string[]; items: WordContextItem[] };
+    mastery?: MasteryItem | null;
+};
+export type FlashCard = {
+    word: string;
+    surface: string;
+    forms?: string[];
+    meaning: string | null;
+    zh: string | null;
+    segments: Array<{ text: string; hit?: boolean }>;
+    options: string[];
+    story_id: string;
+    story_title: string;
+    is_due: boolean;
+    level: MasteryLevel;
+};
+export type FlashRound = {
+    items: FlashCard[];
+    due_count: number;
+    total_available: number;
+};
+export type FlashResult = {
+    attempt_id: string;
+    checked_at: string;
+    correct_count: number;
+    total_count: number;
+    ratio: number;
+    items: Array<{
+        group_id: number;
+        word: string;
+        forms?: string[];
+        answer: string;
+        correct: boolean;
+        near: boolean;
+    }>;
+    reviews: Reviews;
+};
+
+export const masteryLabels: Record<MasteryLevel, string> = {
+    struggling: '经常遗忘',
+    learning: '尚不熟练',
+    familiar: '基本掌握',
+    mastered: '稳定掌握',
+};
+export const masteryLevels: MasteryLevel[] = ['struggling', 'learning', 'familiar', 'mastered'];
+
 export class ApiError extends Error {
     constructor(message: string, readonly code?: string) {
         super(message);

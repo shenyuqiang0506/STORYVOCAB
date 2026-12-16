@@ -1,8 +1,20 @@
-import {useEffect, useState, type ReactNode} from 'react';
+import {useEffect, useMemo, useState, type ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
+import {normalizeWord} from '../../shared/cloze.mjs';
 import {Account, Login} from './Account';
 import {Admin} from './Admin';
-import {api, formatTime, message, type History, type Session} from './api';
+import {
+    api,
+    formatTime,
+    masteryLabels,
+    masteryLevels,
+    message,
+    type History,
+    type MasteryLevel,
+    type Reviews,
+    type Session
+} from './api';
+import {Dictionary} from './Dictionary';
 import {Practice} from './Practice';
 import {markStoryHandled, sessionOwner} from './storage';
 import {Study} from './Study';
@@ -96,6 +108,9 @@ function MockLogin() {
 function HistoryPage({session}: { session: Session }) {
     const page = Math.max(1, Number(query.get('page')) || 1);
     const [history, setHistory] = useState<History | null>(null);
+    const [reviews, setReviews] = useState<Reviews | null>(null);
+    const [activeTier, setActiveTier] = useState<MasteryLevel | null>(null);
+    const [lookup, setLookup] = useState<string | null>(null);
     const [error, setError] = useState('');
     const [deleting, setDeleting] = useState<string | null>(null);
     const owner = sessionOwner(session);
@@ -104,8 +119,17 @@ function HistoryPage({session}: { session: Session }) {
         void api<History>(`/generations?page=${page}`, {signal: controller.signal}).then(setHistory).catch(error => {
             if (!controller.signal.aborted) setError(message(error));
         });
+        void api<Reviews>('/reviews', {signal: controller.signal}).then(data => {
+            if (!controller.signal.aborted) setReviews(data);
+        }).catch(() => {
+        });
         return () => controller.abort();
     }, [page]);
+
+    const masteryByKey = useMemo(() => new Map(
+        (reviews?.mastery ?? []).map(item => [item.key, item])
+    ), [reviews]);
+    const tierWords = activeTier ? (reviews?.mastery ?? []).filter(item => item.level === activeTier) : [];
 
     async function deleteStory(id: string, title: string) {
         if (!window.confirm(`永久删除「${title}」及其练习成绩？`)) return;
@@ -127,17 +151,61 @@ function HistoryPage({session}: { session: Session }) {
 
     return <>
         <header className="page-header"><p className="eyebrow">YOUR STORIES</p><h1>练习历史</h1>
-            <p>重开已保存的短文，查看或继续练习。</p></header>
+            <p>重开已保存的短文，或点击任意已练单词查看一词多境与掌握度。</p></header>
+        {reviews && reviews.mastery_counts.total > 0 && <section className="surface mastery-panel" aria-label="个人词库掌握度">
+            <div className="section-head small">
+                <strong>个人词库掌握度 · {reviews.mastery_counts.total} 词</strong>
+                <span className="muted small">点击档位查看单词与历史原句</span>
+            </div>
+            <div className="mastery-tiers" role="group" aria-label="掌握度梯队">
+                {masteryLevels.map(level => {
+                    const open = activeTier === level;
+                    return <button key={level} type="button"
+                                   className="mastery-tier-btn"
+                                   data-level={level}
+                                   aria-pressed={open}
+                                   onClick={() => setActiveTier(open ? null : level)}>
+                        <span className="mastery-badge" data-level={level}>
+                            <i className="mastery-dot" aria-hidden="true"/>
+                            {masteryLabels[level]}
+                        </span>
+                        <strong>{reviews.mastery_counts[level]}</strong>
+                    </button>;
+                })}
+            </div>
+            {activeTier && <div className="mastery-drawer">
+                {tierWords.length > 0 ? <div className="word-tray">
+                    {tierWords.map(item => <button key={item.key} type="button" className="word-chip"
+                                                   onClick={() => setLookup(item.word)}>
+                        <i className="mastery-dot" data-level={item.level} aria-hidden="true"/>
+                        <span lang="en">{item.word}</span>
+                        <small className="muted">{Math.round(item.accuracy * 100)}%</small>
+                    </button>)}
+                </div> : <p className="muted small">该档位当前暂无单词。</p>}
+            </div>}
+        </section>}
         <section className="surface" aria-label="历史短文">
             {error && <p className="error" role="alert">{error}</p>}
             {!error && !history?.items.length &&
                 <p className="empty">{history ? '当前页暂无短文。' : '正在加载历史…'}</p>}
             {!!history?.items.length && <ul className="history-list">{history.items.map(item => <li key={item.id}>
-                <a href={`/stories/${item.id}`}>
-                    <div><strong>{item.title}</strong><span
-                        className="muted small">{item.input_words.join(' · ')}</span></div>
-                    <span className="muted small">{formatTime(item.created_at)}</span>
-                </a>
+                <div className="history-entry">
+                    <a className="history-title-link" href={`/stories/${item.id}`}>
+                        <strong>{item.title}</strong>
+                        <span className="muted small">{formatTime(item.created_at)}</span>
+                    </a>
+                    <div className="history-words">
+                        {item.input_words.map(word => {
+                            const m = masteryByKey.get(normalizeWord(word));
+                            return <button key={word} type="button" className="history-word-tag"
+                                           title={m ? `${masteryLabels[m.level]}（正确率 ${Math.round(m.accuracy * 100)}%）· 点击查看一词多境` : '点击查看词典与一词多境'}
+                                           onClick={() => setLookup(word)}>
+                                {m && <i className="mastery-dot" data-level={m.level} aria-hidden="true"/>}
+                                <span lang="en">{word}</span>
+                            </button>;
+                        })}
+                    </div>
+                </div>
                 <button className="text-button history-delete" type="button" aria-label={`删除 ${item.title}`}
                         disabled={deleting !== null} onClick={() => void deleteStory(item.id, item.title)}>
                     {deleting === item.id ? '删除中…' : '删除'}
@@ -147,6 +215,7 @@ function HistoryPage({session}: { session: Session }) {
                 <a className="button subtle" href={`/history?page=${page - 1}`}>上一页</a>}
                 {history?.has_more && <a className="button subtle" href={`/history?page=${page + 1}`}>下一页</a>}</div>
         </section>
+        {lookup && <Dictionary key={lookup} word={lookup} close={() => setLookup(null)}/>}
     </>;
 }
 

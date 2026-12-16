@@ -1,8 +1,7 @@
 import {useEffect, useRef, useState, type MouseEvent} from 'react';
-import {api, message} from './api';
+import {api, formatTime, masteryLabels, message, type DictionaryPayload} from './api';
 
-type Entry = { word: string; phonetic: string; meaning: string };
-type Result = { entry: Entry | null } | { error: string };
+type Result = DictionaryPayload | { error: string };
 
 function onBackdrop({target, currentTarget, clientX, clientY}: MouseEvent<HTMLDialogElement>) {
     if (target !== currentTarget) return false;
@@ -14,6 +13,7 @@ export function Dictionary({word, context, close}: { word: string; context?: str
     const dialog = useRef<HTMLDialogElement>(null);
     const pressedBackdrop = useRef(false);
     const [result, setResult] = useState<Result | null>(null);
+    const currentPath = window.location.pathname;
 
     useEffect(() => {
         dialog.current?.showModal();
@@ -22,7 +22,7 @@ export function Dictionary({word, context, close}: { word: string; context?: str
     useEffect(() => {
         const controller = new AbortController();
         const {signal} = controller;
-        void api<{ entry: Entry | null }>(`/dictionary?word=${encodeURIComponent(word)}`, {signal})
+        void api<DictionaryPayload>(`/dictionary?word=${encodeURIComponent(word)}`, {signal})
             .then(value => {
                 if (!signal.aborted) setResult(value);
             })
@@ -31,6 +31,11 @@ export function Dictionary({word, context, close}: { word: string; context?: str
             });
         return () => controller.abort();
     }, [word]);
+
+    const payload = result && !('error' in result) ? result : null;
+    const contexts = payload?.contexts;
+    const mastery = payload?.mastery;
+    const storyCount = contexts ? new Set(contexts.items.map(item => item.story_id)).size : 0;
 
     return <dialog ref={dialog} className="dictionary-dialog" aria-labelledby="dictionary-word" onClose={close}
                    onPointerDown={event => {
@@ -41,19 +46,67 @@ export function Dictionary({word, context, close}: { word: string; context?: str
                        pressedBackdrop.current = false;
                    }}>
         <div className="section-head">
-            <h2 id="dictionary-word" lang="en">{word}</h2>
+            <div className="dictionary-title-group">
+                <h2 id="dictionary-word" lang="en">{word}</h2>
+                {mastery && <span className="mastery-badge" data-level={mastery.level}>
+                    <i className="mastery-dot" aria-hidden="true"/>
+                    {masteryLabels[mastery.level]}
+                </span>}
+            </div>
             <form method="dialog">
                 <button className="button subtle">关闭</button>
             </form>
         </div>
-        {context && <p><strong>文中词义</strong> · {context}</p>}
+        {mastery && <p className="muted small">
+            累计答对 {mastery.correct_count} 次 · 答错 {mastery.wrong_count} 次（正确率 {Math.round(mastery.accuracy * 100)}%）
+            {mastery.due && ` · ${mastery.is_due ? '今日待复练' : `下次复练 ${mastery.due}`}`}
+        </p>}
+        {context && <p><strong>当前文中词义</strong> · {context}</p>}
         {!result ? <p role="status">正在查词…</p> : 'error' in result ?
-            <p className="error" role="alert">{result.error}</p> : result.entry ? <>
-                {result.entry.word !== word.trim().toLowerCase().replaceAll('’', "'") &&
-                    <p className="muted small">词典原形 · <strong lang="en">{result.entry.word}</strong></p>}
-                {result.entry.phonetic && <p className="muted">/{result.entry.phonetic}/</p>}
-                <p className="dictionary-meaning">{result.entry.meaning}</p>
-                <p className="muted small">ECDICT 英汉词典</p>
-            </> : <p className="muted" role="status">内置词典暂未收录这个词。</p>}
+            <p className="error" role="alert">{result.error}</p> : <>
+                {result.entry ? <>
+                    {result.entry.word !== word.trim().toLowerCase().replaceAll('’', "'") &&
+                        <p className="muted small">词典原形 · <strong lang="en">{result.entry.word}</strong></p>}
+                    {result.entry.phonetic && <p className="muted">/{result.entry.phonetic}/</p>}
+                    <p className="dictionary-meaning">{result.entry.meaning}</p>
+                    <p className="muted small">ECDICT 英汉词典</p>
+                </> : <p className="muted" role="status">内置词典暂未收录这个词。</p>}
+
+                {contexts && contexts.items.length > 0 && <section className="word-contexts" aria-label="一词多境历史例句">
+                    <div className="section-head small">
+                        <strong>一词多境 · {storyCount} 篇历史短文</strong>
+                        <span className="muted small">{contexts.items.length} 条原句</span>
+                    </div>
+                    {contexts.distinct_meanings.length >= 2 && <div className="polysemy-box" role="region" aria-label="多语境词义对比">
+                        <span className="small muted">多语境词义对比：</span>
+                        <div className="word-tray">
+                            {contexts.distinct_meanings.map(meaning =>
+                                <span key={meaning} className="polysemy-pill">{meaning}</span>)}
+                        </div>
+                    </div>}
+                    <ul className="context-list">
+                        {contexts.items.map((item, idx) => {
+                            const storyHref = `/stories/${item.story_id}`;
+                            const isCurrentStory = currentPath === storyHref;
+                            return <li key={`${item.story_id}-${idx}`} className="context-card">
+                                <div className="context-meta">
+                                    <span className="context-meaning">
+                                        {item.meaning ? <>语境词义：<strong>{item.meaning}</strong></> : <span className="muted">手动导入短文</span>}
+                                    </span>
+                                    {isCurrentStory
+                                        ? <span className="muted small">当前短文 · {formatTime(item.created_at)}</span>
+                                        : <a className="small" href={storyHref}>{item.story_title} ↗</a>}
+                                </div>
+                                <p className="context-en" lang="en">
+                                    {item.segments.map((seg, sIdx) => seg.hit
+                                        ? <mark key={sIdx}>{seg.text}</mark>
+                                        : <span key={sIdx}>{seg.text}</span>)}
+                                </p>
+                                {item.zh && <p className="context-zh muted small">{item.zh}</p>}
+                            </li>;
+                        })}
+                    </ul>
+                </section>}
+            </>}
     </dialog>;
 }
