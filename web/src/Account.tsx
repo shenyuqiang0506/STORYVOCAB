@@ -1,5 +1,6 @@
 import {useState, type FormEvent} from 'react';
 import {api, message, type Session} from './api';
+import {clearLearningStorage} from './storage';
 
 const authErrors = new Map([
     ['invalid', '墨墨授权已失效，请重新连接。'],
@@ -24,7 +25,7 @@ function EmailForm({intent, next, canKeepHistory, registrationMode = 'open'}: {
     const [error, setError] = useState('');
     const registering = intent !== 'login';
 
-    if (registering && registrationMode === 'closed') {
+    if (intent === 'register' && registrationMode === 'closed') {
         return <p className="notice" role="status">当前站点已关闭新用户注册，请使用已有邮箱账号登录。</p>;
     }
 
@@ -56,7 +57,7 @@ function EmailForm({intent, next, canKeepHistory, registrationMode = 'open'}: {
                           autoComplete={registering ? 'new-password' : 'current-password'}
                           minLength={registering ? 12 : undefined} maxLength={128} required/></label>
         {registering && <p className="muted small">密码至少 12 个字符。</p>}
-        {registering && registrationMode === 'invite' &&
+        {intent === 'register' && registrationMode === 'invite' &&
             <label>邀请码<input name="invite_code" autoComplete="off" maxLength={64} required
                                 placeholder="请输入邀请码"/></label>}
         {intent === 'register' && canKeepHistory && <label className="check-row">
@@ -103,11 +104,14 @@ function TokenForm({legacy, connected, envToken, next}: {
     </form>;
 }
 
-function ResetPasswordForm({initialEmail, initialToken, next}: {
-    initialEmail: string; initialToken: string; next: string;
+function ResetPasswordForm({session, initialEmail, initialToken, next}: {
+    session: Session; initialEmail: string; initialToken: string; next: string;
 }) {
+    const [targetEmail, setTargetEmail] = useState(initialEmail);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
+    const normalizedTarget = targetEmail.trim().toLowerCase();
+    const currentEmail = session.email?.toLowerCase() ?? null;
 
     async function submit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
@@ -117,7 +121,7 @@ function ResetPasswordForm({initialEmail, initialToken, next}: {
         try {
             await api('/auth/email/reset-password', {
                 body: {
-                    email: fields.get('email'),
+                    email: targetEmail.trim(),
                     reset_token: fields.get('reset_token'),
                     new_password: fields.get('new_password'),
                 }
@@ -130,8 +134,21 @@ function ResetPasswordForm({initialEmail, initialToken, next}: {
     }
 
     return <form className="form-stack inset" onSubmit={submit}>
-        <label>邮箱<input name="email" type="email" defaultValue={initialEmail} autoComplete="username"
-                          maxLength={254} required/></label>
+        {currentEmail && normalizedTarget && currentEmail !== normalizedTarget &&
+            <p className="notice" role="status">
+                当前已登录 {session.email}，重置密码后将自动切换为 {targetEmail.trim()} 的登录会话。
+            </p>}
+        {currentEmail && (!normalizedTarget || currentEmail === normalizedTarget) &&
+            <p className="muted small" role="status">
+                当前已登录 {session.email}，重置密码后将更新登录会话并退出其他设备。
+            </p>}
+        {!currentEmail && session.mode &&
+            <p className="notice" role="status">
+                当前处于未绑定邮箱的会话，完成密码重置后将切换到对应邮箱账号。
+            </p>}
+        <label>邮箱<input name="email" type="email" value={targetEmail}
+                          onChange={event => setTargetEmail(event.target.value)}
+                          autoComplete="username" maxLength={254} required/></label>
         <label>一次性重置口令<input name="reset_token" defaultValue={initialToken} autoComplete="off"
                                     maxLength={128} required placeholder="svrst_..."/></label>
         <label>新密码<input name="new_password" type="password" autoComplete="new-password"
@@ -145,10 +162,12 @@ function ResetPasswordForm({initialEmail, initialToken, next}: {
 
 export function Login({session, next}: { session: Session; next: string }) {
     const params = new URLSearchParams(window.location.search);
-    const presetResetToken = params.get('reset_token') ?? '';
-    const presetEmail = params.get('email') ?? '';
+    const presetResetToken = params.get('reset_token')?.trim() ?? '';
+    const presetEmail = params.get('email')?.trim() ?? '';
     const [registering, setRegistering] = useState(false);
-    const intent = registering ? session.mode ? 'upgrade' : 'register' : 'login';
+    const canUpgrade = Boolean(session.mode && !session.email);
+    const intent = registering ? canUpgrade ? 'upgrade' : 'register' : 'login';
+    const resetOnly = Boolean(session.email && presetResetToken);
 
     return <div className="login-layout">
         <div className="login-intro">
@@ -158,33 +177,39 @@ export function Login({session, next}: { session: Session; next: string }) {
             </div>
         </div>
         <section className="surface login-card">
-            <h2>进入词境</h2>
-            <div className="switches" aria-label="登录方式">
-                <button type="button" aria-pressed={!registering} onClick={() => setRegistering(false)}>邮箱登录
-                </button>
-                <button type="button" aria-pressed={registering} onClick={() => setRegistering(true)}>
-                    {session.mode ? '绑定邮箱' : '注册账号'}
-                </button>
-            </div>
-            {intent === 'upgrade' && <p>绑定新邮箱后，当前账号的学习历史会随邮箱账号保留。</p>}
-            <EmailForm key={intent} intent={intent} canKeepHistory={session.can_keep_history}
-                       registrationMode={session.registration_mode}
-                       next={intent === 'login' ? next : '/account'}/>
-            {!session.mode && <details open={Boolean(presetResetToken)}>
-                <summary>使用管理员重置口令修改密码</summary>
-                <ResetPasswordForm initialEmail={presetEmail} initialToken={presetResetToken} next={next}/>
-            </details>}
-            {!session.mode && <details>
-                <summary>找回旧账号的学习历史</summary>
-                <div className="form-stack inset">
-                    <p className="muted small">用原来的登录方式进入，再到「绑定邮箱」保留旧记录。请在注册新账号前完成这一步。</p>
-                    <TokenForm legacy next="/account"/>
-                    {session.auth_mode === 'oidc' && <a className="button subtle" href="/api/auth/maimemo/start">
-                        用墨墨授权进入旧账号
-                    </a>}
+            {resetOnly ? <>
+                <h2>重置账号密码</h2>
+                <ResetPasswordForm session={session} initialEmail={presetEmail} initialToken={presetResetToken} next={next}/>
+                <a className="text-button" href={next}>放弃重置，返回当前账号</a>
+            </> : <>
+                <h2>进入词境</h2>
+                <div className="switches" aria-label="登录方式">
+                    <button type="button" aria-pressed={!registering} onClick={() => setRegistering(false)}>邮箱登录
+                    </button>
+                    <button type="button" aria-pressed={registering} onClick={() => setRegistering(true)}>
+                        {canUpgrade ? '绑定邮箱' : '注册账号'}
+                    </button>
                 </div>
-            </details>}
-            {session.mode && <a className="text-button" href={next}>继续学习</a>}
+                {intent === 'upgrade' && <p>绑定新邮箱后，当前账号的学习历史会随邮箱账号保留。</p>}
+                <EmailForm key={intent} intent={intent} canKeepHistory={session.can_keep_history}
+                           registrationMode={session.registration_mode}
+                           next={intent === 'login' ? next : '/account'}/>
+                <details open={Boolean(presetResetToken)}>
+                    <summary>使用管理员重置口令修改密码</summary>
+                    <ResetPasswordForm session={session} initialEmail={presetEmail} initialToken={presetResetToken} next={next}/>
+                </details>
+                {!session.mode && <details>
+                    <summary>找回旧账号的学习历史</summary>
+                    <div className="form-stack inset">
+                        <p className="muted small">用原来的登录方式进入，再到「绑定邮箱」保留旧记录。请在注册新账号前完成这一步。</p>
+                        <TokenForm legacy next="/account"/>
+                        {session.auth_mode === 'oidc' && <a className="button subtle" href="/api/auth/maimemo/start">
+                            用墨墨授权进入旧账号
+                        </a>}
+                    </div>
+                </details>}
+                {session.mode && <a className="text-button" href={next}>继续学习</a>}
+            </>}
             {authError() && <p className="error" role="alert">{authError()}</p>}
         </section>
     </div>;
@@ -209,6 +234,7 @@ export function Account({session, onRefresh}: { session: Session; onRefresh?: ()
         try {
             if (action === 'history') {
                 await api('/account/history/clear', {body: {confirmed: true}});
+                clearLearningStorage(session);
                 setResult('学习数据已清空。');
             } else {
                 await api('/account/disconnect', {body: {service: action}});

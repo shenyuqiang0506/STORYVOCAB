@@ -2,6 +2,7 @@ import {useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent
 import {closeSpelling, isTargetWord, readingSentences, segmentText, type Sentence} from '../../shared/cloze.mjs';
 import {Dictionary} from './Dictionary';
 import {api, formatTime, message, type Practice as Result, type Session, type StoryRecord} from './api';
+import {markStoryHandled, sessionOwner} from './storage';
 
 const modes = [['reading', '精读'], ['cloze', '做题']] as const;
 type Mode = typeof modes[number][0];
@@ -19,7 +20,8 @@ function loadAnswers(key: string, count: number) {
         const attempt = typeof draft.attempt === 'string' && /^[a-z0-9-]{8,80}$/i.test(draft.attempt)
             ? draft.attempt : null;
         if (attempt || Object.values(answers).some(Boolean)) return {answers, attempt};
-    } catch {}
+    } catch {
+    }
 }
 
 function storeAnswers(key: string, answers: Answers, attempt: string | null = null) {
@@ -29,7 +31,18 @@ function storeAnswers(key: string, answers: Answers, attempt: string | null = nu
         } else {
             sessionStorage.removeItem(key);
         }
-    } catch {}
+    } catch {
+    }
+}
+
+function mergePracticeHistory(current: Result[], incoming: Result[]): Result[] {
+    const byId = new Map<string, Result>();
+    for (const item of [...current, ...incoming]) {
+        if (!byId.has(item.attempt_id)) byId.set(item.attempt_id, item);
+    }
+    return [...byId.values()]
+        .sort((a, b) => new Date(b.checked_at).getTime() - new Date(a.checked_at).getTime())
+        .slice(0, 30);
 }
 
 function Translation({text, error, load}: { text?: string; error?: string; load: () => void }) {
@@ -68,6 +81,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
     const [answers, setAnswers] = useState<Answers>({});
     const [restored, setRestored] = useState(false);
     const [score, setScore] = useState<Result | null>(null);
+    const [staleWrong, setStaleWrong] = useState<Set<number>>(() => new Set());
     const [hints, setHints] = useState(false);
     const [reveal, setReveal] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -88,6 +102,10 @@ export function Practice({id, session}: { id: string; session: Session }) {
     }, [record]);
 
     useEffect(() => {
+        markStoryHandled(sessionOwner(session), id);
+        setPast([]);
+        setScore(null);
+        setStaleWrong(new Set());
         const controller = new AbortController();
         const {signal} = controller;
         void api<StoryRecord>(`/generations/${id}`, {signal}).then(record => {
@@ -105,10 +123,12 @@ export function Practice({id, session}: { id: string; session: Session }) {
         });
         void api<{
             items: Result[]
-        }>(`/generations/${id}/practice`, {signal}).then(({items}) => setPast(items)).catch(() => {
+        }>(`/generations/${id}/practice`, {signal}).then(({items}) => {
+            if (!signal.aborted) setPast(previous => mergePracticeHistory(previous, items));
+        }).catch(() => {
         });
         return () => controller.abort();
-    }, [id, draftKey]);
+    }, [id, draftKey, session]);
 
     async function translate(index: number) {
         if (translating.current.has(index)) return;
@@ -153,7 +173,8 @@ export function Practice({id, session}: { id: string; session: Session }) {
             });
             storeAnswers(draftKey, {});
             setScore(saved);
-            setPast(previous => [saved, ...previous.filter(item => item.attempt_id !== saved.attempt_id)]);
+            setStaleWrong(new Set(saved.answer_items.filter(item => !item.correct).map(item => item.group_id)));
+            setPast(previous => mergePracticeHistory([saved], previous));
         } catch (error) {
             setError(message(error));
         } finally {
@@ -168,6 +189,12 @@ export function Practice({id, session}: { id: string; session: Session }) {
         setAnswers(next);
         setRestored(false);
         setScore(null);
+        setStaleWrong(previous => {
+            if (!previous.has(group)) return previous;
+            const updated = new Set(previous);
+            updated.delete(group);
+            return updated;
+        });
         attempt.current = null;
     }
 
@@ -181,9 +208,17 @@ export function Practice({id, session}: { id: string; session: Session }) {
         }
         const fields = [...first.values()];
         const at = fields.findIndex(field => field.name === event.currentTarget.name);
-        const next = [...fields.slice(at + 1), ...fields.slice(0, at)].find(field => !field.value.trim());
-        if (next) next.focus();
-        else event.currentTarget.form?.requestSubmit();
+        const needsEdit = (field: HTMLInputElement) => !field.value.trim() || staleWrong.has(Number(field.name));
+        const next = [...fields.slice(at + 1), ...fields.slice(0, at)].find(needsEdit);
+        if (next) {
+            next.focus();
+            if (next.value) next.select();
+        } else if (needsEdit(event.currentTarget)) {
+            event.currentTarget.focus();
+            if (event.currentTarget.value) event.currentTarget.select();
+        } else {
+            event.currentTarget.form?.requestSubmit();
+        }
     }
 
     function reset(onlyMistakes = false) {
@@ -197,6 +232,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
         setAnswers(kept);
         setRestored(false);
         setScore(null);
+        setStaleWrong(new Set());
         setReveal(false);
         setError('');
         setMode('cloze');
@@ -220,12 +256,16 @@ export function Practice({id, session}: { id: string; session: Session }) {
                 const grade = grades.get(group);
                 const answer = answers[group] ?? '';
                 const near = grade === false && closeSpelling(answer, story.vocabulary[group - 1]);
+                const blankWidth = answer.length > 6
+                    ? `min(100%, calc(${Math.min(answer.length + 1, 40)}ch + 1.15em))`
+                    : undefined;
                 return <span key={index} className="blank-pair">
                     <input className={`blank ${grade === true ? 'correct' : grade === false ? 'incorrect' : ''}`}
-                        name={String(group)} aria-label={`空格 ${group}`} aria-invalid={grade === false || undefined}
-                        placeholder={String(group)} onKeyDown={advance}
-                        autoComplete="off" spellCheck={false} maxLength={120} value={answer}
-                        disabled={busy} onChange={event => update(group, event.target.value)}/>
+                           style={blankWidth ? {width: blankWidth} : undefined}
+                           name={String(group)} aria-label={`空格 ${group}`} aria-invalid={grade === false || undefined}
+                           placeholder={String(group)} onKeyDown={advance}
+                           autoComplete="off" spellCheck={false} maxLength={120} value={answer}
+                           disabled={busy} onChange={event => update(group, event.target.value)}/>
                     {grade === false && <span className="blank-solution">
                         {near && <span lang="zh">接近 · </span>}{text}
                     </span>}
@@ -264,9 +304,18 @@ export function Practice({id, session}: { id: string; session: Session }) {
                         : '按回车跳到下一个未填空格，填完后按回车检查答案。'}</p>}
                     {filling && story.vocabulary.some(item => item.forms?.length) &&
                         <p className="muted small">同一编号只需填一次，可填目标词原形或文中对应的词形。</p>}
-                    <div key={mode} ref={reading} className="reading-text" role="region" aria-label="短文正文" tabIndex={0}>
+                    <div key={mode} ref={reading} className="reading-text" role="region" aria-label="短文正文"
+                         tabIndex={0}>
                         {paragraphs.map(({segments, lines}, index) => {
+                            const paragraph = story.paragraphs[index];
                             const hasMissingSentenceZh = lines.some(line => !line.zh);
+                            const joinedSentenceZh = hasMissingSentenceZh ? null : lines.map(line => line.zh ?? '').join('');
+                            const showOriginalParagraphZh = Boolean(paragraph.zh && (
+                                hasMissingSentenceZh ||
+                                Boolean(translationErrors[index]) ||
+                                (record.source === 'import' && Boolean(paragraph.sentences?.length)) ||
+                                paragraph.zh.trim() !== joinedSentenceZh?.trim()
+                            ));
                             return <section key={index} className="reading-paragraph">
                                 <h2 className="paragraph-number" aria-label={`第 ${index + 1} 段`}>P{index + 1}</h2>
                                 {mode === 'reading' ? <>
@@ -277,10 +326,10 @@ export function Practice({id, session}: { id: string; session: Session }) {
                                             <Translation text={line.zh} error={translationErrors[index]}
                                                          load={() => void translate(index)}/>}
                                     </div>)}
-                                    {story.paragraphs[index].zh && (hasMissingSentenceZh || Boolean(translationErrors[index])) &&
+                                    {showOriginalParagraphZh &&
                                         <details className="translation-details">
                                             <summary>查看原有段落译文</summary>
-                                            <p className="translation">{story.paragraphs[index].zh}</p>
+                                            <p className="translation">{paragraph.zh}</p>
                                         </details>}
                                 </> : <p className="english" lang="en">{renderWords(segments)}</p>}
                             </section>;
@@ -307,10 +356,12 @@ export function Practice({id, session}: { id: string; session: Session }) {
                 {lookup && <Dictionary key={lookup.word} word={lookup.word} context={lookup.meaning}
                                        close={() => setLookup(null)}/>}
                 {score && <div className="notice score-actions">
-                    <strong role="status">答对 {score.correct_count} / {score.total_count} 题 · {Math.round(score.ratio * 100)}%</strong>
+                    <strong role="status">答对 {score.correct_count} / {score.total_count} 题
+                        · {Math.round(score.ratio * 100)}%</strong>
                     {score.correct_count < score.total_count && <div className="button-row">
                         <button className="button subtle" type="button" disabled={busy}
-                                onClick={() => reset(true)}>仅重做错题</button>
+                                onClick={() => reset(true)}>仅重做错题
+                        </button>
                         <a className="button primary" href={`/study/today?review=${id}.${score.attempt_id}`}>
                             {aiAvailable ? '用错词生成新短文' : '用错词练新短文'}
                         </a>

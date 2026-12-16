@@ -793,6 +793,7 @@ summary {
 .english input.blank {
     display: inline-block;
     width: 6.6em;
+    min-width: 6.6em;
     max-width: 100%;
     padding: .22em .45em;
     border-radius: 5px;

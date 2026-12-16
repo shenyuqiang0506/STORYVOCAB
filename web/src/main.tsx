@@ -4,6 +4,7 @@ import {Account, Login} from './Account';
 import {Admin} from './Admin';
 import {api, formatTime, message, type History, type Session} from './api';
 import {Practice} from './Practice';
+import {markStoryHandled, sessionOwner} from './storage';
 import {Study} from './Study';
 import './styles.css';
 
@@ -69,8 +70,10 @@ function Shell({session, children}: { session: Session | null; children: ReactNo
                     setDismissed(true);
                     try {
                         sessionStorage.setItem(dismissKey, '1');
-                    } catch {}
-                }}>关闭</button>
+                    } catch {
+                    }
+                }}>关闭
+                </button>
             </div>
         </div>}
         <main className="wrap">{error && <p className="error" role="alert">{error}</p>}{children}</main>
@@ -90,11 +93,12 @@ function MockLogin() {
     </section>;
 }
 
-function HistoryPage() {
+function HistoryPage({session}: { session: Session }) {
     const page = Math.max(1, Number(query.get('page')) || 1);
     const [history, setHistory] = useState<History | null>(null);
     const [error, setError] = useState('');
     const [deleting, setDeleting] = useState<string | null>(null);
+    const owner = sessionOwner(session);
     useEffect(() => {
         const controller = new AbortController();
         void api<History>(`/generations?page=${page}`, {signal: controller.signal}).then(setHistory).catch(error => {
@@ -109,6 +113,7 @@ function HistoryPage() {
         setDeleting(id);
         try {
             await api(`/generations/${id}/delete`, {body: {}});
+            markStoryHandled(owner, id);
             if (history?.items.length === 1 && page > 1 && !history.has_more) {
                 window.location.assign(`/history?page=${page - 1}`);
             } else {
@@ -166,8 +171,9 @@ function App() {
     </Shell>;
     if (path === '/login/mock' && session.email) return <Shell session={session}><MockLogin/></Shell>;
     const story = path.match(/^\/stories\/([0-9a-f]{24})$/);
+    const hasResetToken = Boolean(query.get('reset_token')?.trim());
     const next = path === '/history' || path === '/account' || story ? `${path}${window.location.search}` : '/study/today';
-    if (!session.mode || (path === '/login' && !session.email)) {
+    if (!session.mode || hasResetToken || (path === '/login' && !session.email)) {
         return <Shell session={session}><Login session={session} next={next}/></Shell>;
     }
     if (path === '/account' || path === '/login' || (path === '/' && query.has('auth'))) {
@@ -175,7 +181,7 @@ function App() {
     }
     return <Shell session={session}>
         {path === '/' || path === '/study/today' ? <Study session={session}/> : path === '/history' ?
-            <HistoryPage/> : story ?
+            <HistoryPage session={session}/> : story ?
                 <Practice id={story[1]} session={session}/> :
                 <p className="empty">找不到这个页面。<a href="/study/today">返回今日选词</a></p>}
     </Shell>;

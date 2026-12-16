@@ -1,7 +1,16 @@
 import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
-import {isTargetWord, maxTargetWords, missingWords, normalizeWord, wordCoverage, type Vocabulary} from '../../shared/cloze.mjs';
+import {
+    inferVocabularyForms,
+    isTargetWord,
+    maxTargetWords,
+    missingWords,
+    normalizeWord,
+    wordCoverage,
+    type Vocabulary
+} from '../../shared/cloze.mjs';
 import {useGenerationJob} from './useGenerationJob';
 import {Dictionary} from './Dictionary';
+import {sessionOwner} from './storage';
 import {
     api,
     feedback,
@@ -21,6 +30,7 @@ const filters = [
 const splitParagraphs = (value: string) => value.trim() ? value.trim().split(/\r?\n\s*\r?\n/) : [];
 const reviewOrder = new Map([['FORGET', 0], ['VAGUE', 1]]);
 const selectable = (word: string) => word.length <= 60 && isTargetWord(word);
+
 function importMatches(en: string, items: StudyItem[], recent: Set<string>) {
     if (!en.trim() || !items.length) return [];
     const unique = new Map<string, string>();
@@ -29,10 +39,11 @@ function importMatches(en: string, items: StudyItem[], recent: Set<string>) {
         const key = normalizeWord(spelling);
         if (!recent.has(key) && !unique.has(key)) unique.set(key, spelling);
     }
-    const vocabulary = Array.from(unique.values(), word => ({word}));
+    const vocabulary = inferVocabularyForms([{en}], Array.from(unique.values(), word => ({word})));
     const {found} = wordCoverage([{en}], vocabulary);
     return vocabulary.filter((_, index) => found[index].size).map(item => item.word);
 }
+
 const beijingDay = () => new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'
 }).format(new Date());
@@ -63,9 +74,9 @@ function loadDraft(key: string): StudyDraft {
     }
 }
 
-type Review = {key: string; words: string[]};
+type Review = { key: string; words: string[] };
 
-type Reviews = {due: string[]; next_date: string | null; pending: number};
+type Reviews = { due: string[]; next_date: string | null; pending: number };
 
 function ReviewQueue({selected, busy, add, toggle}: {
     selected: Set<string>; busy: boolean; add: (words: string[]) => void; toggle: (word: string) => void;
@@ -96,15 +107,24 @@ function ReviewQueue({selected, busy, add, toggle}: {
             </div>
             <button className="button subtle" type="button" disabled={busy || !batch.length}
                     onClick={() => add(batch)}>{batch.length ? `选入 ${batch.length} 个错词`
-                    : selected.size >= maxTargetWords ? '已选满' : '已全部选入'}</button>
+                : selected.size >= maxTargetWords ? '已选满' : '已全部选入'}</button>
         </div>
         <div className="word-tray">
-            {(expanded ? due : due.slice(0, 10)).map(word => <button type="button" key={word}
-                className="word-chip" aria-pressed={selected.has(normalizeWord(word))} disabled={busy}
-                onClick={() => toggle(word)}>{selected.has(normalizeWord(word)) ? '✓ ' : ''}{word}</button>)}
+            {(expanded ? due : due.slice(0, 10)).map(word => {
+                const chipSelected = selected.has(normalizeWord(word));
+                const chipAtLimit = !chipSelected && selected.size >= maxTargetWords;
+                return <button type="button" key={word}
+                               className="word-chip"
+                               aria-pressed={chipSelected}
+                               disabled={busy || chipAtLimit}
+                               title={chipAtLimit ? `最多选择 ${maxTargetWords} 个目标词` : undefined}
+                               onClick={() => toggle(word)}>{chipSelected ? '✓ ' : ''}{word}</button>;
+            })}
             {due.length > 10 && <button className="text-button" type="button" aria-expanded={expanded}
-                onClick={() => setExpanded(!expanded)}>{expanded ? '收起' : '查看全部'}</button>}
+                                        onClick={() => setExpanded(!expanded)}>{expanded ? '收起' : '查看全部'}</button>}
         </div>
+        {due.length === 1 && selected.size === 1 && selected.has(normalizeWord(due[0])) &&
+            <p className="muted small" role="status">已选入今日待复练词，再选至少 1 个词即可开始练习。</p>}
     </section>;
 }
 
@@ -121,7 +141,7 @@ export function Study({session}: { session: Session }) {
             return;
         }
         const controller = new AbortController();
-        void api<{words: string[]}>(`/generations/${match[1]}/practice/${match[2]}/mistakes`,
+        void api<{ words: string[] }>(`/generations/${match[1]}/practice/${match[2]}/mistakes`,
             {signal: controller.signal}).then(({words}) => {
             if (words.length) setReview({key, words});
             else setError('这次练习已全部答对。');
@@ -136,7 +156,7 @@ export function Study({session}: { session: Session }) {
     return <StudyForm session={session} review={review}/>;
 }
 
-function StudyForm({session, review}: {session: Session; review: Review | null}) {
+function StudyForm({session, review}: { session: Session; review: Review | null }) {
     const connected = session.mode !== 'email' && session.mode !== null;
     const {generation} = session;
     const sample = generation.mode === 'fixture' ? generation.sample_words : null;
@@ -145,7 +165,8 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
         : connected && (generation.mode === 'compatible' || (sample && session.mode === 'fixture'));
     const defaultForm = preferAI ? 'ai' : 'import';
     const [day] = useState(beijingDay);
-    const draftKey = `storyvocab:study:${session.email ?? session.mode ?? 'user'}:${day}` +
+    const owner = sessionOwner(session);
+    const draftKey = `storyvocab:study:${owner}:${day}` +
         (review ? `:review:${review.key}` : '');
     const [initialDraft] = useState(() => loadDraft(draftKey));
 
@@ -173,10 +194,10 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
     const [error, setError] = useState('');
     const [stats, setStats] = useState<Statistics | null>(null);
     const [statsError, setStatsError] = useState('');
-    const job = useGenerationJob(`storyvocab:job:${session.email ?? session.mode}:${review?.key ?? ''}`, draftKey, setError);
+    const job = useGenerationJob(owner, `storyvocab:job:${session.email ?? session.mode}:${review?.key ?? ''}`, draftKey, setError);
     const busy = importing || job.busy;
     const retryKey = draftKey + ':generation';
-    const retry = useRef<{id: string; payload: string} | null>(null);
+    const retry = useRef<{ id: string; payload: string } | null>(null);
 
     useEffect(() => {
         if (review) prepare.current?.scrollIntoView({block: 'start'});
@@ -185,7 +206,8 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
     useEffect(() => {
         try {
             sessionStorage.setItem(draftKey, JSON.stringify({words, title, en, zh, level, style, form, deepThinking}));
-        } catch {}
+        } catch {
+        }
     }, [draftKey, words, title, en, zh, level, style, form, deepThinking]);
 
     useEffect(() => {
@@ -227,9 +249,17 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
         selectable(item.spelling) && !(skipRecent && recent.has(normalizeWord(item.spelling))));
     const onlySampleWords = sample !== null && [...selected].every(word => sample.includes(word));
     const canGenerate = generation.mode === 'compatible' || (onlySampleWords && selected.size === sample.length);
-    const englishParagraphs = form === 'import' ? splitParagraphs(en) : [];
-    const chineseParagraphs = form === 'import' ? splitParagraphs(zh) : [];
-    const missing = missingWords(englishParagraphs.map(en => ({en})), words);
+    const englishParagraphs = useMemo(() => form === 'import' ? splitParagraphs(en) : [], [form, en]);
+    const chineseParagraphs = useMemo(() => form === 'import' ? splitParagraphs(zh) : [], [form, zh]);
+    const importParagraphObjects = useMemo(() => englishParagraphs.map(value => ({en: value})), [englishParagraphs]);
+    const importVocabulary = useMemo(() => form === 'import'
+        ? inferVocabularyForms(importParagraphObjects, words) : words, [form, importParagraphObjects, words]);
+    const inferredForms = useMemo(() => importVocabulary.flatMap((entry, index) => {
+        const declared = new Set((words[index]?.forms ?? []).map(normalizeWord));
+        const detected = (entry.forms ?? []).filter(item => !declared.has(normalizeWord(item)));
+        return detected.length ? [`${entry.word} → ${detected.join('/')}`] : [];
+    }), [importVocabulary, words]);
+    const missing = missingWords(importParagraphObjects, importVocabulary);
     const canImport = englishParagraphs.length > 0 && missing.length === 0;
     const canSubmit = !busy && words.length >= 2 && (form === 'import' ? canImport : canGenerate);
     const translationDifference = chineseParagraphs.length - englishParagraphs.length;
@@ -296,12 +326,14 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
         // Keep the same ID after a lost response or reload. Editing generation inputs starts a new request.
         try {
             retry.current ??= JSON.parse(sessionStorage.getItem(retryKey) ?? 'null');
-        } catch {}
+        } catch {
+        }
         if (retry.current?.payload === payload && typeof retry.current.id === 'string') return retry.current.id;
         retry.current = {payload, id: crypto.randomUUID()};
         try {
             sessionStorage.setItem(retryKey, JSON.stringify(retry.current));
-        } catch {}
+        } catch {
+        }
         return retry.current.id;
     }
 
@@ -318,12 +350,13 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
         setImporting(true);
         try {
             const record = await api<StoryRecord>('/stories/import', {
-                body: {title, en_paragraphs: englishParagraphs, zh_paragraphs: chineseParagraphs, vocabulary: words}
+                body: {title, en_paragraphs: englishParagraphs, zh_paragraphs: chineseParagraphs, vocabulary: importVocabulary}
             });
             try {
                 sessionStorage.removeItem(draftKey);
                 sessionStorage.removeItem(retryKey);
-            } catch {}
+            } catch {
+            }
             window.location.assign(`/stories/${record.id}`);
         } catch (error) {
             setError(message(error));
@@ -341,7 +374,11 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
     }
 
     const clearSelection = <button className="text-button small" type="button" disabled={busy || !words.length}
-        onClick={() => { setWords([]); setError(''); setSelectionNote(''); }}>清空已选</button>;
+                                   onClick={() => {
+                                       setWords([]);
+                                       setError('');
+                                       setSelectionNote('');
+                                   }}>清空已选</button>;
 
     return <>
         <header className="page-header">
@@ -374,10 +411,16 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
                         <p className="notice">本次达到墨墨接口上限，今日词汇可能不完整。</p>}
                     <div className="switches" aria-label="反馈筛选">
                         {filters.map(([key, label]) => <button key={key} type="button" aria-pressed={key === filter}
-                                                               onClick={() => { setFilter(key); setSelectionNote(''); }}>{label}</button>)}
+                                                               onClick={() => {
+                                                                   setFilter(key);
+                                                                   setSelectionNote('');
+                                                               }}>{label}</button>)}
                     </div>
                     <label>搜索今日词汇<input type="search" autoComplete="off" placeholder="在当前反馈筛选中按拼写搜索"
-                                              value={search} onChange={event => { setSearch(event.target.value); setSelectionNote(''); }}/></label>
+                                              value={search} onChange={event => {
+                        setSearch(event.target.value);
+                        setSelectionNote('');
+                    }}/></label>
                     <div className="quick-pick" role="group" aria-label="快捷选词">
                         <div className="section-head small">
                             <span className="muted">批量选择待复习词</span>
@@ -392,8 +435,10 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
                                     onClick={() => selectBatch(candidates.filter(item => item.first_response === 'FORGET'))}>
                                 全选忘记词
                             </button>
-                            {[15, maxTargetWords].map(limit => <button key={limit} className="button subtle" type="button"
-                                disabled={busy || !candidates.length} onClick={() => selectBatch(candidates, limit)}>
+                            {[15, maxTargetWords].map(limit => <button key={limit} className="button subtle"
+                                                                       type="button"
+                                                                       disabled={busy || !candidates.length}
+                                                                       onClick={() => selectBatch(candidates, limit)}>
                                 选前 {limit} 个
                             </button>)}
                         </div>
@@ -404,23 +449,30 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
                             }}/>
                             批量选词时跳过近 7 天已练词
                         </label>}
-                        {selectionNote && <p className="small muted" role="status">{selectionNote}</p>}
+                        {selectionNote ? <p className="small muted" role="status">{selectionNote}</p>
+                            : words.length >= maxTargetWords &&
+                            <p className="small muted" role="status">已选满 {maxTargetWords} 个目标词，取消勾选后可更换其他词。</p>}
                     </div>
                     {visible.length ? <ul className="study-list">
                         {visible.map(item => {
                             const validWord = selectable(item.spelling);
+                            const isSelected = validWord && selected.has(normalizeWord(item.spelling));
+                            const atLimit = validWord && !isSelected && words.length >= maxTargetWords;
                             return <li key={item.voc_id}>
                                 <div className="study-row">
                                     <input type="checkbox"
-                                           disabled={!validWord || busy}
-                                           checked={validWord && selected.has(normalizeWord(item.spelling))}
-                                           aria-label={validWord ? `选择 ${item.spelling}` : `${item.spelling}（仅支持单个英文词）`}
+                                           disabled={!validWord || busy || atLimit}
+                                           checked={isSelected}
+                                           title={atLimit ? `最多选择 ${maxTargetWords} 个目标词` : undefined}
+                                           aria-label={validWord ? (atLimit ? `${item.spelling}（已选满 ${maxTargetWords} 个目标词）` : `选择 ${item.spelling}`) : `${item.spelling}（仅支持单个英文词）`}
                                            onChange={() => validWord && toggleWord(item.spelling)}/>
-                                    {validWord ? <span className="study-spelling"><button type="button" className="study-word word-lookup"
-                                                         onClick={() => setLookup(item.spelling)}
-                                                         aria-label={`查询 ${item.spelling}`}>{item.spelling}</button>
-                                        {recent.has(normalizeWord(item.spelling)) &&
-                                            <small className="recent-word" title="近 7 天内已用于生成或导入短文">近期已练</small>}
+                                    {validWord ? <span className="study-spelling"><button type="button"
+                                                                                          className="study-word word-lookup"
+                                                                                          onClick={() => setLookup(item.spelling)}
+                                                                                          aria-label={`查询 ${item.spelling}`}>{item.spelling}</button>
+                                            {recent.has(normalizeWord(item.spelling)) &&
+                                                <small className="recent-word"
+                                                       title="近 7 天内已用于生成或导入短文">近期已练</small>}
                                     </span>
                                         : <span className="study-word study-word-disabled">
                                             <span>{item.spelling}</span>
@@ -477,6 +529,8 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
                                 aria-label={`移除 ${word}`}>×</button>
                     </span>)}
                 </div>
+                {!review && words.length === 1 &&
+                    <p className="notice" role="status">已选 1 个目标词，再选至少 1 个词即可开始练习。</p>}
                 {lookup && <Dictionary key={lookup} word={lookup} close={() => setLookup(null)}/>}
                 <div className="switches" aria-label="短文来源">
                     <button type="button" aria-pressed={form === 'ai'}
@@ -504,12 +558,14 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
                     </>}
                     {form === 'ai' && !sample && <>
                         <div className="field-grid">
-                            <label>难度<select value={level} disabled={busy} onChange={event => setLevel(event.target.value)}>
+                            <label>难度<select value={level} disabled={busy}
+                                               onChange={event => setLevel(event.target.value)}>
                                 <option>初级</option>
                                 <option>中级</option>
                                 <option>高级</option>
                             </select></label>
-                            <label>风格<select value={style} disabled={busy} onChange={event => setStyle(event.target.value)}>
+                            <label>风格<select value={style} disabled={busy}
+                                               onChange={event => setStyle(event.target.value)}>
                                 <option>生活故事</option>
                                 <option>旅行见闻</option>
                                 <option>校园故事</option>
@@ -541,14 +597,14 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
                                 <p lang="en">{suggestions.slice(0, 6).join(' · ')}{suggestions.length > 6 && ' …'}</p>
                             </div>
                             {additions.length > 0 ? <button type="button" className="button subtle" disabled={busy}
-                                onClick={() => addWords(additions)}>选入 {additions.length} 个词</button>
+                                                            onClick={() => addWords(additions)}>选入 {additions.length} 个词</button>
                                 : <span>已选满 {maxTargetWords} 个词</span>}
                         </div>}
                         <p id="import-coverage"
                            className={missing.length && englishParagraphs.length ? 'notice' : 'muted small'}
                            role="status">
                             {englishParagraphs.length > 0 && words.length > 0
-                                ? <>原文已匹配 {words.length - missing.length} / {words.length} 个目标词。{missing.length > 0 && `缺少 ${missing.join('、')}。`}</>
+                                ? <>原文已匹配 {words.length - missing.length} / {words.length} 个目标词。{missing.length > 0 && `缺少 ${missing.join('、')}。`}{inferredForms.length > 0 && `已识别词形变化：${inferredForms.join('、')}。`}</>
                                 : '粘贴英文原文并选择目标词后，这里会显示匹配情况。'}
                         </p>
                         <label>中文译文（可选）<textarea rows={3} value={zh} onChange={event => setZh(event.target.value)}
@@ -579,7 +635,8 @@ function StudyForm({session, review}: {session: Session; review: Review | null})
                                 : form === 'import' ? '导入并开始练习' : sample ? '开始样例练习' : '生成并开始练习'}
                         </button>
                         {job.busy &&
-                            <button className="button subtle" type="button" disabled={job.starting || job.cancelling} onClick={() => void job.cancel()}>
+                            <button className="button subtle" type="button" disabled={job.starting || job.cancelling}
+                                    onClick={() => void job.cancel()}>
                                 {job.cancelling ? '正在取消…' : '取消生成'}
                             </button>}
                     </div>
