@@ -1,4 +1,5 @@
 import {createCipheriv, createDecipheriv, randomBytes} from 'node:crypto';
+import {loadModels} from './ai-settings.mjs';
 import {clientIp} from './client-ip.mjs';
 import {registerEmailAuth} from './email-auth.mjs';
 import {HttpError, badInput} from './errors.mjs';
@@ -171,7 +172,7 @@ export function registerAuth(app, db, origin) {
     registerEmailAuth(app, db, origin, {current, legacyHistory, setSession, newAccountId: () => `email:${secret()}`});
 
     app.get('/api/auth/session', async (req, res) => {
-        const [session, site] = await Promise.all([current(req), getSiteSettings(db)]);
+        const [session, site, models] = await Promise.all([current(req), getSiteSettings(db), loadModels(db)]);
         res.json({
             mode: session?.mode ?? null,
             session_tag: session ? sessionTag(session._id) : null,
@@ -182,7 +183,7 @@ export function registerAuth(app, db, origin) {
             env_token: Boolean(localToken),
             registration_mode: site.registration_mode,
             announcement: site.announcement || null,
-            generation: site.ai_paused ? {mode: 'unavailable', paused: true} : generationAvailability()
+            generation: site.ai_paused ? {mode: 'unavailable', paused: true} : generationAvailability(models)
         });
     });
 

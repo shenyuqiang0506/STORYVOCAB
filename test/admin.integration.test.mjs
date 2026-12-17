@@ -182,6 +182,10 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         TOKEN_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
         ADMIN_ACCESS_KEY: access_key,
         SESSION_COOKIE_PREFIX: 'admfull',
+        AI_BASE_URL: 'https://provider.example.test/v1',
+        AI_API_KEY: 'mock-private-value',
+        AI_MODEL: 'normal',
+        AI_ALLOWED_MODELS: 'normal,think,second',
         AI_MODE: 'fixture',
     };
     for (const [key, value] of Object.entries(env)) {
@@ -358,6 +362,76 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
     assert.equal(overview.preferences.total_stories, 2);
     assert.equal(overview.preferences.total_practices, 1);
 
+    await t.test('restricted model settings, cost and distinct active learners', async () => {
+        for (const endpoint of ['models', 'feedback', 'users/shared-ips']) {
+            await alice.call('/admin/' + endpoint, {status: 401});
+        }
+        const body = {model: 'second', thinking: 'think', fallback: 'normal',
+            prices: [{model: 'deepseek-v3', input: 2, output: 4}]};
+        for (const extra of [{AI_BASE_URL: 'https://other.example.test'}, {AI_API_KEY: 'no'},
+            {model: 'unknown'}, {prices: [{model: 'normal', input: -1, output: 1}]}]) {
+            await admin1.call('/admin/models', {status: 400, body: {...body, ...extra}});
+        }
+        await admin1.call('/admin/models', {body});
+        const config = await admin1.call('/admin/models');
+        assert.equal(config.model, 'second');
+        assert.equal(config.thinking, 'think');
+        assert.equal(config.fallback, 'normal');
+        const report = await admin1.call('/admin/overview');
+        assert.equal(report.users.wau, 1);
+        assert.equal(report.users.mau, 1);
+        const previous = await db.collection('study_snapshots').insertOne({
+            user_id: 'older-learner', study_date: report.trends.daily.at(-8).date
+        });
+        const activity = await admin1.call('/admin/overview');
+        assert.equal(activity.users.wau, 1);
+        assert.equal(activity.users.mau, 2);
+        await db.collection('study_snapshots').deleteOne({_id: previous.insertedId});
+        assert.equal(report.trends.daily.at(-1).estimated_cost, 0.0013);
+        assert.equal(report.tokens.by_model.find(row => row.model === 'deepseek-v3').estimated_cost, 0.0013);
+        for (const window of ['today', 'days_7', 'total']) assert.equal(report.costs[window], 0.0013);
+        const system = await admin1.call('/admin/system');
+        const output = JSON.stringify([config, report, system, await admin1.call('/admin/settings')]);
+        assert.doesNotMatch(output, /provider.example.test|mock-private-value|AI_BASE_URL|AI_API_KEY/);
+    });
+
+    await t.test('old Saturday usage stays off-peak beyond the 30-day chart for both billing sources', async () => {
+        const base = process.env.AI_BASE_URL;
+        const saturday = new Date('2025-01-03T16:30:00Z');
+        const model = 'deepseek-flash';
+        const usage = {prompt_tokens: 1_000_000, total_tokens: 1_000_000};
+        const story = await db.collection('generations').insertOne({source: 'ai', model, created_at: saturday, usage});
+        const ledger = await db.collection('daily_quotas').insertOne({
+            usage_day: saturday, models: {flash: {model, ...usage, calls: 1, reported: 1}}
+        });
+        try {
+            process.env.AI_BASE_URL = 'https://api.deepseek.com/v1';
+            const report = await admin1.call('/admin/overview');
+            assert.equal(report.tokens.by_model.find(row => row.model === model).estimated_cost, 2);
+            assert.equal(report.costs.total, 2.0013);
+            assert.equal(report.costs.days_7, 0.0013);
+            assert.equal(report.trends.daily.length, 30);
+        } finally {
+            process.env.AI_BASE_URL = base;
+            await db.collection('generations').deleteOne({_id: story.insertedId});
+            await db.collection('daily_quotas').deleteOne({_id: ledger.insertedId});
+        }
+    });
+
+    await t.test('feedback belongs to the story owner and updates in place', async () => {
+        const path = '/generations/' + imported.id + '/feedback';
+        const body = {category: 'translation', note: 'first'};
+        await bob.call(path, {status: 404, body});
+        await alice.call(path, {status: 400, body: {category: 'invalid'}});
+        await alice.call(path, {body});
+        await alice.call(path, {body: {...body, note: 'updated'}});
+        const feedback = await admin1.call('/admin/feedback');
+        assert.equal(feedback.counts.translation, 1);
+        assert.equal(feedback.items[0].note, 'updated');
+        assert.equal(feedback.items[0].user_id, undefined);
+        assert.equal(feedback.items[0].title, 'Alice Import');
+    });
+
     // Combine historical stories and new per-call totals without counting a saved story twice.
     for (const usage of [{total_tokens: 120}, {total_tokens: 30}, undefined]) {
         const settle = await reserveModelTokens(db, 'deepseek-v3', [], 4096);
@@ -405,6 +479,7 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
     assert.equal((await admin1.call('/admin/users?q=::ffff:1:1:1')).items[0].last_active_ip, '::ffff:1:1:1');
     await alice.call('/generations', {ip: '::ffff:192.0.2.150'});
     assert.equal((await admin1.call('/admin/users?q=192.0.2.150')).total, 2);
+    assert.deepEqual((await admin1.call('/admin/users/shared-ips')).items, [{ip: '192.0.2.150', count: 2}]);
 
     // 2. Server-side user search & per-user quota override + reset
     const searchRes = await admin1.call('/admin/users?q=alice@example.test&type=email');

@@ -1,3 +1,4 @@
+import {loadModels, modelSettings, validateModels} from './ai-settings.mjs';
 import {ObjectId} from 'mongodb';
 import {randomBytes} from 'node:crypto';
 import {recordAdminAudit} from './admin-audit.mjs';
@@ -25,6 +26,20 @@ export function registerAdminSettings(app, db, requireAdmin) {
     const settingsCollection = db.collection('site_settings');
     const invites = db.collection('invite_codes');
     const quotas = db.collection('daily_quotas');
+
+    app.get('/api/admin/models', requireAdmin, async (_req, res) => {
+        res.json(await loadModels(db));
+    });
+
+    app.post('/api/admin/models', requireAdmin, async (req, res) => {
+        const update = validateModels(req.body);
+        await settingsCollection.updateOne({_id: 'ai'}, {$set: update}, {upsert: true});
+        await recordAdminAudit(db, 'models.update', 'models', {
+            model: update.model, thinking: update.thinking, fallback: update.fallback, price_count: update.prices.length,
+            custom_deepseek_rates: Boolean(update.deepseek_rates)
+        });
+        res.json(modelSettings(update));
+    });
 
     app.get('/api/admin/settings', requireAdmin, async (_req, res) => {
         const bucket = studyDate();
@@ -56,6 +71,10 @@ export function registerAdminSettings(app, db, requireAdmin) {
 
     app.post('/api/admin/settings', requireAdmin, async (req, res) => {
         const body = req.body ?? {};
+        if (Object.keys(body).some(key => !['registration_mode', 'daily_user_ai_limit', 'daily_global_ai_limit',
+            'daily_global_token_limit', 'ai_paused', 'announcement', 'announcement_expires_at'].includes(key))) {
+            throw badInput('包含不支持的设置。');
+        }
         const mode = body.registration_mode;
         if (!registrationModes.has(mode)) throw badInput('注册模式无效。');
 

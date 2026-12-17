@@ -1,4 +1,5 @@
 import {randomBytes, timingSafeEqual} from 'node:crypto';
+import {loadModels, usageSummary} from './ai-settings.mjs';
 import {recordAdminAudit} from './admin-audit.mjs';
 import {registerAdminPapers} from './admin-papers.mjs';
 import {registerAdminSettings} from './admin-settings.mjs';
@@ -116,6 +117,7 @@ export function registerAdmin(app, db, origin) {
             practicesDaily,
             snapshotsDaily,
             practiceSummary,
+            models,
         ] = await Promise.all([
             users.countDocuments({}, {hint: '_id_'}),
             users.countDocuments({disabled_at: {$type: 'date'}}),
@@ -127,6 +129,8 @@ export function registerAdmin(app, db, origin) {
                         // only; their individual calls are already in the daily ledger.
                         {$project: {
                             model: {$ifNull: ['$model', '未记录模型']},
+                            day: {$cond: [{$and: [{$not: ['$usage_accounted']}, {$eq: [{$type: '$created_at'}, 'date']}]},
+                                {$dateToString: {format: '%Y-%m-%d', date: '$created_at', timezone: 'Asia/Shanghai'}}, null]},
                             stories: {$literal: 1},
                             calls: {$cond: ['$usage_accounted', 0, 1]},
                             reported: {$cond: [{$or: ['$usage_accounted', {$not: [{$isNumber: '$usage.total_tokens'}]}]}, 0, 1]},
@@ -137,7 +141,7 @@ export function registerAdmin(app, db, origin) {
                             in_today: {$gte: ['$created_at', cutoffToday]},
                         }},
                         {$group: {
-                            _id: '$model',
+                            _id: {model: '$model', day: '$day'},
                             generations: {$sum: '$stories'},
                             calls: {$sum: '$calls'},
                             with_usage: {$sum: '$reported'},
@@ -229,8 +233,10 @@ export function registerAdmin(app, db, origin) {
                     }
                 }
             ]).toArray(),
+            loadModels(db),
         ]);
 
+        const summary = usageSummary(models.prices, dates30, models);
         const byModelMap = new Map();
         const ensureModel = name => {
             let entry = byModelMap.get(name);
@@ -247,7 +253,8 @@ export function registerAdmin(app, db, origin) {
             today_prompt: 0, today_completion: 0, today_all: 0,
         };
         for (const row of generationStats?.ai_legacy ?? []) {
-            const entry = ensureModel(row._id);
+            const entry = ensureModel(row._id.model);
+            summary.record(entry._id, row, row._id.day);
             entry.generations += row.generations;
             entry.calls += row.calls;
             entry.with_usage += row.with_usage;
@@ -276,6 +283,7 @@ export function registerAdmin(app, db, origin) {
                 const prompt = item?.prompt_tokens ?? 0;
                 const completion = item?.completion_tokens ?? 0;
                 const total = item?.total_tokens ?? 0;
+                summary.record(entry._id, item, dayAt ? studyDate(dayAt) : null);
                 entry.calls += calls;
                 entry.with_usage += reported;
                 entry.prompt_tokens += prompt;
@@ -312,6 +320,8 @@ export function registerAdmin(app, db, origin) {
         const practicesMap = new Map(practicesDaily.map(item => [item._id, item]));
         const snapshotsMap = new Map(snapshotsDaily.map(item => [item._id, item.users]));
 
+        const weekly = new Set();
+        const monthly = new Set();
         const daily = dates30.map(date => {
             const st = storiesMap.get(date);
             const pr = practicesMap.get(date);
@@ -320,10 +330,16 @@ export function registerAdmin(app, db, origin) {
                 ...(pr?.users ?? []),
                 ...(snapshotsMap.get(date) ?? []),
             ]);
+            activeSet.delete(null);
+            for (const id of activeSet) {
+                monthly.add(String(id));
+                if (date >= from7Str) weekly.add(String(id));
+            }
             return {
                 date,
                 new_users: newUsersMap.get(date) ?? 0,
                 active_users: activeSet.size,
+                estimated_cost: summary.cost(date),
                 stories_ai: st?.stories_ai ?? 0,
                 stories_import: st?.stories_import ?? 0,
                 stories_regular: st?.stories_regular ?? 0,
@@ -335,19 +351,23 @@ export function registerAdmin(app, db, origin) {
 
         const stSum = storySummary[0] ?? {};
         const prSum = practiceSummary[0] ?? {};
-        const {mode, deep_thinking_model} = generationAvailability();
+        const {mode, deep_thinking_model} = generationAvailability(models);
 
         res.json({
             users: {
                 total: totalUsers,
+                wau: weekly.size,
+                mau: monthly.size,
                 disabled_count: disabledUsers,
             },
             ai: {
                 mode,
-                model: mode === 'fixture' ? 'fixture' : process.env.AI_MODEL?.trim() || null,
+                model: mode === 'fixture' ? 'fixture' : models.model || null,
+                fallback: models.fallback || null,
                 deep_thinking_model: deep_thinking_model ?? null,
                 history: modelsHistory,
             },
+            ...summary.result(),
             tokens: {
                 today: {
                     prompt_tokens: tokenWin.today_prompt ?? 0,
@@ -367,6 +387,7 @@ export function registerAdmin(app, db, origin) {
                 missing_usage_count: tokenWin.missing_usage_count ?? 0,
                 by_model: modelStats.map(item => ({
                     model: item._id,
+                    estimated_cost: summary.modelCost(item._id),
                     generations: item.generations,
                     calls: item.calls,
                     with_usage: item.with_usage,

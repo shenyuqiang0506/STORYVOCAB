@@ -44,6 +44,19 @@ export function registerAdminUsers(app, db, origin, requireAdmin) {
         return user;
     }
 
+    app.get('/api/admin/users/shared-ips', requireAdmin, async (req, res) => {
+        const page = Number(req.query.page ?? 1);
+        if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000) throw badInput('页码无效。');
+        const rows = await users.aggregate([
+            {$match: {last_active_ip: {$type: 'string', $ne: ''}}},
+            {$group: {_id: '$last_active_ip', count: {$sum: 1}}},
+            {$match: {count: {$gt: 1}}},
+            {$sort: {count: -1, _id: 1}},
+            {$skip: (page - 1) * 8}, {$limit: 9}
+        ]).toArray();
+        res.json({items: rows.slice(0, 8).map(row => ({ip: row._id, count: row.count})), has_more: rows.length > 8});
+    });
+
     app.get('/api/admin/users', requireAdmin, listUsers);
     // Keep the dashboard's searches out of reverse-proxy URL logs.
     app.post('/api/admin/users/search', requireAdmin, listUsers);

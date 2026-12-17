@@ -1,3 +1,5 @@
+import {readFile} from 'node:fs/promises';
+import {loadModels} from './ai-settings.mjs';
 import {recordAdminAudit} from './admin-audit.mjs';
 import {badInput} from './errors.mjs';
 import {oidcEnabled} from './oidc.mjs';
@@ -9,6 +11,7 @@ const trackedCollections = [
     'practice_sessions',
     'exam_papers',
     'study_snapshots',
+    'story_feedback',
     'sessions',
     'invite_codes',
     'admin_audit_logs',
@@ -30,9 +33,34 @@ async function collectionSummary(db, name) {
     }
 }
 
+export async function backupStatus(file = '/run/storyvocab-backup/latest.json') {
+    try {
+        const {completed_at, size_bytes} = JSON.parse(await readFile(file, 'utf8'));
+        if (!Number.isSafeInteger(size_bytes) || size_bytes < 1 || !Number.isFinite(Date.parse(completed_at))) {
+            return {status: 'invalid'};
+        }
+        return {status: 'ok', completed_at: new Date(completed_at), size_bytes};
+    } catch (error) {
+        return {status: error.code === 'ENOENT' ? 'missing' : 'invalid'};
+    }
+}
+
 export function registerAdminSystem(app, db, requireAdmin, getRequestAdminSessionId) {
     const adminSessions = db.collection('admin_sessions');
     const auditLogs = db.collection('admin_audit_logs');
+
+    app.get('/api/admin/feedback', requireAdmin, async (req, res) => {
+        const page = Number(req.query.page ?? 1);
+        if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000) throw badInput('页码无效。');
+        const reports = db.collection('story_feedback');
+        const [counts, rows] = await Promise.all([
+            reports.aggregate([{$group: {_id: '$category', count: {$sum: 1}}}]).toArray(),
+            reports.find({}, {projection: {category: 1, title: 1, note: 1, updated_at: 1}})
+                .sort({updated_at: -1, _id: -1}).skip((page - 1) * 10).limit(11).toArray()
+        ]);
+        res.json({counts: Object.fromEntries(counts.map(row => [row._id, row.count])),
+            items: rows.slice(0, 10), has_more: rows.length > 10});
+    });
 
     app.get('/api/admin/system', requireAdmin, async (req, res) => {
         const pingStart = performance.now();
@@ -57,10 +85,12 @@ export function registerAdminSystem(app, db, requireAdmin, getRequestAdminSessio
             db.collection('upstream_rates').find({expires_at: {$gt: now}}).toArray(),
         ]);
 
-        const ai = generationAvailability();
+        const [models, backup] = await Promise.all([loadModels(db), backupStatus()]);
+        const ai = generationAvailability(models);
         const tokenKeyValid = /^[a-f\d]{64}$/i.test(process.env.TOKEN_ENCRYPTION_KEY ?? '');
 
         res.json({
+            backup,
             health: {
                 mongo: 'ok',
                 ping_ms,
@@ -71,7 +101,7 @@ export function registerAdminSystem(app, db, requireAdmin, getRequestAdminSessio
             collections,
             config: {
                 ai_mode: ai.mode,
-                ai_model: ai.mode === 'fixture' ? 'fixture' : process.env.AI_MODEL?.trim() || null,
+                ai_model: ai.mode === 'fixture' ? 'fixture' : models.model || null,
                 deep_thinking_model: ai.deep_thinking_model ?? null,
                 maimemo_oidc_ready: oidcEnabled(),
                 token_encryption_key_ready: tokenKeyValid,

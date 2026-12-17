@@ -12,6 +12,13 @@ const dummyKey = Buffer.alloc(32);
 const rateWindow = 15 * 60 * 1000;
 const emailPattern = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
 
+async function passwordMatches(user, password) {
+    const salt = user ? Buffer.from(user.password_salt, 'hex') : dummySalt;
+    const expected = user ? Buffer.from(user.password_hash, 'hex') : dummyKey;
+    const key = await deriveKey(password, salt, 32, scryptOptions);
+    return timingSafeEqual(key, expected) && Boolean(user);
+}
+
 function credentials(body, creating) {
     const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
     if (email.length > 254 || !emailPattern.test(email)) throw badInput('请输入有效的邮箱地址。');
@@ -20,6 +27,32 @@ function credentials(body, creating) {
         throw badInput(creating ? '密码须为 12–128 个字符。' : '请输入密码。');
     }
     return {email, password};
+}
+
+export async function rotatePassword(db, user, password) {
+    credentials({email: user.email, password}, true);
+    const users = db.collection('users');
+    const salt = randomBytes(16);
+    const key = await deriveKey(password, salt, 32, scryptOptions);
+    // Only one change based on the same verified password can win.
+    const result = await users.updateOne({
+        _id: user._id, password_hash: user.password_hash, disabled_at: null
+    }, {
+        $set: {password_salt: salt.toString('hex'), password_hash: key.toString('hex'), last_active_at: new Date()},
+        $inc: {credential_version: 1}
+    });
+    if (!result.matchedCount) {
+        throw new HttpError(409, 'credentials_changed', '账号信息已变更，请重新登录。');
+    }
+    const version = (user.credential_version ?? 0) + 1;
+    const older = {user_id: user._id, $or: [
+        {credential_version: {$exists: false}}, {credential_version: {$lt: version}}
+    ]};
+    await Promise.all([
+        db.collection('sessions').deleteMany(older),
+        db.collection('password_reset_tokens').deleteMany(older)
+    ]);
+    return version;
 }
 
 export function registerEmailAuth(app, db, origin, {current, legacyHistory, setSession, newAccountId}) {
@@ -83,9 +116,7 @@ export function registerEmailAuth(app, db, origin, {current, legacyHistory, setS
         const {email, password} = credentials(req.body, false);
         await limit(req, email, 'login');
         const user = await users.findOne({email}, {projection: {password_hash: 1, password_salt: 1, disabled_at: 1, credential_version: 1}});
-        const key = await deriveKey(password, user ? Buffer.from(user.password_salt, 'hex') : dummySalt, 32, scryptOptions);
-        const expected = user ? Buffer.from(user.password_hash, 'hex') : dummyKey;
-        if (!timingSafeEqual(key, expected) || !user) {
+        if (!await passwordMatches(user, password)) {
             throw new HttpError(401, 'email_credentials', '邮箱或密码不正确。');
         }
         if (user.disabled_at) {
@@ -96,26 +127,7 @@ export function registerEmailAuth(app, db, origin, {current, legacyHistory, setS
     });
 
     async function replacePassword(req, res, user, password) {
-        const salt = randomBytes(16);
-        const key = await deriveKey(password, salt, 32, scryptOptions);
-        // Only one change based on the same verified password can win.
-        const result = await users.updateOne({
-            _id: user._id, password_hash: user.password_hash, disabled_at: null
-        }, {
-            $set: {password_salt: salt.toString('hex'), password_hash: key.toString('hex'), last_active_at: new Date()},
-            $inc: {credential_version: 1}
-        });
-        if (!result.matchedCount) {
-            throw new HttpError(409, 'credentials_changed', '账号信息已变更，请重新登录。');
-        }
-        const version = (user.credential_version ?? 0) + 1;
-        const older = {user_id: user._id, $or: [
-            {credential_version: {$exists: false}}, {credential_version: {$lt: version}}
-        ]};
-        await Promise.all([
-            db.collection('sessions').deleteMany(older),
-            db.collection('password_reset_tokens').deleteMany(older)
-        ]);
+        const version = await rotatePassword(db, user, password);
         await setSession(req, res, user._id, 'email', version);
         res.json({ok: true});
     }
@@ -159,16 +171,9 @@ export function registerEmailAuth(app, db, origin, {current, legacyHistory, setS
         }
         await limit(req, session.email, 'change_password');
         const user = await users.findOne({_id: session.user_id, email: session.email}, {
-            projection: {password_hash: 1, password_salt: 1, disabled_at: 1, credential_version: 1}
+            projection: {email: 1, password_hash: 1, password_salt: 1, disabled_at: 1, credential_version: 1}
         });
-        const key = await deriveKey(
-            currentPassword,
-            user ? Buffer.from(user.password_salt, 'hex') : dummySalt,
-            32,
-            scryptOptions
-        );
-        const expected = user ? Buffer.from(user.password_hash, 'hex') : dummyKey;
-        if (!timingSafeEqual(key, expected) || !user) {
+        if (!await passwordMatches(user, currentPassword)) {
             throw new HttpError(401, 'invalid_current_password', '当前密码不正确。');
         }
         if (user.disabled_at) {

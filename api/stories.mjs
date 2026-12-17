@@ -11,6 +11,7 @@ import {
     segmentText,
     wordCoverage
 } from '../shared/cloze.mjs';
+import {loadModels, modelSettings} from './ai-settings.mjs';
 import {trackUserTask} from './active-tasks.mjs';
 import {pickDistractors} from './dictionary.mjs';
 import {HttpError, badInput, isServerFault, text} from './errors.mjs';
@@ -183,8 +184,6 @@ function mergeSupplement(story, supplement) {
     };
 }
 
-const deepSeekOrigin = 'https://api.deepseek.com';
-const deepSeekProModel = 'deepseek-v4-pro';
 const examStyle = '考研英语阅读';
 const examPrompt = [
     'Write an original English reading passage in the style of the Chinese postgraduate English entrance exam.',
@@ -201,29 +200,38 @@ const outputPrompt = [
 const groupedPrompt = 'Write one paragraph per group in paragraph_targets, in that order. Before moving to the next paragraph, check that each assigned word or its declared inflection appears in the English sentences. Make the paragraphs connect naturally.';
 const supplementPrompt = 'Write one or two short paragraphs that fit into the supplied draft, before its conclusion if it has one. Return only the new paragraphs and the vocabulary for the supplied words. Do not rewrite the draft. Before returning, check that each supplied word or its declared inflection occurs in the new English sentences.';
 
-export function generationAvailability() {
-    const {AI_MODE: mode = 'fixture', AI_BASE_URL: base, AI_MODEL: model, AI_API_KEY: key} = process.env;
+export function generationAvailability(models = modelSettings()) {
+    const {AI_MODE: mode = 'fixture', AI_BASE_URL: base, AI_API_KEY: key} = process.env;
     if (mode === 'fixture') return {mode, sample_words: fixture.vocabulary.map(({word}) => word)};
-    if (mode === 'compatible' && base?.trim() && model?.trim() && key?.trim()) {
-        const officialDeepSeek = URL.canParse(base) && new URL(base).origin === deepSeekOrigin;
-        return {mode, deep_thinking_model: officialDeepSeek ? deepSeekProModel : null};
+    if (mode === 'compatible' && base?.trim() && models.model && key?.trim()) {
+        return {mode, deep_thinking_model: models.thinking || null};
     }
     return {mode: 'unavailable'};
+}
+
+function regularOptions(models) {
+    return {
+        max_tokens: 4096,
+        ...((models.deepseek || models.thinking) && {thinking: {type: 'disabled'}})
+    };
+}
+
+function canFallback(error, models, model, context) {
+    return models.fallback && model !== models.fallback && !context.signal?.aborted &&
+        ['model_unavailable', 'model_timeout'].includes(error.code);
 }
 
 export async function translateReadingParagraph(paragraph, reserve = async () => {}, request = fetch, context = {}) {
     const sentences = readingSentences(paragraph);
     const missing = sentences.flatMap(({en, zh}, index) => zh ? [] : [{index, en}]);
     if (!missing.length) return sentences;
-    const generation = generationAvailability();
+    const models = await loadModels(context.db);
+    const generation = generationAvailability(models);
     if (generation.mode !== 'compatible') {
         throw new HttpError(503, 'model_not_configured', '逐句翻译暂不可用，请稍后再试。');
     }
     await reserve();
-    const {choices} = await requestModel(process.env.AI_MODEL, {
-        max_tokens: 4096,
-        ...(generation.deep_thinking_model && {thinking: {type: 'disabled'}})
-    }, [
+    const translate = model => requestModel(model, regularOptions(models), [
         {role: 'system', content: [
             'Translate each item in sentences into natural Simplified Chinese. Use the full English paragraph and its existing Chinese translation as context when present.',
             'Use plain text in JSON strings. Do not add Markdown or bold markers.',
@@ -232,6 +240,10 @@ export async function translateReadingParagraph(paragraph, reserve = async () =>
         ].join(' ')},
         {role: 'user', content: JSON.stringify({context: paragraph.en, reference: paragraph.zh, sentences: missing})}
     ], request, context);
+    const {choices} = await translate(models.model).catch(error => {
+        if (!canFallback(error, models, models.model, context)) throw error;
+        return translate(models.fallback);
+    });
     try {
         const choice = choices?.[0];
         if (choice?.finish_reason === 'length') throw new Error('Truncated translation');
@@ -253,7 +265,8 @@ export async function generateStory(body, request = fetch, reserve = async () =>
     const style = text(body.style, 60, '风格', true) || '生活故事';
     const {deep_thinking = false} = body;
     if (typeof deep_thinking !== 'boolean') throw badInput('深度思考设置无效。');
-    const generation = generationAvailability();
+    const models = await loadModels(context.db);
+    const generation = generationAvailability(models);
     const exam = style === examStyle;
     const metadata = {prompt_version: exam ? 'postgraduate-reading-v6' : 'story-v7', level, style, deep_thinking};
     if (deep_thinking && !generation.deep_thinking_model) {
@@ -272,11 +285,10 @@ export async function generateStory(body, request = fetch, reserve = async () =>
         throw new HttpError(503, 'model_not_configured', 'AI 生成暂不可用，你可以粘贴短文继续练习。');
     }
     await reserve();
-    const {AI_MODEL} = process.env;
-    const model = deep_thinking ? generation.deep_thinking_model : AI_MODEL;
+    let model = deep_thinking ? generation.deep_thinking_model : models.model;
     const modelOptions = deep_thinking
         ? {thinking: {type: 'enabled'}, reasoning_effort: 'high', max_tokens: 8192}
-        : {max_tokens: 4096, ...(generation.deep_thinking_model && {thinking: {type: 'disabled'}})};
+        : regularOptions(models);
     const articlePrompt = exam ? examPrompt : 'Write a short coherent English story in the requested style and difficulty.';
     const paragraphTargets = words.length > 15
         ? Array.from({length: 5}, (_, index) => words.slice(Math.floor(index * words.length / 5), Math.floor((index + 1) * words.length / 5)))
@@ -290,13 +302,22 @@ export async function generateStory(body, request = fetch, reserve = async () =>
         context.progress?.(attempt === 0 ? 'writing' : incompleteStory ? 'supplementing' : 'rewriting');
         const requestedWords = incompleteStory ? missing : words;
         const prompt = incompleteStory ? supplementPrompt : [articlePrompt, paragraphTargets && groupedPrompt].filter(Boolean).join(' ');
-        const result = await requestModel(model, modelOptions, [
+        const messages = [
             {role: 'system', content: `${prompt} ${outputPrompt}`},
             {role: 'user', content: JSON.stringify({
                 words: requestedWords, level, style, correction,
                 paragraph_targets: incompleteStory ? undefined : paragraphTargets
             })}
-        ], request, context, deep_thinking ? 90_000 : 45_000);
+        ];
+        let result;
+        try {
+            result = await requestModel(model, modelOptions, messages, request, context, deep_thinking ? 90_000 : 45_000);
+        } catch (error) {
+            // Failover uses the existing second attempt, never a third charged call.
+            if (attempt || !canFallback(error, models, model, context)) throw error;
+            model = models.fallback;
+            continue;
+        }
         usage = addUsage(usage, result.usage);
         checkGeneration(context.signal);
         let draft;
@@ -830,11 +851,31 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
         if (!res.destroyed) res.json({sentences});
     });
 
+    app.post('/api/generations/:id/feedback', authorize, async (req, res) => {
+        const {user_id, history_version = 0} = req.session;
+        const {category, note} = req.body ?? {};
+        if (!['translation', 'meaning', 'answer', 'other'].includes(category)) throw badInput('请选择反馈类型。');
+        const description = text(note, 500, '问题描述', category !== 'other');
+        const {_id: generation_id, story} = await storedStory(db, user_id, req.params.id);
+        const _id = hash(JSON.stringify([user_id, String(generation_id), category]));
+        const feedback = db.collection('story_feedback');
+        // A repeat submission edits this user's report, without storing the article.
+        await feedback.updateOne({_id}, {$set: {user_id, generation_id, history_version,
+            title: story.title, category, note: description, updated_at: new Date()}}, {upsert: true});
+        await keepHistoryWrite(db, user_id, history_version, 'story_feedback', _id);
+        if (!await stories.findOne({_id: generation_id, user_id}, {projection: {_id: 1}})) {
+            await feedback.deleteOne({_id});
+            throw new HttpError(404, 'story_not_found', '找不到这篇短文。');
+        }
+        res.json({ok: true});
+    });
+
     app.post('/api/generations/:id/delete', authorize, async (req, res) => {
         const generation_id = storyId(req.params.id);
         const {user_id} = req.session;
         await stories.deleteOne({_id: generation_id, user_id});
         await attempts.deleteMany({generation_id, user_id});
+        await db.collection('story_feedback').deleteMany({generation_id, user_id});
         invalidateUserReviews(db, user_id);
         res.json({ok: true});
     });

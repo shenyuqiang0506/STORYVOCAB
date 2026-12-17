@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {billingCounts} from './deepseek-pricing.mjs';
 import {HttpError} from './errors.mjs';
 import {hash} from './maimemo.mjs';
 import {getSiteSettings} from './site-settings.mjs';
@@ -165,14 +166,23 @@ export async function reserveModelTokens(db, model, messages, maxTokens, now = n
     if (!reserved.matchedCount) {
         throw new HttpError(429, 'global_quota_reached', '今日全站剩余 AI 额度不足，请稍后再试或粘贴短文练习。');
     }
-    return async (usage, dispatched = true) => {
+    return async (usage, dispatched = true, timing) => {
         if (!dispatched) {
             await quotas.updateOne({_id}, {$pull: {holds: {ticket}}});
             return;
         }
-        const counts = {[prefix + '.calls']: 1, used: usage?.total_tokens ?? 0};
+        const counts = {[prefix + '.calls']: 1, used: usage?.total_tokens ?? 0,
+            ...billingCounts(prefix, model, usage, now)};
         for (const [field, value] of Object.entries(usage ?? {})) counts[prefix + '.' + field] = value;
-        if (usage) counts[prefix + '.reported'] = 1;
+        if (usage) {
+            counts[prefix + '.reported'] = 1;
+            if (usage.prompt_tokens == null || usage.completion_tokens == null) counts[prefix + '.incomplete'] = 1;
+        }
+        if (timing) {
+            counts[prefix + '.measured'] = 1;
+            counts[prefix + '.duration_ms'] = timing.ms;
+            if (timing.failure) counts[prefix + '.failures.' + timing.failure] = 1;
+        }
         // Preserve this small aggregate for the historical dashboard. Existing daily
         // counters from before the upgrade still contribute to the admission limit.
         await quotas.updateOne({_id, 'holds.ticket': ticket}, {

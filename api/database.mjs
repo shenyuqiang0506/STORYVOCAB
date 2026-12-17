@@ -27,6 +27,8 @@ export function createIndexes(db) {
         db.collection('upstream_rates').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
         db.collection('daily_quotas').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
         db.collection('daily_quotas').createIndex({usage_day: 1}, {sparse: true}),
+        db.collection('story_feedback').createIndex({updated_at: -1, _id: -1}),
+        db.collection('story_feedback').createIndex({user_id: 1, generation_id: 1}),
         db.collection('generations').createIndex({user_id: 1, created_at: -1, _id: -1}),
         db.collection('generations').createIndex({user_id: 1, input_words: 1, created_at: -1}),
         db.collection('generations').createIndex({created_at: -1}),

@@ -2,6 +2,8 @@ name: storyvocab-public
 
 services:
   api:
+    volumes:
+      - /opt/storyvocab-public/backup-status:/run/storyvocab-backup:ro
     environment:
       PUBLIC_ORIGIN: https://${STORYVOCAB_SITE:?Set the public hostname or IPv4 address}
       SESSION_COOKIE_PREFIX: sv_public

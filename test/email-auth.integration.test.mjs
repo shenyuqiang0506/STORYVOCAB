@@ -325,4 +325,18 @@ test('email accounts keep legacy history and isolate it after replacing a Maimem
         credential_version: 1, expires_at: new Date(Date.now() + 60_000)});
     await browser({sv_email_test_session: late}).request('/generations', {status: 401});
     await browser().request('/auth/email/login', {body: {email: account.email, password: 'concurrent-change-' + winner}});
+
+    const cliPassword = randomBytes(18).toString('hex');
+    const cli = spawn(process.execPath, ['api/reset-user-password.mjs', account.email], {
+        env: {...process.env, MONGODB_URI: uri.toString()}
+    });
+    let output = '';
+    cli.stdout.on('data', chunk => { output += chunk; });
+    cli.stderr.on('data', chunk => { output += chunk; });
+    cli.stdin.end(cliPassword + '\n');
+    assert.equal(await new Promise(resolve => cli.on('close', resolve)), 0);
+    assert.ok(!output.includes(cliPassword));
+    assert.equal((await devices[winner].request('/auth/session')).mode, null);
+    await browser().request('/auth/email/login', {body: {email: account.email, password: cliPassword}});
+
 });

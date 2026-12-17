@@ -5,6 +5,7 @@ import test from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
 import express from 'express';
 import {MongoClient} from 'mongodb';
+import {validateModels} from '../api/ai-settings.mjs';
 import {createIndexes} from '../api/database.mjs';
 import {abortUserGenerations} from '../api/active-tasks.mjs';
 import {
@@ -481,4 +482,43 @@ test('flash drill and multi-context lookup advance review ladder and mastery wit
 
     assert.equal(await used('alice'), 0);
     assert.equal(await tokens(), 0);
+});
+
+test('disabling the thinking model keeps ordinary DeepSeek generation and translation non-thinking', options, async t => {
+    const calls = [];
+    const {db, post} = await setup(t, async (_url, init) => {
+        calls.push(JSON.parse(init.body).thinking);
+        return calls.length === 1 ? reply(12) : reply(28, {translations: [{index: 0, zh: '艺术帮我回忆。'}]});
+    });
+    await db.collection('site_settings').insertOne({_id: 'ai', ...validateModels({
+        model: 'local-test', thinking: '', fallback: '', prices: []
+    })});
+    assert.equal((await post('generate', body(), 503)).code, 'deep_thinking_unavailable');
+    await post('generate', {...body(), deep_thinking: false}, 201);
+    const {id} = await post('stories/import', {en_paragraphs: ['Art helps me recall.'], vocabulary: valid.vocabulary}, 201);
+    await post('generations/' + id + '/paragraphs/0/translate', {}, 200);
+    assert.deepEqual(calls, [{type: 'disabled'}, {type: 'disabled'}]);
+});
+
+test('configured failover stays on one provider, records timing and charges one generation', options, async t => {
+    const calls = [];
+    const {db, post, used} = await setup(t, async (url, init) => {
+        assert.equal(url, 'https://api.deepseek.com/v1/chat/completions');
+        calls.push(JSON.parse(init.body).model);
+        return calls.length === 1 ? Response.json({}, {status: 503}) : reply(100);
+    });
+    await db.collection('site_settings').insertOne({_id: 'ai', ...validateModels({
+        model: 'deepseek-v4-pro', thinking: 'local-test', fallback: 'local-test', prices: []
+    })});
+    const {id} = await post('generate', {...body(), deep_thinking: false}, 201);
+    assert.deepEqual(calls, ['deepseek-v4-pro', 'local-test']);
+    assert.equal(await used(), 1);
+    const ledger = await db.collection('daily_quotas').findOne({usage_day: {$exists: true}});
+    const rows = Object.values(ledger.models);
+    assert.equal(rows.length, 2);
+    assert.ok(rows.every(row => row.measured === 1 && row.duration_ms >= 0));
+    assert.equal(rows.find(row => row.model === calls[0]).failures.provider, 1);
+    await post('generations/' + id + '/feedback', {category: 'meaning'}, 200);
+    await post('generations/' + id + '/delete', {}, 200);
+    assert.equal(await db.collection('story_feedback').countDocuments(), 0);
 });

@@ -7,6 +7,7 @@ x-api-environment: &api-environment
   AI_MODE: ${AI_MODE:-fixture}
   AI_BASE_URL: ${AI_BASE_URL:-}
   AI_MODEL: ${AI_MODEL:-}
+  AI_ALLOWED_MODELS: ${AI_ALLOWED_MODELS:-}
   AI_API_KEY: ${AI_API_KEY:-}
   MAIMEMO_BASE_URL: ${MAIMEMO_BASE_URL:-https://open.maimemo.com/open}
   MAIMEMO_TOKEN: ${MAIMEMO_TOKEN:-}
