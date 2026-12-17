@@ -6,9 +6,17 @@ location /assets/ {
     gzip on;
     gzip_min_length 1024;
     gzip_comp_level 5;
-    gzip_types text/css application/javascript text/javascript;
+    gzip_types text/css application/javascript text/javascript image/svg+xml application/manifest+json;
     gzip_vary on;
     gzip_proxied any;
+}
+
+location ~ ^/(favicon\.ico|favicon-32\.png|apple-touch-icon\.png|icon-192\.png|icon-512\.png|icon\.svg|icon-maskable\.svg|manifest\.webmanifest)$ {
+    add_header Cache-Control $web_icon_cache always;
+    gzip on;
+    gzip_min_length 512;
+    gzip_types image/svg+xml application/manifest+json image/x-icon;
+    gzip_vary on;
 }
 
 location ~ ^/_load/(script|style|session)-(retry|failed|slow|recovered)$ {
