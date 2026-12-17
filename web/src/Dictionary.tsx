@@ -1,10 +1,11 @@
 import {useEffect, useRef, useState, type MouseEvent} from 'react';
 import {Icon} from './Icons';
-import {api, formatTime, masteryLabels, message, type DictionaryPayload} from './api';
+import {fetchDictionary, formatTime, getCachedDictionary, masteryLabels, message, type DictionaryPayload} from './api';
+import {useLocation} from './router';
 
 type Result = DictionaryPayload | { error: string };
 
-function onBackdrop({target, currentTarget, clientX, clientY}: MouseEvent<HTMLDialogElement>) {
+export function isDialogBackdropClick({target, currentTarget, clientX, clientY}: MouseEvent<HTMLDialogElement>) {
     if (target !== currentTarget) return false;
     const bounds = currentTarget.getBoundingClientRect();
     return clientX < bounds.left || clientX >= bounds.right || clientY < bounds.top || clientY >= bounds.bottom;
@@ -13,17 +14,23 @@ function onBackdrop({target, currentTarget, clientX, clientY}: MouseEvent<HTMLDi
 export function Dictionary({word, context, close}: { word: string; context?: string; close: () => void }) {
     const dialog = useRef<HTMLDialogElement>(null);
     const pressedBackdrop = useRef(false);
-    const [result, setResult] = useState<Result | null>(null);
-    const currentPath = window.location.pathname;
+    const [result, setResult] = useState<Result | null>(() => getCachedDictionary(word));
+    const {pathname: currentPath} = useLocation();
 
     useEffect(() => {
         dialog.current?.showModal();
     }, []);
 
     useEffect(() => {
+        const cached = getCachedDictionary(word);
+        if (cached) {
+            setResult(cached);
+            return;
+        }
+        setResult(null);
         const controller = new AbortController();
         const {signal} = controller;
-        void api<DictionaryPayload>(`/dictionary?word=${encodeURIComponent(word)}`, {signal})
+        void fetchDictionary(word, signal)
             .then(value => {
                 if (!signal.aborted) setResult(value);
             })
@@ -40,10 +47,10 @@ export function Dictionary({word, context, close}: { word: string; context?: str
 
     return <dialog ref={dialog} className="dictionary-dialog" aria-labelledby="dictionary-word" onClose={close}
                    onPointerDown={event => {
-                       pressedBackdrop.current = onBackdrop(event);
+                       pressedBackdrop.current = isDialogBackdropClick(event);
                    }}
                    onClick={event => {
-                       if (pressedBackdrop.current && onBackdrop(event)) event.currentTarget.close();
+                       if (pressedBackdrop.current && isDialogBackdropClick(event)) event.currentTarget.close();
                        pressedBackdrop.current = false;
                    }}>
         <div className="section-head">

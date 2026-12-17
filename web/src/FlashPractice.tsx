@@ -4,6 +4,7 @@ import {normalizeWord} from '../../shared/cloze.mjs';
 import {renderEnglish} from './english';
 import {
     api,
+    invalidateReviewsAndContexts,
     masteryLabels,
     message,
     type FlashCard,
@@ -84,6 +85,7 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose}
                     })),
                 }
             });
+            invalidateReviewsAndContexts();
             setResult(payload);
             onReviewsUpdated(payload.reviews);
         } catch (err) {

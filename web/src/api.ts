@@ -1,6 +1,7 @@
 import type {Score, Story} from '../../shared/cloze.mjs';
 
 export type Session = {
+    session_tag: string | null;
     mode: 'email' | 'fixture' | 'token' | 'oidc' | null;
     email: string | null;
     can_keep_history: boolean;
@@ -134,21 +135,111 @@ export class ApiError extends Error {
     }
 }
 
-export async function api<T>(path: string, options: { body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+const bootCache = new Map<string, { expires: number; promise: Promise<unknown> }>();
+
+let sessionTag: string | null = null;
+
+export function bindSession(session: Session) {
+    sessionTag = session.session_tag;
+}
+
+export const sessionSignal = 'storyvocab:session-changed';
+
+async function requestApi<T>(path: string, options: { body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+    const headers = new Headers();
+    if (options.body !== undefined) headers.set('Content-Type', 'application/json');
+    const tag = sessionTag;
+    if (tag && path !== '/auth/session' && !path.startsWith('/admin/')) {
+        headers.set('X-StoryVocab-Session', tag);
+    }
     const response = await fetch(`/api${path}`, {
         method: options.body === undefined ? 'GET' : 'POST',
-        headers: options.body === undefined ? undefined : {'Content-Type': 'application/json'},
+        headers,
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
         signal: options.signal,
     });
     const payload = await response.json().catch(() => null);
+    if (tag && tag === sessionTag && ['session_changed', 'session_required'].includes(payload?.code)) {
+        window.dispatchEvent(new Event(sessionSignal));
+    }
     if (!response.ok || payload === null) throw new ApiError(payload?.message ?? '无法连接词境服务，请稍后重试。', payload?.code, response.status);
+    if (options.body !== undefined && (path.startsWith('/auth/') || path.startsWith('/account/'))) {
+        try {
+            localStorage.setItem(sessionSignal, crypto.randomUUID());
+        } catch {
+            // Focus and visibility checks also work when storage is unavailable.
+        }
+    }
     return payload as T;
+}
+
+export function prefetchInitialData(pathname: string, search: string) {
+    const params = new URLSearchParams(search);
+    if (params.get('reset_token')?.trim() || (pathname === '/' && params.has('auth'))) return;
+    const paths: string[] = [];
+    if (pathname === '/' || pathname === '/study/today') {
+        const review = params.get('review') ?? '';
+        const match = /^([a-f0-9]{24})\.([a-z0-9-]{8,80})$/i.exec(review);
+        if (match) paths.push(`/generations/${match[1]}/practice/${match[2]}/mistakes`);
+        if (!review || match) paths.push('/study/today', '/reviews');
+    } else if (pathname === '/history') {
+        const page = Math.max(1, Number(params.get('page')) || 1);
+        paths.push(`/generations?page=${page}`, '/reviews');
+    } else {
+        const story = /^\/stories\/([0-9a-f]{24})$/.exec(pathname);
+        if (story) paths.push(`/generations/${story[1]}`, `/generations/${story[1]}/practice`);
+    }
+    const expires = Date.now() + 8000;
+    for (const path of paths) {
+        if (bootCache.has(path)) continue;
+        const promise = requestApi(path);
+        promise.catch(() => {});
+        bootCache.set(path, {expires, promise});
+    }
+}
+
+export async function api<T>(path: string, options: { body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+    if (options.body === undefined) {
+        const entry = bootCache.get(path);
+        if (entry) {
+            bootCache.delete(path);
+            if (Date.now() < entry.expires) {
+                if (options.signal?.aborted) throw options.signal.reason;
+                if (!options.signal) return await (entry.promise as Promise<T>);
+                return await new Promise<T>((resolve, reject) => {
+                    const onAbort = () => reject(options.signal!.reason);
+                    options.signal!.addEventListener('abort', onAbort, {once: true});
+                    (entry.promise as Promise<T>).then(
+                        value => {
+                            options.signal!.removeEventListener('abort', onAbort);
+                            resolve(value);
+                        },
+                        error => {
+                            options.signal!.removeEventListener('abort', onAbort);
+                            reject(error);
+                        }
+                    );
+                });
+            }
+        }
+    }
+    return requestApi<T>(path, options);
 }
 
 declare global {
     interface Window {
-        reportPageLoad?: (event: 'session-retry' | 'session-recovered' | 'session-failed') => void;
+        reportPageLoad?: (
+            event:
+                | 'script-retry'
+                | 'script-recovered'
+                | 'script-failed'
+                | 'style-retry'
+                | 'style-recovered'
+                | 'style-failed'
+                | 'session-retry'
+                | 'session-recovered'
+                | 'session-failed'
+        ) => void;
     }
 }
 
@@ -180,10 +271,85 @@ export async function initialSession<T>(path: '/auth/session' | '/admin/session'
     }
 }
 
-export const message = (error: unknown) => error instanceof Error ? error.message : '操作失败，请稍后重试。';
-export const formatTime = (date: string) => new Intl.DateTimeFormat('zh-CN', {
+const timeFormatter = new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Shanghai', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
-}).format(new Date(date));
+});
+const beijingDayFormatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+});
+
+export const message = (error: unknown) => error instanceof Error ? error.message : '操作失败，请稍后重试。';
+export const formatTime = (date: string) => timeFormatter.format(new Date(date));
+export const beijingDay = () => beijingDayFormatter.format(new Date());
+
+let cacheVersion = 0;
+const dictionaryCache = new Map<string, DictionaryPayload>();
+let cachedSnapshot: Snapshot | null = null;
+let lastAutoSyncAt = 0;
+const AUTO_SYNC_COOLDOWN_MS = 90_000;
+
+function dictionaryKey(word: string) {
+    return word.trim().toLowerCase().replaceAll('’', "'");
+}
+
+export function getCachedDictionary(word: string): DictionaryPayload | null {
+    return dictionaryCache.get(dictionaryKey(word)) ?? null;
+}
+
+export async function fetchDictionary(word: string, signal?: AbortSignal): Promise<DictionaryPayload> {
+    const key = dictionaryKey(word);
+    const cached = dictionaryCache.get(key);
+    if (cached) return cached;
+    const version = cacheVersion;
+    const payload = await api<DictionaryPayload>(`/dictionary?word=${encodeURIComponent(word)}`, {signal});
+    if (version !== cacheVersion || signal?.aborted) return payload;
+    if (dictionaryCache.size >= 120) {
+        const oldest = dictionaryCache.keys().next().value;
+        if (oldest !== undefined) dictionaryCache.delete(oldest);
+    }
+    dictionaryCache.set(key, payload);
+    return payload;
+}
+
+export function getCachedSnapshot(): Snapshot | null {
+    if (cachedSnapshot && cachedSnapshot.study_date !== beijingDay()) {
+        cachedSnapshot = null;
+        lastAutoSyncAt = 0;
+        return null;
+    }
+    return cachedSnapshot;
+}
+
+export function setCachedSnapshot(snapshot: Snapshot | null, markSynced = false) {
+    cachedSnapshot = snapshot;
+    if (markSynced) lastAutoSyncAt = Date.now();
+}
+
+export function shouldAutoSyncSnapshot(snapshot: Snapshot | null): boolean {
+    const now = Date.now();
+    if (now - lastAutoSyncAt < AUTO_SYNC_COOLDOWN_MS) return false;
+    if (snapshot?.synced_at) {
+        const syncedTime = new Date(snapshot.synced_at).getTime();
+        if (Number.isFinite(syncedTime) && now - syncedTime < AUTO_SYNC_COOLDOWN_MS) return false;
+    }
+    return true;
+}
+
+export function invalidateReviewsAndContexts() {
+    cacheVersion++;
+    dictionaryCache.clear();
+    bootCache.clear();
+}
+
+export function invalidateStoryData() {
+    invalidateReviewsAndContexts();
+    cachedSnapshot = null;
+}
+
+export function clearClientCaches() {
+    invalidateStoryData();
+    lastAutoSyncAt = 0;
+}
 
 export const feedback: Record<string, string> = {
     FORGET: '忘记', VAGUE: '模糊', FAMILIAR: '认识', WELL_FAMILIAR: '熟知', CANCEL_WELL_FAMILIAR: '取消熟知',

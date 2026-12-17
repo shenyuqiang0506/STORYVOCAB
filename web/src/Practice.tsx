@@ -1,10 +1,22 @@
-import {useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent} from 'react';
+import {Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent} from 'react';
 import {Icon} from './Icons';
 import {closeSpelling, isTargetWord, readingSentences, segmentText, type Sentence} from '../../shared/cloze.mjs';
-import {Dictionary} from './Dictionary';
 import {renderEnglish} from './english';
-import {api, formatTime, message, type Practice as Result, type Session, type StoryRecord} from './api';
-import {markStoryHandled, sessionOwner} from './storage';
+import {
+    api,
+    formatTime,
+    invalidateReviewsAndContexts,
+    message,
+    type Practice as Result,
+    type Session,
+    type StoryRecord
+} from './api';
+import {ChunkBoundary, lazyWithRetry} from './lazy';
+import {useLocation} from './router';
+import {sessionOwner} from './storage';
+import {handleJobStory} from './useGenerationJob';
+
+const Dictionary = lazyWithRetry(() => import('./Dictionary').then(mod => ({default: mod.Dictionary})));
 
 const modes = [['reading', '精读'], ['cloze', '做题']] as const;
 type Mode = typeof modes[number][0];
@@ -70,17 +82,27 @@ function Translation({text, error, load}: { text?: string; error?: string; load:
 }
 
 export function Practice({id, session}: { id: string; session: Session }) {
+    const {back} = useLocation();
+    const fromStudy = back === '/' || back?.startsWith('/?') || back?.startsWith('/study/today');
+    const backHref = back && (fromStudy || back.startsWith('/history') || back.startsWith('/stories/'))
+        ? back : '/history';
+    const backLabel = fromStudy
+        ? (backHref.includes('review=') ? '返回错词复练' : '返回今日选词')
+        : backHref.startsWith('/stories/')
+            ? '返回上一篇短文'
+            : '返回练习历史';
     const aiAvailable = session.generation.mode === 'compatible';
     const [lookup, setLookup] = useState<{ word: string; meaning?: string } | null>(null);
     const [record, setRecord] = useState<StoryRecord | null>(null);
     const [past, setPast] = useState<Result[]>([]);
     const [mode, setMode] = useState<Mode>('reading');
-    const draftKey = `storyvocab:practice:${session.email ?? session.mode}:${id}`;
+    const draftKey = `storyvocab:practice:${sessionOwner(session)}:${id}`;
     const [answers, setAnswers] = useState<Answers>({});
     const [restored, setRestored] = useState(false);
     const [score, setScore] = useState<Result | null>(null);
     const [staleWrong, setStaleWrong] = useState<Set<number>>(() => new Set());
     const [hints, setHints] = useState(false);
+    const [hideHighlights, setHideHighlights] = useState(false);
     const [reveal, setReveal] = useState(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -100,7 +122,11 @@ export function Practice({id, session}: { id: string; session: Session }) {
     }, [record]);
 
     useEffect(() => {
-        markStoryHandled(sessionOwner(session), id);
+        document.title = record ? `${record.story.title} · 词境` : '短文练习 · 词境';
+    }, [record]);
+
+    useEffect(() => {
+        handleJobStory(sessionOwner(session), id);
         setPast([]);
         setScore(null);
         setStaleWrong(new Set());
@@ -155,21 +181,26 @@ export function Practice({id, session}: { id: string; session: Session }) {
 
     async function check(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        if (submitting.current || mode !== 'cloze' || reveal) return;
+        if (!record || submitting.current || mode !== 'cloze' || reveal) return;
         submitting.current = true;
         attempt.current ??= crypto.randomUUID();
-        storeAnswers(draftKey, answers, attempt.current);
+        const attemptId = attempt.current;
+        storeAnswers(draftKey, answers, attemptId);
         setRestored(false);
         setBusy(true);
         setError('');
         try {
             const saved = await api<Result>(`/generations/${id}/practice`, {
                 body: {
-                    attempt_id: attempt.current,
+                    attempt_id: attemptId,
                     answers
                 }
             });
-            storeAnswers(draftKey, {});
+            // The user may already have reopened this story and started a new draft.
+            if (loadAnswers(draftKey, record.story.vocabulary.length)?.attempt === attemptId) {
+                storeAnswers(draftKey, {});
+            }
+            invalidateReviewsAndContexts();
             setScore(saved);
             setStaleWrong(new Set(saved.answer_items.filter(item => !item.correct).map(item => item.group_id)));
             setPast(previous => mergePracticeHistory([saved], previous));
@@ -248,6 +279,23 @@ export function Practice({id, session}: { id: string; session: Session }) {
     const grades = new Map(score?.answer_items.map(item => [item.group_id, item.correct]));
     const filling = mode === 'cloze' && !reveal;
 
+    function onReadingClick(event: MouseEvent<HTMLDivElement>) {
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+        const el = target.closest<HTMLElement>('[data-word]');
+        if (!el) return;
+        const selection = window.getSelection();
+        if (selection && !selection.isCollapsed && selection.toString().trim().length > 0) return;
+        const word = el.dataset.word;
+        if (!word) return;
+        const rawGroup = el.dataset.group;
+        const group = rawGroup ? Number(rawGroup) : undefined;
+        setLookup({
+            word,
+            meaning: group === undefined ? undefined : story.vocabulary[group - 1]?.meaning
+        });
+    }
+
     function renderWords(segments: ReturnType<typeof segmentText>) {
         return renderEnglish(segments, ({text, group_id: group}) => {
             if (group !== undefined && filling) {
@@ -270,13 +318,15 @@ export function Practice({id, session}: { id: string; session: Session }) {
                 </span>;
             }
             if (!isTargetWord(text) || text.length > 60) return null;
-            const word = <button type="button" className="word-lookup"
-                                 tabIndex={filling ? -1 : undefined} aria-label={`查询 ${text}`}
-                                 onClick={() => setLookup({
-                                     word: text,
-                                     meaning: group === undefined ? undefined : story.vocabulary[group - 1]?.meaning
-                                 })}>{text}</button>;
-            return group === undefined ? word : <mark>{word}</mark>;
+            if (group === undefined) {
+                return <span className="word-lookup" data-word={text}>{text}</span>;
+            }
+            return <mark>
+                <button type="button" className="word-lookup"
+                        tabIndex={filling ? -1 : undefined}
+                        data-word={text} data-group={group}
+                        aria-label={`查询 ${text}`}>{text}</button>
+            </mark>;
         });
     }
 
@@ -285,7 +335,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
             <section className="surface reading" aria-label="短文练习">
                 <header className="reading-header">
                     <div className="reading-heading">
-                        <a className="reading-back" href="/history" aria-label="返回练习历史"><Icon name="back" size={25}/></a>
+                        <a data-route-back className="reading-back" href={backHref} aria-label={backLabel}><Icon name="back" size={25}/></a>
                         <div>
                             <h1>{story.title}</h1>
                             <p className="muted small">{story.vocabulary.length} 个目标词 · {paragraphs.length} 段</p>
@@ -303,7 +353,8 @@ export function Practice({id, session}: { id: string; session: Session }) {
                     {filling && story.vocabulary.some(item => item.forms?.length) &&
                         <p className="muted small">同一编号只需填一次，可填目标词原形或文中对应的词形。</p>}
                     <div key={mode} ref={reading} className="reading-text" role="region" aria-label="短文正文"
-                         tabIndex={0}>
+                         data-plain={mode === 'reading' && hideHighlights ? 'true' : undefined}
+                         tabIndex={0} onClick={onReadingClick}>
                         {paragraphs.map(({segments, lines}, index) => {
                             const paragraph = story.paragraphs[index];
                             const hasMissingSentenceZh = lines.some(line => !line.zh);
@@ -344,6 +395,10 @@ export function Practice({id, session}: { id: string; session: Session }) {
                                             disabled={busy}>{busy ? '检查中…' : '检查答案'}</button>}
                         <button className="button subtle" type="button" aria-pressed={hints}
                                 onClick={() => setHints(!hints)}>{hints ? '隐藏提示' : '显示提示'}</button>
+                        {mode === 'reading' && <button className="button subtle" type="button" aria-pressed={hideHighlights}
+                                                       onClick={() => setHideHighlights(v => !v)}>
+                            {hideHighlights ? '显示高亮' : '隐藏高亮'}
+                        </button>}
                         {mode === 'cloze' && <button className="button subtle" type="button" disabled={busy}
                                                      onClick={() => setReveal(!reveal)}>{reveal ? '隐藏答案' : '查看答案'}</button>}
                         {mode === 'cloze' && <button className="text-button" type="button" disabled={busy}
@@ -351,8 +406,12 @@ export function Practice({id, session}: { id: string; session: Session }) {
                     </div>
                 </form>
                 {error && <p className="error" role="alert">{error}</p>}
-                {lookup && <Dictionary key={lookup.word} word={lookup.word} context={lookup.meaning}
-                                       close={() => setLookup(null)}/>}
+                {lookup && <ChunkBoundary key={lookup.word} onDismiss={() => setLookup(null)}>
+                    <Suspense fallback={null}>
+                        <Dictionary key={lookup.word} word={lookup.word} context={lookup.meaning}
+                                    close={() => setLookup(null)}/>
+                    </Suspense>
+                </ChunkBoundary>}
                 {score && <div className="notice score-actions">
                     <strong role="status">答对 {score.correct_count} / {score.total_count} 题
                         · {Math.round(score.ratio * 100)}%</strong>

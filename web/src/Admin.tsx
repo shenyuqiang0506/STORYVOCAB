@@ -1479,6 +1479,9 @@ const tabs: Array<[AdminTab, string]> = [
 ];
 
 export function Admin() {
+    useEffect(() => {
+        document.title = '管理后台 · 词境';
+    }, []);
     const [session, setSession] = useState<AdminSession | null>(null);
     const [tab, setTab] = useState<AdminTab>(() => {
         const raw = new URLSearchParams(window.location.search).get('tab');

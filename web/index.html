@@ -30,7 +30,7 @@
                     el.tagName === 'LINK' && el.rel === 'stylesheet' ? 'style' : '';
                 if (!kind) return;
                 var url = new URL(el.src || el.href, location.href);
-                if (url.origin !== location.origin || !/^\/assets\/index-[\w-]+\.(js|css)$/.test(url.pathname)) return;
+                if (url.origin !== location.origin || !/^\/assets\/[\w.-]+-[\w-]+\.(js|css)$/.test(url.pathname)) return;
                 if (el.hasAttribute('data-retry')) {
                     failed = true;
                     window.reportPageLoad(kind + '-failed');

@@ -1,5 +1,7 @@
-import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
+import {Suspense, useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
 import {Icon} from './Icons';
+import {ChunkBoundary, lazyWithRetry} from './lazy';
+import {navigate, useLocation} from './router';
 import {UpdateNotice} from './Updates';
 import {
     inferVocabularyForms,
@@ -10,17 +12,20 @@ import {
     wordCoverage,
     type Vocabulary
 } from '../../shared/cloze.mjs';
-import {useGenerationJob} from './useGenerationJob';
-import {Dictionary} from './Dictionary';
-import {FlashPractice} from './FlashPractice';
+import {onJobPage, storyListChanged, useGenerationJob} from './useGenerationJob';
 import {sessionOwner} from './storage';
 import {
     api,
+    beijingDay,
     feedback,
     formatTime,
+    getCachedSnapshot,
+    invalidateReviewsAndContexts,
     masteryLabels,
     masteryLevels,
     message,
+    setCachedSnapshot,
+    shouldAutoSyncSnapshot,
     type MasteryItem,
     type MasteryLevel,
     type Reviews,
@@ -30,6 +35,9 @@ import {
     type Statistics,
     type StoryRecord
 } from './api';
+
+const Dictionary = lazyWithRetry(() => import('./Dictionary').then(mod => ({default: mod.Dictionary})));
+const FlashPractice = lazyWithRetry(() => import('./FlashPractice').then(mod => ({default: mod.FlashPractice})));
 
 const filters = [
     ['focus', '需要复习'], ['FORGET', '忘记'], ['VAGUE', '模糊'], ['all', '全部'],
@@ -51,10 +59,6 @@ function importMatches(en: string, items: StudyItem[], recent: Set<string>) {
     const {found} = wordCoverage([{en}], vocabulary);
     return vocabulary.filter((_, index) => found[index].size).map(item => item.word);
 }
-
-const beijingDay = () => new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'
-}).format(new Date());
 
 type StudyDraft = {
     words?: Vocabulary[];
@@ -95,11 +99,11 @@ function ReviewQueue({queue, failed, onRetry, selected, busy, add, toggle, onOpe
     onOpenFlash: () => void;
 }) {
     const [expanded, setExpanded] = useState(false);
+    const masteryByKey = useMemo(() => new Map((queue?.mastery ?? []).map(item => [item.key, item])), [queue]);
     if (failed) return <p className="muted small">暂时无法读取待复练词。
         <button type="button" className="text-button" onClick={onRetry}>重试</button></p>;
     if (!queue?.due.length) return null;
-    const {due, flash_available, mastery} = queue;
-    const masteryByKey = new Map(mastery.map(item => [item.key, item]));
+    const {due, flash_available} = queue;
     const batch = due.filter(word => !selected.has(normalizeWord(word))).slice(0, maxTargetWords - selected.size);
     return <section className="surface review-queue" aria-label="间隔复习">
         <div className="section-head">
@@ -151,9 +155,12 @@ function MasteryOverview({reviews, selected, busy, flashOpen, toggle, onLookup, 
     onOpenFlash: () => void;
 }) {
     const [activeTier, setActiveTier] = useState<MasteryLevel | null>(null);
+    const filtered = useMemo(
+        () => activeTier && reviews ? reviews.mastery.filter(item => item.level === activeTier) : [],
+        [reviews, activeTier]
+    );
     if (!reviews || reviews.mastery_counts.total === 0) return null;
-    const {mastery_counts, mastery, flash_available, due, next_date} = reviews;
-    const filtered = activeTier ? mastery.filter(item => item.level === activeTier) : [];
+    const {mastery_counts, flash_available, due, next_date} = reviews;
     const showFlashTrigger = due.length === 0 && !flashOpen && flash_available > 0;
 
     return <section className="surface mastery-panel" aria-label="个人词库与掌握度">
@@ -214,12 +221,18 @@ function MasteryOverview({reviews, selected, busy, flashOpen, toggle, onLookup, 
 }
 
 export function Study({session}: { session: Session }) {
-    const key = new URLSearchParams(window.location.search).get('review') ?? '';
+    const {search} = useLocation();
+    const key = new URLSearchParams(search).get('review') ?? '';
     const [review, setReview] = useState<Review | null>(null);
     const [error, setError] = useState('');
 
     useEffect(() => {
-        if (!key) return;
+        setError('');
+        if (!key) {
+            setReview(null);
+            return;
+        }
+        setReview(prev => prev?.key === key ? prev : null);
         const match = /^([a-f0-9]{24})\.([a-z0-9-]{8,80})$/i.exec(key);
         if (!match) {
             setError('错题链接无效。');
@@ -237,8 +250,9 @@ export function Study({session}: { session: Session }) {
     }, [key]);
 
     if (error) return <p className="notice" role="alert">{error} <a href="/study/today">返回今日选词</a></p>;
-    if (key && !review) return <p className="empty" role="status">正在读取本轮错词…</p>;
-    return <StudyForm session={session} review={review}/>;
+    const activeReview = key && review?.key === key ? review : null;
+    if (key && !activeReview) return <p className="empty" role="status">正在读取本轮错词…</p>;
+    return <StudyForm key={activeReview ? `review:${activeReview.key}` : 'today'} session={session} review={activeReview}/>;
 }
 
 function StudyForm({session, review}: { session: Session; review: Review | null }) {
@@ -255,8 +269,9 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
         (review ? `:review:${review.key}` : '');
     const [initialDraft] = useState(() => loadDraft(draftKey));
 
-    const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-    const [loading, setLoading] = useState(connected);
+    const [snapshot, setSnapshot] = useState<Snapshot | null>(() => connected ? getCachedSnapshot() : null);
+    const [loading, setLoading] = useState(() => connected && !getCachedSnapshot());
+    const [syncing, setSyncing] = useState(false);
     const [studyError, setStudyError] = useState('');
     const [filter, setFilter] = useState('focus');
     const [search, setSearch] = useState('');
@@ -283,8 +298,14 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
     const [error, setError] = useState('');
     const [stats, setStats] = useState<Statistics | null>(null);
     const [statsError, setStatsError] = useState('');
-    const job = useGenerationJob(owner, `storyvocab:job:${session.email ?? session.mode}:${review?.key ?? ''}`, draftKey, setError);
+    const job = useGenerationJob(owner, `storyvocab:job:${owner}:${review?.key ?? ''}`, draftKey, setError);
     const busy = importing || job.busy;
+    const manualSync = useRef<AbortController | null>(null);
+    const active = useRef(false);
+    useEffect(() => {
+        active.current = true;
+        return () => { active.current = false; };
+    }, []);
     const retryKey = draftKey + ':generation';
     const retry = useRef<{ id: string; payload: string } | null>(null);
 
@@ -292,12 +313,14 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
         if (review) prepare.current?.scrollIntoView({block: 'start'});
     }, [review]);
 
+    const serializedDraft = useMemo(() => JSON.stringify({words, title, en, zh, level, style, form, deepThinking}),
+        [words, title, en, zh, level, style, form, deepThinking]);
     useEffect(() => {
         try {
-            sessionStorage.setItem(draftKey, JSON.stringify({words, title, en, zh, level, style, form, deepThinking}));
+            sessionStorage.setItem(draftKey, serializedDraft);
         } catch {
         }
-    }, [draftKey, words, title, en, zh, level, style, form, deepThinking]);
+    }, [draftKey, serializedDraft]);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -310,53 +333,81 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                 if (!controller.signal.aborted) setReviewsFailed(true);
             });
         return () => controller.abort();
-    }, [reviewsReload]);
+    }, [reviewsReload, job.version]);
 
     useEffect(() => {
+        if (!connected) {
+            setLoading(false);
+            setSyncing(false);
+            return;
+        }
         const controller = new AbortController();
         const {signal} = controller;
 
         async function load() {
+            let current = getCachedSnapshot();
             try {
-                const cached = await api<Snapshot>('/study/today', {signal});
-                setSnapshot(cached);
-                if (connected) setSnapshot(await api<Snapshot>('/study/sync', {body: {}, signal}));
+                if (!current) {
+                    current = await api<Snapshot>('/study/today', {signal});
+                    if (signal.aborted) return;
+                    setSnapshot(current);
+                    setCachedSnapshot(current);
+                    if (current.items.length > 0) setLoading(false);
+                } else {
+                    setLoading(false);
+                }
+                if (current.items.length === 0 || shouldAutoSyncSnapshot(current)) {
+                    setSyncing(true);
+                    const synced = await api<Snapshot>('/study/sync', {body: {}, signal});
+                    if (signal.aborted) return;
+                    setSnapshot(synced);
+                    setCachedSnapshot(synced, true);
+                }
             } catch (error) {
                 if (!signal.aborted) setStudyError(message(error));
             } finally {
-                if (!signal.aborted) setLoading(false);
+                if (!signal.aborted) {
+                    setLoading(false);
+                    setSyncing(false);
+                }
             }
         }
 
         void load();
         return () => controller.abort();
-    }, [connected]);
+    }, [connected, job.version]);
+
+    useEffect(() => () => manualSync.current?.abort(), [job.version]);
 
     const items = useMemo(() => (snapshot?.items ?? []).slice().sort((a, b) =>
         (reviewOrder.get(a.first_response ?? '') ?? 2) - (reviewOrder.get(b.first_response ?? '') ?? 2) ||
         a.order - b.order), [snapshot]);
-    const query = normalizeWord(search);
-    const visible = items.filter(item => {
+    const query = useMemo(() => normalizeWord(search), [search]);
+    const visible = useMemo(() => items.filter(item => {
         const matchesFeedback = filter === 'all' || item.first_response === filter ||
             (filter === 'focus' && (item.first_response === 'FORGET' || item.first_response === 'VAGUE'));
         return matchesFeedback && normalizeWord(item.spelling).includes(query);
-    });
-    const selected = new Set(words.map(({word}) => normalizeWord(word)));
+    }), [items, filter, query]);
+    const selected = useMemo(() => new Set(words.map(({word}) => normalizeWord(word))), [words]);
     const recent = useMemo(() => new Set(snapshot?.recent_words), [snapshot]);
     const masteryByKey = useMemo(() => new Map<string, MasteryItem>(
         (reviews?.mastery ?? []).map(item => [item.key, item])
     ), [reviews]);
-    const matches = useMemo(() => form === 'import' ? importMatches(en, items, skipRecent ? recent : new Set()) : [],
-        [form, en, items, skipRecent, recent]);
-    const suggestions = matches.filter(word => !selected.has(normalizeWord(word)));
+    const deferredEn = useDeferredValue(en);
+    const matches = useMemo(
+        () => form === 'import' ? importMatches(deferredEn, items, skipRecent ? recent : new Set()) : [],
+        [form, deferredEn, items, skipRecent, recent]
+    );
+    const suggestions = useMemo(() => matches.filter(word => !selected.has(normalizeWord(word))), [matches, selected]);
     const additions = suggestions.slice(0, maxTargetWords - words.length);
-    const candidates = visible.filter(item => reviewOrder.has(item.first_response ?? '') &&
-        selectable(item.spelling) && !(skipRecent && recent.has(normalizeWord(item.spelling))));
+    const candidates = useMemo(() => visible.filter(item => reviewOrder.has(item.first_response ?? '') &&
+        selectable(item.spelling) && !(skipRecent && recent.has(normalizeWord(item.spelling)))), [visible, skipRecent, recent]);
     const onlySampleWords = sample !== null && [...selected].every(word => sample.includes(word));
     const canGenerate = generation.mode === 'compatible' || (onlySampleWords && selected.size === sample.length);
+    const deferredEnglishParagraphs = useMemo(() => form === 'import' ? splitParagraphs(deferredEn) : [], [form, deferredEn]);
     const englishParagraphs = useMemo(() => form === 'import' ? splitParagraphs(en) : [], [form, en]);
     const chineseParagraphs = useMemo(() => form === 'import' ? splitParagraphs(zh) : [], [form, zh]);
-    const importParagraphObjects = useMemo(() => englishParagraphs.map(value => ({en: value})), [englishParagraphs]);
+    const importParagraphObjects = useMemo(() => deferredEnglishParagraphs.map(value => ({en: value})), [deferredEnglishParagraphs]);
     const importVocabulary = useMemo(() => form === 'import'
         ? inferVocabularyForms(importParagraphObjects, words) : words, [form, importParagraphObjects, words]);
     const inferredForms = useMemo(() => importVocabulary.flatMap((entry, index) => {
@@ -364,20 +415,29 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
         const detected = (entry.forms ?? []).filter(item => !declared.has(normalizeWord(item)));
         return detected.length ? [`${entry.word} → ${detected.join('/')}`] : [];
     }), [importVocabulary, words]);
-    const missing = missingWords(importParagraphObjects, importVocabulary);
-    const canImport = englishParagraphs.length > 0 && missing.length === 0;
+    const missing = useMemo(() => missingWords(importParagraphObjects, importVocabulary), [importParagraphObjects, importVocabulary]);
+    const canImport = englishParagraphs.length > 0 && deferredEnglishParagraphs.length > 0 && missing.length === 0;
     const canSubmit = !busy && words.length >= 2 && (form === 'import' ? canImport : canGenerate);
     const translationDifference = chineseParagraphs.length - englishParagraphs.length;
 
     async function refresh() {
-        setLoading(true);
+        manualSync.current?.abort();
+        manualSync.current = new AbortController();
+        const {signal} = manualSync.current;
+        setSyncing(true);
         setStudyError('');
         try {
-            setSnapshot(await api<Snapshot>('/study/sync', {body: {}}));
+            const synced = await api<Snapshot>('/study/sync', {body: {}, signal});
+            if (signal.aborted) return;
+            setSnapshot(synced);
+            setCachedSnapshot(synced, true);
         } catch (error) {
-            setStudyError(message(error));
+            if (!signal.aborted) setStudyError(message(error));
         } finally {
-            setLoading(false);
+            if (!signal.aborted) {
+                setSyncing(false);
+                setLoading(false);
+            }
         }
     }
 
@@ -454,15 +514,30 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
         }
         setImporting(true);
         try {
+            const finalParagraphObjects = englishParagraphs.map(value => ({en: value}));
+            const finalVocabulary = inferVocabularyForms(finalParagraphObjects, words);
+            if (missingWords(finalParagraphObjects, finalVocabulary).length > 0) {
+                setImporting(false);
+                return;
+            }
+            const source = window.location.pathname + window.location.search;
             const record = await api<StoryRecord>('/stories/import', {
-                body: {title, en_paragraphs: englishParagraphs, zh_paragraphs: chineseParagraphs, vocabulary: importVocabulary}
+                body: {title, en_paragraphs: englishParagraphs, zh_paragraphs: chineseParagraphs, vocabulary: finalVocabulary}
             });
+            storyListChanged();
+            if (!active.current || !onJobPage(source)) return;
             try {
+                const draft = sessionStorage.getItem(draftKey);
+                if (draft && draft !== serializedDraft) {
+                    setImporting(false);
+                    job.setNotice('短文已保存到练习历史，当前草稿已保留。');
+                    return;
+                }
                 sessionStorage.removeItem(draftKey);
                 sessionStorage.removeItem(retryKey);
             } catch {
             }
-            window.location.assign(`/stories/${record.id}`);
+            navigate(`/stories/${record.id}`);
         } catch (error) {
             setError(message(error));
             setImporting(false);
@@ -497,14 +572,23 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
             <strong>{job.progress}</strong>
             <a href="#generation-controls">查看进度与取消</a>
         </div>}
-        {flashOpen && <FlashPractice
-            onReviewsUpdated={setReviews}
-            onPickWords={picked => {
-                addWords(picked);
-                setFlashOpen(false);
-            }}
-            onLookup={(word, meaning) => setLookup({word, meaning})}
-            onClose={() => setFlashOpen(false)}/>}
+        {flashOpen && <ChunkBoundary onDismiss={() => setFlashOpen(false)}>
+            <Suspense fallback={<section className="surface flash-panel" aria-label="错词闪练">
+                <p className="empty" role="status">正在准备错词闪练…</p>
+            </section>}>
+                <FlashPractice
+                    onReviewsUpdated={updated => {
+                        invalidateReviewsAndContexts();
+                        setReviews(updated);
+                    }}
+                    onPickWords={picked => {
+                        addWords(picked);
+                        setFlashOpen(false);
+                    }}
+                    onLookup={(word, meaning) => setLookup({word, meaning})}
+                    onClose={() => setFlashOpen(false)}/>
+            </Suspense>
+        </ChunkBoundary>}
         {!review && !flashOpen && <ReviewQueue
             queue={reviews}
             failed={reviewsFailed}
@@ -527,7 +611,7 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                 <div className="section-head">
                     <div>{!review && <p className="eyebrow">01 / 词汇</p>}<h2 id="study-heading">今日反馈</h2></div>
                     {connected && <button className="button subtle" type="button" onClick={() => void refresh()}
-                                          disabled={loading}>{loading ? '同步中…' : '刷新'}</button>}
+                                          disabled={loading || syncing}>{loading || syncing ? '同步中…' : '刷新'}</button>}
                 </div>
                 {session.mode === 'fixture' && <p className="notice">当前显示模拟墨墨反馈。</p>}
                 {!connected &&
@@ -592,12 +676,14 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                             const wordMastery = validWord ? masteryByKey.get(normKey) : undefined;
                             return <li key={item.voc_id}>
                                 <div className="study-row">
-                                    <input type="checkbox"
-                                           disabled={!validWord || busy || atLimit}
-                                           checked={isSelected}
-                                           title={atLimit ? `最多选择 ${maxTargetWords} 个目标词` : undefined}
-                                           aria-label={validWord ? (atLimit ? `${item.spelling}（已选满 ${maxTargetWords} 个目标词）` : `选择 ${item.spelling}`) : `${item.spelling}（仅支持单个英文词）`}
-                                           onChange={() => validWord && toggleWord(item.spelling)}/>
+                                    <label className="study-check">
+                                        <input type="checkbox"
+                                               disabled={!validWord || busy || atLimit}
+                                               checked={isSelected}
+                                               title={atLimit ? `最多选择 ${maxTargetWords} 个目标词` : undefined}
+                                               aria-label={validWord ? (atLimit ? `${item.spelling}（已选满 ${maxTargetWords} 个目标词）` : `选择 ${item.spelling}`) : `${item.spelling}（仅支持单个英文词）`}
+                                               onChange={() => validWord && toggleWord(item.spelling)}/>
+                                    </label>
                                     {validWord ? <span className="study-spelling">
                                             <button type="button" className="study-word word-lookup"
                                                     onClick={() => setLookup({word: item.spelling})}
@@ -625,7 +711,7 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                                 </div>
                             </li>;
                         })}
-                    </ul> : <p className="empty">{loading ? '正在读取今日词汇…' : '当前筛选下没有匹配的词汇。'}</p>}
+                    </ul> : <p className="empty">{loading || syncing ? '正在读取今日词汇…' : '当前筛选下没有匹配的词汇。'}</p>}
                     <button className="text-button" type="button" onClick={() => void showStats()}>查看近 30 天反馈
                     </button>
                     {statsError && <p className="error" role="alert">{statsError}</p>}
@@ -670,8 +756,12 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                 </div>
                 {!review && words.length === 1 &&
                     <p className="notice" role="status">已选 1 个目标词，再选至少 1 个词即可开始练习。</p>}
-                {lookup && <Dictionary key={lookup.word} word={lookup.word} context={lookup.meaning}
-                                       close={() => setLookup(null)}/>}
+                {lookup && <ChunkBoundary key={lookup.word} onDismiss={() => setLookup(null)}>
+                    <Suspense fallback={null}>
+                        <Dictionary key={lookup.word} word={lookup.word} context={lookup.meaning}
+                                    close={() => setLookup(null)}/>
+                    </Suspense>
+                </ChunkBoundary>}
                 <div className="switches" aria-label="短文来源">
                     <button type="button" aria-pressed={form === 'ai'}
                             disabled={generation.mode === 'unavailable' || busy}

@@ -1,8 +1,8 @@
 const handledLimit = 50;
 const handledRetention = 2 * 86_400_000;
 
-export function sessionOwner(session: { email: string | null; mode: string | null }) {
-    return session.email ?? session.mode ?? 'user';
+export function sessionOwner(session: { email: string | null; mode: string | null; session_tag?: string | null }) {
+    return session.email ?? session.session_tag ?? session.mode ?? 'user';
 }
 
 function handledKey(owner: string) {
@@ -39,8 +39,8 @@ export function isStoryHandled(owner: string, storyId: string) {
     return readHandled(owner).some(item => item.id === storyId);
 }
 
-export function clearLearningStorage(session: { email: string | null; mode: string | null }) {
-    const owners = new Set([session.email, session.mode, 'user'].filter((v): v is string => Boolean(v)));
+export function clearLearningStorage(session: { email: string | null; mode: string | null; session_tag?: string | null }) {
+    const owners = new Set([sessionOwner(session), session.email, session.mode, 'user'].filter((v): v is string => Boolean(v)));
     const prefixes = ['storyvocab:study:', 'storyvocab:practice:', 'storyvocab:job:', 'storyvocab:handled:'];
     for (const storage of [sessionStorage, localStorage]) {
         try {

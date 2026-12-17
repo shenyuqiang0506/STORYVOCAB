@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useDeferredValue, useEffect, useMemo, useRef, useState} from 'react';
 import {Icon} from './Icons';
 import {examNames, paperStates, parsePaper, splitExamDocument, type ParsedPaper, type PaperImage} from '../../shared/exam-paper.mjs';
 import {api, formatTime, message} from './api';
@@ -110,8 +110,13 @@ function PaperEditor({initial, close, refresh}: {
     const [busy, setBusy] = useState('');
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
-    const parsed = useMemo(() => parsePaper(fields.source, fields.answers, fields.images.map(image => image.number)),
-        [fields.source, fields.answers, fields.images]);
+    const deferredSource = useDeferredValue(fields.source);
+    const deferredAnswers = useDeferredValue(fields.answers);
+    const imageNumbers = useMemo(() => fields.images.map(image => image.number), [fields.images]);
+    const parsed = useMemo(
+        () => parsePaper(deferredSource, deferredAnswers, imageNumbers),
+        [deferredSource, deferredAnswers, imageNumbers]
+    );
     const state = saved?.state ?? 'draft';
     const editable = state === 'draft';
     useEffect(() => {

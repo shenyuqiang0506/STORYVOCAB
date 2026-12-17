@@ -1,7 +1,9 @@
 import {useState, type FormEvent} from 'react';
 import {Icon} from './Icons';
-import {api, message, type Session} from './api';
+import {api, clearClientCaches, message, type Session} from './api';
+import {navigate, useLocation} from './router';
 import {clearLearningStorage} from './storage';
+import {resetGlobalJob} from './useGenerationJob';
 
 const authErrors = new Map([
     ['invalid', '墨墨授权已失效，请重新连接。'],
@@ -11,16 +13,17 @@ const authErrors = new Map([
     ['email_required', '请用邮箱登录后，在账号页连接墨墨。']
 ]);
 
-function authError() {
-    const code = new URLSearchParams(window.location.search).get('auth');
+function authError(search: string) {
+    const code = new URLSearchParams(search).get('auth');
     return authErrors.get(code ?? '');
 }
 
-function EmailForm({intent, next, canKeepHistory, registrationMode = 'open'}: {
+function EmailForm({intent, next, canKeepHistory, registrationMode = 'open', onRefresh}: {
     intent: 'login' | 'register' | 'upgrade';
     next: string;
     canKeepHistory?: boolean;
     registrationMode?: 'open' | 'invite' | 'closed';
+    onRefresh?: () => Promise<void>;
 }) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -45,7 +48,14 @@ function EmailForm({intent, next, canKeepHistory, registrationMode = 'open'}: {
                     keep_history: intent === 'upgrade' || fields.has('keep_history')
                 }
             });
-            window.location.assign(next);
+            resetGlobalJob();
+            clearClientCaches();
+            if (onRefresh) {
+                await onRefresh();
+                navigate(next, {replace: true});
+            } else {
+                window.location.assign(next);
+            }
         } catch (error) {
             setError(message(error));
             setBusy(false);
@@ -71,8 +81,8 @@ function EmailForm({intent, next, canKeepHistory, registrationMode = 'open'}: {
     </form>;
 }
 
-function TokenForm({legacy, connected, envToken, next}: {
-    legacy: boolean; connected?: boolean; envToken?: boolean; next: string
+function TokenForm({legacy, connected, envToken, next, onRefresh}: {
+    legacy: boolean; connected?: boolean; envToken?: boolean; next: string; onRefresh?: () => Promise<void>;
 }) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -86,7 +96,14 @@ function TokenForm({legacy, connected, envToken, next}: {
         try {
             const value = token.trim();
             await api(legacy ? '/auth/maimemo/token' : '/account/maimemo/token', {body: value ? {token: value} : {}});
-            window.location.assign(next);
+            resetGlobalJob();
+            clearClientCaches();
+            if (onRefresh) {
+                await onRefresh();
+                navigate(next);
+            } else {
+                window.location.assign(next);
+            }
         } catch (error) {
             setError(message(error));
             setBusy(false);
@@ -161,14 +178,16 @@ function ResetPasswordForm({session, initialEmail, initialToken, next}: {
     </form>;
 }
 
-export function Login({session, next}: { session: Session; next: string }) {
-    const params = new URLSearchParams(window.location.search);
+export function Login({session, next, onRefresh}: { session: Session; next: string; onRefresh?: () => Promise<void> }) {
+    const {search} = useLocation();
+    const params = new URLSearchParams(search);
     const presetResetToken = params.get('reset_token')?.trim() ?? '';
     const presetEmail = params.get('email')?.trim() ?? '';
     const [registering, setRegistering] = useState(false);
     const canUpgrade = Boolean(session.mode && !session.email);
     const intent = registering ? canUpgrade ? 'upgrade' : 'register' : 'login';
     const resetOnly = Boolean(session.email && presetResetToken);
+    const authMessage = authError(search);
 
     return <div className="login-layout">
         <div className="login-intro">
@@ -194,6 +213,7 @@ export function Login({session, next}: { session: Session; next: string }) {
                 {intent === 'upgrade' && <p>绑定新邮箱后，当前账号的学习历史会随邮箱账号保留。</p>}
                 <EmailForm key={intent} intent={intent} canKeepHistory={session.can_keep_history}
                            registrationMode={session.registration_mode}
+                           onRefresh={onRefresh}
                            next={intent === 'login' ? next : '/account'}/>
                 <details open={Boolean(presetResetToken)}>
                     <summary>使用管理员重置口令修改密码</summary>
@@ -203,7 +223,7 @@ export function Login({session, next}: { session: Session; next: string }) {
                     <summary>找回旧账号的学习历史</summary>
                     <div className="form-stack inset">
                         <p className="muted small">用原来的登录方式进入，再到「绑定邮箱」保留旧记录。请在注册新账号前完成这一步。</p>
-                        <TokenForm legacy next="/account"/>
+                        <TokenForm legacy next="/account" onRefresh={onRefresh}/>
                         {session.auth_mode === 'oidc' && <a className="button subtle" href="/api/auth/maimemo/start">
                             用墨墨授权进入旧账号
                         </a>}
@@ -211,12 +231,57 @@ export function Login({session, next}: { session: Session; next: string }) {
                 </details>}
                 {session.mode && <a className="text-button" href={next}>继续学习</a>}
             </>}
-            {authError() && <p className="error" role="alert">{authError()}</p>}
+            {authMessage && <p className="error" role="alert">{authMessage}</p>}
         </section>
     </div>;
 }
 
+function ChangePasswordForm({email, onRefresh}: { email: string; onRefresh?: () => Promise<void> }) {
+    const [busy, setBusy] = useState(false);
+    const [notice, setNotice] = useState('');
+    const [error, setError] = useState('');
+
+    async function submit(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const fields = new FormData(form);
+        setNotice('');
+        setError('');
+        setBusy(true);
+        try {
+            await api('/account/password', {
+                body: {
+                    current_password: fields.get('current_password'),
+                    new_password: fields.get('new_password'),
+                }
+            });
+            form.reset();
+            await onRefresh?.();
+            setNotice('密码已更新，其他设备的登录会话已退出。');
+        } catch (err) {
+            setError(message(err));
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    return <form className="form-stack inset" onSubmit={submit}>
+        <input type="email" name="username" value={email} autoComplete="username" readOnly hidden aria-hidden="true"/>
+        <label>当前密码<input name="current_password" type="password" autoComplete="current-password"
+                              maxLength={128} required/></label>
+        <label>新密码<input name="new_password" type="password" autoComplete="new-password"
+                            minLength={12} maxLength={128} required placeholder="至少 12 个字符"/></label>
+        <button className="button subtle" type="submit" disabled={busy}>
+            {busy ? '正在更新…' : '更新密码并退出其他设备'}
+        </button>
+        {notice && <p className="notice" role="status">{notice}</p>}
+        {error && <p className="error" role="alert">{error}</p>}
+    </form>;
+}
+
 export function Account({session, onRefresh}: { session: Session; onRefresh?: () => Promise<void> }) {
+    const {search} = useLocation();
+    const authMessage = authError(search);
     const maimemoConnected = session.mode === 'token' || session.mode === 'oidc';
     const isFixture = session.mode === 'fixture';
     const [pending, setPending] = useState(false);
@@ -235,10 +300,13 @@ export function Account({session, onRefresh}: { session: Session; onRefresh?: ()
         try {
             if (action === 'history') {
                 await api('/account/history/clear', {body: {confirmed: true}});
+                resetGlobalJob();
                 clearLearningStorage(session);
+                clearClientCaches();
                 setResult('学习数据已清空。');
             } else {
                 await api('/account/disconnect', {body: {service: action}});
+                clearClientCaches();
                 await onRefresh?.();
                 setResult(isFixture ? '已退出模拟墨墨词表。' : '墨墨背单词已解绑。');
             }
@@ -256,11 +324,16 @@ export function Account({session, onRefresh}: { session: Session; onRefresh?: ()
                 <h2>邮箱账号</h2>
                 <p className="account-email">{session.email}</p>
                 <p className="muted small">学习历史归这个账号，更换墨墨 Token 后仍可查看。</p>
+                <details>
+                    <summary>修改登录密码</summary>
+                    <ChangePasswordForm email={session.email} onRefresh={onRefresh}/>
+                </details>
                 <h2>墨墨连接</h2>
                 <p className="muted small">{maimemoConnected ? '已连接墨墨。可在此验证并更换 Token。'
                     : isFixture ? '当前正在使用模拟墨墨词表。可连接真实 Token，或在下方退出模拟状态。'
                         : '连接后可同步墨墨的今日词汇。'}</p>
                 <TokenForm legacy={false} connected={maimemoConnected} envToken={session.env_token}
+                           onRefresh={onRefresh}
                            next="/study/today"/>
                 <a className="button subtle" href={session.token_page} target="_blank" rel="noreferrer">打开墨墨官方
                     Token 页面 <Icon name="open" size={14}/></a>
@@ -287,10 +360,10 @@ export function Account({session, onRefresh}: { session: Session; onRefresh?: ()
             </> : <>
                 <h2>绑定邮箱</h2>
                 <p>为当前账号注册邮箱和密码，保留现有学习历史。</p>
-                <EmailForm intent="upgrade" registrationMode={session.registration_mode} next="/account"/>
+                <EmailForm intent="upgrade" registrationMode={session.registration_mode} onRefresh={onRefresh} next="/account"/>
                 <a href="/login">登录已有邮箱账号</a>
             </>}
-            {authError() && <p className="error" role="alert">{authError()}</p>}
+            {authMessage && <p className="error" role="alert">{authMessage}</p>}
         </section>
     </>;
 }

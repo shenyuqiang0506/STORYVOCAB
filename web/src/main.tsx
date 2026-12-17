@@ -1,33 +1,41 @@
-import {useEffect, useMemo, useState, type ReactNode} from 'react';
-import {BrandMark} from './Icons';
+import {Suspense, useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
 import {normalizeWord} from '../../shared/cloze.mjs';
 import {Account, Login} from './Account';
-import {Admin} from './Admin';
 import {
     api,
+    bindSession,
+    clearClientCaches,
+    sessionSignal,
     formatTime,
     initialSession,
     masteryLabels,
     masteryLevels,
     message,
+    prefetchInitialData,
     type History,
     type MasteryLevel,
     type Reviews,
     type Session
 } from './api';
-import {Dictionary} from './Dictionary';
+import {BrandMark} from './Icons';
+import {ChunkBoundary, lazyWithRetry} from './lazy';
 import {Practice} from './Practice';
-import {markStoryHandled, sessionOwner} from './storage';
+import {navigate, useLocation} from './router';
+import {sessionOwner} from './storage';
 import {Study} from './Study';
-import {UpdateButton} from './Updates';
 import './styles.css';
+import {UpdateButton} from './Updates';
+import {
+    dismissReadyJobStory, handleJobStory, onJobPage, openReadyJobStory, resetGlobalJob, storyListChanged, useGlobalJob
+} from './useGenerationJob';
 
-const path = window.location.pathname;
-const query = new URLSearchParams(window.location.search);
+const Admin = lazyWithRetry(() => import('./Admin').then(mod => ({default: mod.Admin})));
+const Dictionary = lazyWithRetry(() => import('./Dictionary').then(mod => ({default: mod.Dictionary})));
+
 const modeNames = {email: '邮箱账号', fixture: '模拟墨墨', token: '已连接墨墨', oidc: '已连接墨墨'};
 
-function Shell({session, children}: { session: Session | null; children: ReactNode }) {
+function Shell({path, session, children}: { path: string; session: Session | null; children: ReactNode }) {
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
     const announcement = session?.announcement ?? null;
@@ -53,6 +61,8 @@ function Shell({session, children}: { session: Session | null; children: ReactNo
         setBusy(true);
         try {
             await api('/auth/logout', {body: {}});
+            resetGlobalJob();
+            clearClientCaches();
             window.location.assign('/');
         } catch (error) {
             setError(message(error));
@@ -60,13 +70,22 @@ function Shell({session, children}: { session: Session | null; children: ReactNo
         }
     }
 
+    const isStudy = path === '/' || path === '/study/today';
+    const job = useGlobalJob();
+    const owner = session ? sessionOwner(session) : '';
+    const offPage = job.owner === owner && !onJobPage(job.studyHref);
+    const showOffPageRunning = offPage && Boolean(job.id);
+    const showOffPageReady = offPage && Boolean(job.readyStoryId);
+    const showOffPageError = offPage && Boolean(job.error);
+
     return <>
         <header className="topbar">
             <div className="topbar-inner">
                 <a className="brand" href={mode ? '/study/today' : '/'}><BrandMark/><span>词境 <small>STORYVOCAB</small></span></a>
-                {mode && <nav aria-label="主导航"><a href="/study/today"
-                                                     aria-current={path === '/study/today' ? 'page' : undefined}>今日选词</a><a
-                    href="/history" aria-current={path === '/history' ? 'page' : undefined}>练习历史</a></nav>}
+                {mode && <nav aria-label="主导航">
+                    <a href="/study/today" aria-current={isStudy ? 'page' : undefined}>今日选词</a>
+                    <a href="/history" aria-current={path === '/history' ? 'page' : undefined}>练习历史</a>
+                </nav>}
                 {mode && <div className="account">
                     <a href="/account" aria-current={path === '/account' ? 'page' : undefined}>
                         {session.email ? '账号' : '绑定邮箱'}
@@ -90,6 +109,27 @@ function Shell({session, children}: { session: Session | null; children: ReactNo
                 </button>
             </div>
         </div>}
+        {showOffPageRunning && <div className="site-banner" role="status" aria-label="后台生成进度">
+            <div className="site-banner-inner">
+                <span>后台生成短文中 · {job.progress || '正在准备…'}</span>
+                <a href={job.studyHref || '/study/today'}>查看进度</a>
+            </div>
+        </div>}
+        {showOffPageReady && <div className="site-banner" role="status" aria-label="短文生成完成">
+            <div className="site-banner-inner">
+                <span>新短文已生成并保存到练习历史。</span>
+                <div className="button-row">
+                    <button type="button" className="text-button" onClick={openReadyJobStory}>立即打开</button>
+                    <button type="button" className="text-button" onClick={dismissReadyJobStory}>稍后</button>
+                </div>
+            </div>
+        </div>}
+        {showOffPageError && <div className="site-banner" role="alert" aria-label="后台生成提示">
+            <div className="site-banner-inner">
+                <span>短文生成未完成：{job.error}</span>
+                <button type="button" className="text-button" onClick={dismissReadyJobStory}>关闭</button>
+            </div>
+        </div>}
         <main className="wrap">{error && <p className="error" role="alert">{error}</p>}{children}</main>
         <footer className="footer">
             <span>词境 · STORYVOCAB</span>
@@ -99,8 +139,8 @@ function Shell({session, children}: { session: Session | null; children: ReactNo
     </>;
 }
 
-function MockLogin() {
-    const state = query.get('state');
+function MockLogin({search}: { search: string }) {
+    const state = new URLSearchParams(search).get('state');
     const callback = `/api/auth/maimemo/callback?state=${encodeURIComponent(state ?? '')}`;
     return <section className="surface login-card centered">
         <p className="eyebrow">SAMPLE AUTHORIZATION</p><h1>模拟墨墨授权</h1>
@@ -110,18 +150,28 @@ function MockLogin() {
     </section>;
 }
 
-function HistoryPage({session}: { session: Session }) {
-    const page = Math.max(1, Number(query.get('page')) || 1);
+function HistoryPage({session, search}: { session: Session; search: string }) {
+    const page = useMemo(() => Math.max(1, Number(new URLSearchParams(search).get('page')) || 1), [search]);
     const [history, setHistory] = useState<History | null>(null);
     const [reviews, setReviews] = useState<Reviews | null>(null);
     const [activeTier, setActiveTier] = useState<MasteryLevel | null>(null);
     const [lookup, setLookup] = useState<string | null>(null);
     const [error, setError] = useState('');
     const [deleting, setDeleting] = useState<string | null>(null);
+    const active = useRef(false);
+    useEffect(() => {
+        active.current = true;
+        return () => { active.current = false; };
+    }, []);
+    const jobVersion = useGlobalJob().version;
     const owner = sessionOwner(session);
+
     useEffect(() => {
         const controller = new AbortController();
-        void api<History>(`/generations?page=${page}`, {signal: controller.signal}).then(setHistory).catch(error => {
+        setError('');
+        void api<History>(`/generations?page=${page}`, {signal: controller.signal}).then(data => {
+            if (!controller.signal.aborted) setHistory(data);
+        }).catch(error => {
             if (!controller.signal.aborted) setError(message(error));
         });
         void api<Reviews>('/reviews', {signal: controller.signal}).then(data => {
@@ -129,12 +179,15 @@ function HistoryPage({session}: { session: Session }) {
         }).catch(() => {
         });
         return () => controller.abort();
-    }, [page]);
+    }, [page, jobVersion]);
 
     const masteryByKey = useMemo(() => new Map(
         (reviews?.mastery ?? []).map(item => [item.key, item])
     ), [reviews]);
-    const tierWords = activeTier ? (reviews?.mastery ?? []).filter(item => item.level === activeTier) : [];
+    const tierWords = useMemo(
+        () => activeTier ? (reviews?.mastery ?? []).filter(item => item.level === activeTier) : [],
+        [reviews, activeTier]
+    );
 
     async function deleteStory(id: string, title: string) {
         if (!window.confirm(`永久删除「${title}」及其练习成绩？`)) return;
@@ -142,11 +195,14 @@ function HistoryPage({session}: { session: Session }) {
         setDeleting(id);
         try {
             await api(`/generations/${id}/delete`, {body: {}});
-            markStoryHandled(owner, id);
+            handleJobStory(owner, id);
+            storyListChanged();
+            if (!active.current) return;
+            setDeleting(null);
             if (history?.items.length === 1 && page > 1 && !history.has_more) {
-                window.location.assign(`/history?page=${page - 1}`);
+                navigate(`/history?page=${page - 1}`, {replace: true});
             } else {
-                window.location.reload();
+                setHistory(prev => prev ? {...prev, items: prev.items.filter(item => item.id !== id)} : prev);
             }
         } catch (error) {
             setError(message(error));
@@ -157,40 +213,42 @@ function HistoryPage({session}: { session: Session }) {
     return <>
         <header className="page-header"><p className="eyebrow">YOUR STORIES</p><h1>练习历史</h1>
             <p>重开已保存的短文，或点击任意已练单词查看一词多境与掌握度。</p></header>
-        {reviews && reviews.mastery_counts.total > 0 && <section className="surface mastery-panel" aria-label="个人词库掌握度">
-            <div className="section-head mastery-head">
-                <div>
-                    <h2 className="mastery-title">个人词库掌握度 · 共 {reviews.mastery_counts.total} 词</h2>
-                    <p className="muted small">点击下方档位筛选单词，点击单词查看历史原句与多语境词义</p>
+        {reviews && reviews.mastery_counts.total > 0 &&
+            <section className="surface mastery-panel" aria-label="个人词库掌握度">
+                <div className="section-head mastery-head">
+                    <div>
+                        <h2 className="mastery-title">个人词库掌握度 · 共 {reviews.mastery_counts.total} 词</h2>
+                        <p className="muted small">点击下方档位筛选单词，点击单词查看历史原句与多语境词义</p>
+                    </div>
                 </div>
-            </div>
-            <div className="mastery-tiers" role="group" aria-label="掌握度梯队">
-                {masteryLevels.map(level => {
-                    const open = activeTier === level;
-                    return <button key={level} type="button"
-                                   className="mastery-tier-btn"
-                                   data-level={level}
-                                   aria-pressed={open}
-                                   onClick={() => setActiveTier(open ? null : level)}>
+                <div className="mastery-tiers" role="group" aria-label="掌握度梯队">
+                    {masteryLevels.map(level => {
+                        const open = activeTier === level;
+                        return <button key={level} type="button"
+                                       className="mastery-tier-btn"
+                                       data-level={level}
+                                       aria-pressed={open}
+                                       onClick={() => setActiveTier(open ? null : level)}>
                         <span className="mastery-tier-label">
                             <i className="mastery-dot" data-level={level} aria-hidden="true"/>
                             <span>{masteryLabels[level]}</span>
                         </span>
-                        <strong className="mastery-tier-count">{reviews.mastery_counts[level]}<small>词</small></strong>
-                    </button>;
-                })}
-            </div>
-            {activeTier && <div className="mastery-drawer">
-                {tierWords.length > 0 ? <div className="word-tray">
-                    {tierWords.map(item => <button key={item.key} type="button" className="word-chip"
-                                                   onClick={() => setLookup(item.word)}>
-                        <i className="mastery-dot" data-level={item.level} aria-hidden="true"/>
-                        <span lang="en">{item.word}</span>
-                        <small className="muted">{Math.round(item.accuracy * 100)}%</small>
-                    </button>)}
-                </div> : <p className="muted small">该档位当前暂无单词。</p>}
-            </div>}
-        </section>}
+                            <strong
+                                className="mastery-tier-count">{reviews.mastery_counts[level]}<small>词</small></strong>
+                        </button>;
+                    })}
+                </div>
+                {activeTier && <div className="mastery-drawer">
+                    {tierWords.length > 0 ? <div className="word-tray">
+                        {tierWords.map(item => <button key={item.key} type="button" className="word-chip"
+                                                       onClick={() => setLookup(item.word)}>
+                            <i className="mastery-dot" data-level={item.level} aria-hidden="true"/>
+                            <span lang="en">{item.word}</span>
+                            <small className="muted">{Math.round(item.accuracy * 100)}%</small>
+                        </button>)}
+                    </div> : <p className="muted small">该档位当前暂无单词。</p>}
+                </div>}
+            </section>}
         <section className="surface" aria-label="历史短文">
             {error && <p className="error" role="alert">{error}</p>}
             {!error && !history?.items.length &&
@@ -203,7 +261,8 @@ function HistoryPage({session}: { session: Session }) {
                         </a>
                         <div className="history-meta-actions">
                             <span className="muted small">{formatTime(item.created_at)}</span>
-                            <button className="text-button history-delete" type="button" aria-label={`删除 ${item.title}`}
+                            <button className="text-button history-delete" type="button"
+                                    aria-label={`删除 ${item.title}`}
                                     disabled={deleting !== null} onClick={() => void deleteStory(item.id, item.title)}>
                                 {deleting === item.id ? '删除中…' : '删除'}
                             </button>
@@ -226,47 +285,131 @@ function HistoryPage({session}: { session: Session }) {
                 <a className="button subtle" href={`/history?page=${page - 1}`}>上一页</a>}
                 {history?.has_more && <a className="button subtle" href={`/history?page=${page + 1}`}>下一页</a>}</div>
         </section>
-        {lookup && <Dictionary key={lookup} word={lookup} close={() => setLookup(null)}/>}
+        {lookup && <ChunkBoundary key={lookup} onDismiss={() => setLookup(null)}>
+            <Suspense fallback={null}>
+                <Dictionary key={lookup} word={lookup} close={() => setLookup(null)}/>
+            </Suspense>
+        </ChunkBoundary>}
     </>;
 }
 
 function App() {
+    const {pathname: path, search} = useLocation();
+    const query = useMemo(() => new URLSearchParams(search), [search]);
     const [session, setSession] = useState<Session | null>(null);
     const [error, setError] = useState('');
 
     async function refreshSession() {
-        setSession(await api<Session>('/auth/session'));
+        const next = await api<Session>('/auth/session');
+        bindSession(next);
+        setSession(next);
     }
 
     useEffect(() => {
         const controller = new AbortController();
-        void initialSession<Session>('/auth/session', controller.signal).then(setSession).catch(error => {
+        void initialSession<Session>('/auth/session', controller.signal).then(initial => {
+            if (controller.signal.aborted) return;
+            bindSession(initial);
+            if (initial.mode) prefetchInitialData(window.location.pathname, window.location.search);
+            setSession(initial);
+        }).catch(error => {
             if (!controller.signal.aborted) setError(message(error));
         });
         return () => controller.abort();
     }, []);
 
-    if (!session) return <Shell session={null}><p className={error ? 'error' : 'empty'}
-                                                  role={error ? 'alert' : 'status'}>{error || '正在连接词境服务…'}
+    useEffect(() => {
+        if (!session) return;
+        let controller: AbortController | undefined;
+        function reload() {
+            resetGlobalJob();
+            clearClientCaches();
+            window.location.reload();
+        }
+        function verify() {
+            if (document.hidden) return;
+            controller?.abort();
+            controller = new AbortController();
+            const {signal} = controller;
+            void api<Session>('/auth/session', {signal}).then(next => {
+                if (!signal.aborted && (next.session_tag !== session?.session_tag ||
+                    next.email !== session?.email || next.mode !== session?.mode)) reload();
+            }).catch(() => {
+                // A transient network failure cannot authorize a stale write.
+            });
+        }
+        function onStorage(event: StorageEvent) {
+            if (event.key === sessionSignal) verify();
+        }
+        function onShow(event: PageTransitionEvent) {
+            if (event.persisted) verify();
+        }
+        window.addEventListener('focus', verify);
+        window.addEventListener('pageshow', onShow);
+        window.addEventListener('storage', onStorage);
+        window.addEventListener(sessionSignal, reload);
+        document.addEventListener('visibilitychange', verify);
+        if (path === '/account') verify();
+        return () => {
+            controller?.abort();
+            window.removeEventListener('focus', verify);
+            window.removeEventListener('pageshow', onShow);
+            window.removeEventListener('storage', onStorage);
+            window.removeEventListener(sessionSignal, reload);
+            document.removeEventListener('visibilitychange', verify);
+        };
+    }, [session, path]);
+
+    const story = path.match(/^\/stories\/([0-9a-f]{24})$/);
+    const hasResetToken = Boolean(query.get('reset_token')?.trim());
+    const isLoginView = !session?.mode || hasResetToken || (path === '/login' && !session?.email);
+    const isAccountView = !isLoginView && (path === '/account' || path === '/login' || (path === '/' && query.has('auth')));
+
+    useEffect(() => {
+        if (!session || isLoginView) {
+            document.title = '词境 · StoryVocab';
+        } else if (path === '/login/mock' && session.email) {
+            document.title = '模拟墨墨授权 · 词境';
+        } else if (isAccountView) {
+            document.title = '账号设置 · 词境';
+        } else if (path === '/history') {
+            document.title = '练习历史 · 词境';
+        } else if (path === '/' || path === '/study/today') {
+            document.title = query.get('review') ? '错词复练 · 词境' : '今日选词 · 词境';
+        } else if (!story) {
+            document.title = '词境 · StoryVocab';
+        }
+    }, [session, path, query, isLoginView, isAccountView, story]);
+
+    if (!session) return <Shell path={path} session={null}><p className={error ? 'error' : 'empty'}
+                                                              role={error ? 'alert' : 'status'}>{error || '正在连接词境服务…'}
         {error && <> <button type="button" className="text-button" onClick={() => window.location.reload()}>刷新页面</button></>}
     </p>
     </Shell>;
-    if (path === '/login/mock' && session.email) return <Shell session={session}><MockLogin/></Shell>;
-    const story = path.match(/^\/stories\/([0-9a-f]{24})$/);
-    const hasResetToken = Boolean(query.get('reset_token')?.trim());
-    const next = path === '/history' || path === '/account' || story ? `${path}${window.location.search}` : '/study/today';
-    if (!session.mode || hasResetToken || (path === '/login' && !session.email)) {
-        return <Shell session={session}><Login session={session} next={next}/></Shell>;
+    if (path === '/login/mock' && session.email) return <Shell path={path} session={session}><MockLogin search={search}/></Shell>;
+    const next = path === '/history' || path === '/account' || story ? `${path}${search}` : '/study/today';
+    if (isLoginView) {
+        return <Shell path={path} session={session}>
+            <Login session={session} next={next} onRefresh={refreshSession}/>
+        </Shell>;
     }
-    if (path === '/account' || path === '/login' || (path === '/' && query.has('auth'))) {
-        return <Shell session={session}><Account session={session} onRefresh={refreshSession}/></Shell>;
+    if (isAccountView) {
+        return <Shell path={path} session={session}><Account session={session} onRefresh={refreshSession}/></Shell>;
     }
-    return <Shell session={session}>
+    return <Shell path={path} session={session}>
         {path === '/' || path === '/study/today' ? <Study session={session}/> : path === '/history' ?
-            <HistoryPage session={session}/> : story ?
-                <Practice id={story[1]} session={session}/> :
+            <HistoryPage key={search} session={session} search={search}/> : story ?
+                <Practice key={story[1]} id={story[1]} session={session}/> :
                 <p className="empty">找不到这个页面。<a href="/study/today">返回今日选词</a></p>}
     </Shell>;
 }
 
-createRoot(document.getElementById('root')!).render(path === '/admin' ? <Admin/> : <App/>);
+createRoot(document.getElementById('root')!).render(
+    window.location.pathname === '/admin' ? (
+        <ChunkBoundary>
+            <Suspense fallback={<main className="wrap"><p className="empty" role="status">正在加载管理后台…</p></main>}>
+                <Admin/>
+            </Suspense>
+        </ChunkBoundary>
+    ) : <App/>
+);
