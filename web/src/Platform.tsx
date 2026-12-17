@@ -8,7 +8,10 @@ import {ChunkBoundary, lazyWithRetry} from './lazy';
 import {useLocation} from './router';
 import type {sections} from './navigation';
 import {sessionOwner} from './storage';
-import {StudyGoal} from './StudyGoal';
+import {currentGoal, StudyGoal, type GoalUpdate} from './StudyGoal';
+import {goalList, listProgress, lists, recommendWords, type ListId} from '../../shared/study-plan.mjs';
+import {ExamTags, ListPicker, ListStatus, useExamWords} from './ExamWords';
+import type {Snapshot} from './api';
 import {UpdateNotice} from './Updates';
 import {useGlobalJob, useResumeTodayJob} from './useGenerationJob';
 import {useTodaySnapshot} from './useTodaySnapshot';
@@ -84,8 +87,30 @@ function MasterySummary({reviews}: {reviews: Reviews}) {
     </section>;
 }
 
-function Revision() {
-    const {value, status} = useResource<Reviews>('/reviews');
+function ExamProgress({id, reviews, snapshot}: {id: ListId; reviews: Reviews; snapshot: Snapshot | null}) {
+    const index = useExamWords();
+    if (!index) return <section className="desk-panel"><ListStatus/></section>;
+    const list = lists.find(item => item.id === id)!;
+    const {practiced, mastered, total} = listProgress(index, id, reviews.mastery);
+    const recommended = recommendWords(index, id, snapshot?.items ?? [], reviews.mastery,
+        new Set(snapshot?.recent_words), new Set(), false);
+    return <section className="desk-panel exam-progress">
+        <div className="desk-head">
+            <h2>{list.label}词汇</h2>
+            <a href={'/study/today?start=exam&list=' + id}>去选词 <Icon name="arrow" size={16}/></a>
+        </div>
+        <p className="exam-counts">已练 <strong>{practiced}</strong> / {total.toLocaleString('zh-CN')} 词 · 稳定掌握 <strong>{mastered}</strong> 词</p>
+        <progress value={practiced} max={total} aria-label={list.label + '词表练习进度'}/>
+        <div className="exam-recommendation">
+            {recommended.length ? <>
+                <p className="muted small">今天建议复习</p>
+                <div className="due-preview">{recommended.slice(0, 4).map(word => <span lang="en" key={word}>{word}</span>)}</div>
+            </> : <p className="muted small">没有匹配的难词，可以从词表随机抽 10 词练习。</p>}
+        </div>
+    </section>;
+}
+
+function Revision({value, status}: ReturnType<typeof useResource<Reviews>>) {
     return <aside className="revision">
         <section className="desk-panel">
             <div className="desk-head">
@@ -108,9 +133,13 @@ function Revision() {
     </aside>;
 }
 
-function Today({session, today}: {session: Session; today: string}) {
+function Today({session, today, onGoalSave}: {
+    session: Session; today: string; onGoalSave: (update: GoalUpdate) => void
+}) {
     const {version} = useGlobalJob();
     const owner = sessionOwner(session);
+    const reviews = useResource<Reviews>('/reviews');
+    const list = goalList(currentGoal(session)?.exam);
     useResumeTodayJob(owner, today);
     const connected = session.mode !== 'email';
     const {snapshot, loading, syncing, studyError, refresh} = useTodaySnapshot(connected, version);
@@ -121,7 +150,7 @@ function Today({session, today}: {session: Session; today: string}) {
         <header className="today-cover">
             <div className="today-date">
                 <time dateTime={today}><Icon name="calendar" size={16}/>{dayLabel.format(new Date(today))}</time>
-                <StudyGoal owner={owner} today={today}/>
+                <StudyGoal session={session} today={today} onSave={onGoalSave}/>
             </div>
             <h1>今日学习</h1>
             <div className="today-summary">
@@ -140,11 +169,14 @@ function Today({session, today}: {session: Session; today: string}) {
             </div>
         </header>
         <UpdateNotice/>
-        <div className="desk-columns"><RecentStories/><Revision/></div>
+        {list && reviews.value && <ExamProgress id={list.id} reviews={reviews.value} snapshot={snapshot}/>}
+        <div className="desk-columns"><RecentStories/><Revision {...reviews}/></div>
     </>;
 }
 
 function Vocabulary() {
+    const index = useExamWords();
+    const [list, setList] = useState<ListId | ''>('');
     const {value, status} = useResource<Reviews>('/reviews');
     const [word, setWord] = useState('');
     const [query, setQuery] = useState('');
@@ -152,7 +184,7 @@ function Vocabulary() {
     const level = masteryLevels.includes(tier) ? tier : null;
     const search = query.trim().toLowerCase();
     const items = value?.mastery.filter(item => (!level || item.level === level) &&
-        item.word.toLowerCase().includes(search));
+        (!list || index?.byWord.get(item.key)?.includes(list)) && item.word.toLowerCase().includes(search));
     return <section className="desk-panel">
         <div className="desk-head"><h2>已练词汇</h2><a href="/study/today">选词练习 <Icon name="arrow" size={16}/></a></div>
         {status}
@@ -164,9 +196,11 @@ function Vocabulary() {
                 <input type="search" aria-label="搜索已练词汇" placeholder="搜索已练词汇" value={query}
                        onChange={e => setQuery(e.target.value)}/>
             </div>
+            {index ? <div className="vocab-lists"><ListPicker all value={list} onChange={setList}/>
+                <small>{items?.length ?? 0} 词</small></div> : <ListStatus/>}
             <div className="word-tray">{items?.length ? items.map(item => <button className="word-chip"
                 key={item.key} onClick={() => setWord(item.word)}>
-                <i className="mastery-dot" data-level={item.level}/>{item.word}
+                <i className="mastery-dot" data-level={item.level}/>{item.word}<ExamTags word={item.word}/>
             </button>) : <p className="muted">{value.mastery_counts.total ?
                 '没有匹配的单词。' : '完成第一次挖空练习后，就可以在这里查看单词和历史原句。'}</p>}</div>
         </>}
@@ -206,12 +240,15 @@ function useBeijingDay() {
     return today;
 }
 
-export function Platform({section, session}: {section: typeof sections[number]; session: Session}) {
+export function Platform({section, session, onGoalSave}: {
+    section: typeof sections[number]; session: Session; onGoalSave: (update: GoalUpdate) => void
+}) {
     const today = useBeijingDay();
     const {path, title, icon} = section;
-    const exam = path === '/exams' && session.generation.mode === 'compatible';
+    const preferred = goalList(currentGoal(session)?.exam);
+    const canGenerate = session.generation.mode === 'compatible';
     return <div className="study-desk">
-        {path === '/' ? <Today key={today} session={session} today={today}/> : <>
+        {path === '/' ? <Today key={today} session={session} today={today} onGoalSave={onGoalSave}/> : <>
             <header className="desk-intro"><Icon name={icon} size={30}/><h1>{title}</h1></header>
             {path === '/vocabulary' ? <Vocabulary/> : path === '/report' ? <Report/> : <>
                 <section className="desk-panel module-intro">
@@ -221,10 +258,13 @@ export function Platform({section, session}: {section: typeof sections[number]; 
                         <a className="button primary" href="/study/today?start=import">导入文章 <Icon name="arrow"/></a>
                         <small>外刊文章库与个性化推荐尚未开放。</small>
                     </> : path === '/exams' ? <>
-                        <h2>{exam ? '考研英语阅读' : '练习阅读词汇'}</h2>
-                        <p>{exam ? '选择目标词，生成一篇考研风格的阅读短文。' : '导入一段阅读材料，选择目标词做挖空练习。'}</p>
-                        <a className="button primary" href={exam ? '/study/today?start=exam' : '/study/today?start=import'}>
-                            {exam ? '选择考研阅读词汇' : '导入阅读材料'} <Icon name="arrow"/></a>
+                        <h2>分级阅读练习</h2>
+                        <p>{canGenerate ? '选择词汇，按考试风格生成阅读短文。' : '从备考词表选词，导入自己的阅读材料练习。'}</p>
+                        <div className="exam-links">{lists.map(list =>
+                            <a key={list.id} href={'/study/today?start=exam&list=' + list.id}>
+                                <strong>{list.style}{preferred?.id === list.id && <small>我的目标</small>}</strong>
+                                <span>{canGenerate ? list.length + ' 词左右' : '选择词汇'} <Icon name="arrow" size={16}/></span>
+                            </a>)}</div>
                         <small>真题答题与限时考试尚未开放。</small>
                     </> : <>
                         <h2>逐句翻译练习</h2>

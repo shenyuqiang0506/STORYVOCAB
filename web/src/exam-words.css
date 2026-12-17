@@ -1,0 +1,102 @@
+.exam-tags, .list-picker, .vocab-lists, .exam-links a, .exam-links strong, .exam-links span {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .4rem;
+}
+.exam-tags {display: inline-flex; gap: .23rem; max-width: 100%}
+.exam-tags span, .exam-links small {
+    font: 550 .71rem/1.4 -apple-system, 'PingFang SC', sans-serif;
+    border-radius: 5px;
+    padding: .15rem .34rem;
+    white-space: nowrap;
+    background: #e1ecdf;
+    color: #23523f;
+}
+.exam-tags [data-exam=cet6] {background: #e2ecf1; color: #315368}
+.exam-tags [data-exam=ky] {background: #f7ead2; color: #794921}
+.study-desk .word-chip:has(.exam-tags) {flex-wrap: wrap; border-radius: 10px; background: var(--paper)}
+.vocab-lists {margin-bottom: 1.1rem; gap: 1rem; color: var(--muted)}
+.interest-picker {
+    border: 0;
+    margin: 0;
+    min-width: 0;
+    padding: .46rem 0 0;
+}
+.interest-picker .button-row {display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .42rem}
+.interest-picker .button-row button {padding-inline: .15rem}
+.interest-picker legend {padding: 0; font-size: .89rem; font-weight: 600}
+.interest-picker button, .list-picker button {
+    padding: .35rem .7rem;
+    min-height: 36px;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    color: var(--green);
+    font-size: .88rem;
+    font-weight: 550;
+}
+.interest-picker button[aria-pressed=true], .list-picker button[aria-pressed=true] {
+    color: var(--paper);
+    background: var(--green);
+    border-color: var(--green);
+}
+.interest-picker button:not(:disabled):hover, .list-picker button:hover {border-color: var(--green)}
+.exam-pick {
+    background: #eff4e9;
+    border: 1px solid #dce6d6;
+    border-radius: 12px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: .72rem;
+    padding: .95rem;
+    scroll-margin-top: 1rem;
+    overflow-wrap: anywhere;
+}
+.exam-pick .button {padding: .46rem .75rem; font-size: .89rem}
+.exam-pick .due-preview span {background: var(--paper)}
+.exam-progress {display: grid; gap: .72rem; font-size: .91rem}
+.exam-progress .desk-head {margin-bottom: .13rem}
+.exam-progress progress {
+    display: block;
+    width: 100%;
+    height: .55rem;
+    background: var(--tint);
+    border: none;
+    border-radius: 5px;
+    appearance: none;
+    overflow: hidden;
+}
+.exam-progress progress::-webkit-progress-bar {background: var(--tint)}
+.exam-progress progress::-webkit-progress-value {background: var(--green)}
+.exam-progress progress::-moz-progress-bar {background: var(--green)}
+.exam-links {display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap: .8rem}
+.exam-links a {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 1.2rem;
+    gap: .85rem;
+    background: var(--paper);
+    border: 1px solid #d7ddce;
+    border-radius: 12px;
+}
+.exam-links a:hover {border-color: var(--green)}
+.exam-links span {justify-content: space-between; font-size: .9rem; color: var(--muted)}
+@media (min-width: 851px) {
+    .study-desk > .exam-progress {
+        grid-template-columns: minmax(15rem, .95fr) minmax(0, 1.5fr);
+        align-items: center;
+        gap: .5rem 2.5rem;
+    }
+    .exam-progress .desk-head {grid-column: 1; grid-row: 1}
+    .exam-progress .exam-counts {grid-column: 1; grid-row: 2}
+    .exam-progress progress {grid-column: 1; grid-row: 3}
+    .exam-progress .exam-recommendation {grid-column: 2; grid-row: 1 / 4; padding-left: 2rem; border-left: 1px solid var(--line)}
+}
+.exam-recommendation {display: grid; gap: .45rem; min-width: 0}
+
+@media (max-width: 540px) {
+    .exam-pick {padding: .8rem}
+    .list-picker {gap: .32rem}
+    .list-picker button {padding: .32rem .55rem; font-size: .83rem}
+}

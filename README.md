@@ -18,7 +18,9 @@ docker compose up -d --build --wait
 真实墨墨 Token 已通过本机联调。配置好 `.env` 中的 `TOKEN_ENCRYPTION_KEY` 后，可在「账号」页提交从墨墨官方获取的
 Token，读取真实的今日词汇。真实 OIDC 登录和模型生成的配置及验收状态见 [开发文档](development.md)。
 
-在「AI 生成」的「风格」中选「考研英语阅读」，可生成带逐段中译和目标词释义的阅读文章。使用 DeepSeek 官方 API 时，可开启「深度思考」切换至 `deepseek-v4-pro`。两个选项可以搭配使用。[DeepSeek 思考模式](https://api-docs.deepseek.com/guides/thinking_mode/)
+在「今日学习」设置考试目标、日期和阅读兴趣。保存后可在其他设备登录同一账号查看，旧版设备上的目标需要重新保存一次。选择四级、六级或考研后，首页会展示已练词数和复习建议。选词页可以按考试筛选墨墨反馈，也可以从 [ECDICT 参考词表](api/dictionary/README.md) 随机抽 10 词，无需连接墨墨。
+
+在「AI 生成」的「风格」中选择四级、六级或考研英语阅读，可生成带逐段中译和目标词释义的阅读文章。使用 DeepSeek 官方 API 时，可开启「深度思考」切换至 `deepseek-v4-pro`。两个选项可以搭配使用。[DeepSeek 思考模式](https://api-docs.deepseek.com/guides/thinking_mode/)
 
 ## 管理后台
 

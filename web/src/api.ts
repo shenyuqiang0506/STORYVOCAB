@@ -1,6 +1,9 @@
+import type {Goal} from '../../shared/study-plan.mjs';
 import type {Score, Story} from '../../shared/cloze.mjs';
 
 export type Session = {
+    study_goal?: Goal | null;
+    goal_version?: number;
     session_tag: string | null;
     mode: 'email' | 'fixture' | 'token' | 'oidc' | null;
     email: string | null;

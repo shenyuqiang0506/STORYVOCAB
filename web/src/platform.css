@@ -105,9 +105,9 @@
 .today-summary span {display: inline-block; margin-left: .9rem}
 .today-summary b {color: #173c30; font-size: 1.16em}
 .today-summary a {font-weight: 700}
-.today-cover .button-row {margin-top: 1.45rem; gap: .7rem}
-.today-cover .button {padding-inline: 1.2rem}
-.today-cover .subtle {border-color: #b6c7b5; background: #fffdf7cc}
+.today-cover > .button-row {margin-top: 1.45rem; gap: .7rem}
+.today-cover > .button-row .button {padding-inline: 1.2rem}
+.today-cover > .button-row .subtle {border-color: #b6c7b5; background: #fffdf7cc}
 .desk-columns {
     display: grid;
     grid-template-columns: minmax(0, 1.6fr) minmax(21rem, 1fr);
@@ -207,8 +207,8 @@
     .today-summary span {margin-left: .65rem}
     .today-date {gap: .4rem .7rem; font-size: .81rem}
     .goal-trigger {padding: .28rem .4rem; font-size: .75rem}
-    .today-cover .button-row {margin-top: 1rem; align-items: start; flex-direction: column; gap: .38rem}
-    .today-cover .button {font-size: .85rem; min-height: 40px; padding: .46rem .8rem}
+    .today-cover > .button-row {margin-top: 1rem; align-items: start; flex-direction: column; gap: .38rem}
+    .today-cover > .button-row .button {font-size: .85rem; min-height: 40px; padding: .46rem .8rem}
     .desk-panel {padding: 1rem}
     .revision {grid-template-columns: minmax(0,1fr)}
     .desk-columns {grid-template-columns: minmax(0,1fr)}

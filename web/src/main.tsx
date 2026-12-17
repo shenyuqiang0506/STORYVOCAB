@@ -20,6 +20,7 @@ import {
 } from './api';
 import {BrandMark, Icon} from './Icons';
 import {sectionFor, sections} from './navigation';
+import {ExamWordsProvider} from './ExamWords';
 import {Platform} from './Platform';
 import {ChunkBoundary, lazyWithRetry} from './lazy';
 import {Practice} from './Practice';
@@ -366,6 +367,11 @@ function App() {
             void api<Session>('/auth/session', {signal}).then(next => {
                 if (!signal.aborted && (next.session_tag !== session?.session_tag ||
                     next.email !== session?.email || next.mode !== session?.mode)) reload();
+                else if (!signal.aborted && (next.goal_version ?? 0) > (session?.goal_version ?? 0)) {
+                    setSession(prev => prev && prev.session_tag === next.session_tag &&
+                        (next.goal_version ?? 0) > (prev.goal_version ?? 0)
+                        ? {...prev, study_goal: next.study_goal, goal_version: next.goal_version} : prev);
+                }
             }).catch(() => {
                 // A transient network failure cannot authorize a stale write.
             });
@@ -434,11 +440,15 @@ function App() {
         return <Shell path={path} session={session}><Account session={session} onRefresh={refreshSession}/></Shell>;
     }
     return <Shell path={path} session={session}>
+        <ExamWordsProvider>
         {selection ? <Study session={session}/> : section ?
-            <Platform key={section.path + ':' + sessionOwner(session)} section={section} session={session}/> : path === '/history' ?
+            <Platform key={section.path + ':' + sessionOwner(session)} section={section} session={session}
+                onGoalSave={update => setSession(prev => prev && prev.session_tag === session.session_tag &&
+                    update.goal_version >= (prev.goal_version ?? 0) ? {...prev, ...update} : prev)}/> : path === '/history' ?
             <HistoryPage key={search} session={session} search={search}/> : story ?
                 <Practice key={story[1]} id={story[1]} session={session}/> :
                 <p className="empty">找不到这个页面。<a href="/">返回今日学习</a></p>}
+        </ExamWordsProvider>
     </Shell>;
 }
 

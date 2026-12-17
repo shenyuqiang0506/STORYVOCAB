@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState, type MouseEvent} from 'react';
+import {ExamTags} from './ExamWords';
 import {Icon} from './Icons';
 import {fetchDictionary, formatTime, getCachedDictionary, masteryLabels, message, type DictionaryPayload} from './api';
 import {useLocation} from './router';
@@ -56,6 +57,7 @@ export function Dictionary({word, context, close}: { word: string; context?: str
         <div className="section-head">
             <div className="dictionary-title-group">
                 <h2 id="dictionary-word" lang="en">{word}</h2>
+                <ExamTags word={payload?.entry?.word ?? word}/>
                 {mastery && <span className="mastery-badge" data-level={mastery.level}>
                     <i className="mastery-dot" aria-hidden="true"/>
                     {masteryLabels[mastery.level]}
