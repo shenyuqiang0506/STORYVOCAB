@@ -7,8 +7,9 @@ import test from 'node:test';
 import {promisify} from 'node:util';
 import { closeSpelling, inferVocabularyForms, missingWords, scoreAnswers, segmentText } from '../shared/cloze.mjs';
 import { clientIp, normalizeIp } from '../api/client-ip.mjs';
+import { registerEmailAuth } from '../api/email-auth.mjs';
 import { HttpError, isServerFault } from '../api/errors.mjs';
-import { findMasteryForWord, reviewSchedule, userReviews } from '../api/reviews.mjs';
+import { findMasteryForWord, invalidateUserReviews, reviewSchedule, userReviews } from '../api/reviews.mjs';
 import { extractStorySentencesForWord, importStory, generateStory, generationAvailability, ownStory, translateReadingParagraph, wordContexts } from '../api/stories.mjs';
 import { configureMaimemo, readToday } from '../api/maimemo.mjs';
 import { studyDate } from '../api/study.mjs';
@@ -463,6 +464,27 @@ test('userReviews avoids generations lookup when practice_sessions store words a
   ], [{_id: 'g1', input_words: ['art', 'recall']}]), 'alice');
   assert.deepEqual(legacy.due, ['recall']);
   assert.equal(generationQueries, 1);
+
+  let sessionQueries = 0;
+  let liveRows = [{checked_at: yesterday, words: ['art'], answer_items: [{group_id: 1, correct: false}]}];
+  const cachedDb = {
+    collection(name) {
+      assert.equal(name, 'practice_sessions');
+      sessionQueries++;
+      return {find: () => ({sort: () => ({toArray: async () => liveRows})})};
+    }
+  };
+  assert.deepEqual((await userReviews(cachedDb, 'alice')).due, ['art']);
+  assert.deepEqual((await userReviews(cachedDb, 'alice')).due, ['art']);
+  assert.equal(sessionQueries, 1);
+
+  liveRows = [{checked_at: yesterday, words: ['recall'], answer_items: [{group_id: 1, correct: false}]}];
+  assert.deepEqual((await userReviews(cachedDb, 'alice')).due, ['art']);
+  assert.equal(sessionQueries, 1);
+
+  invalidateUserReviews(cachedDb, 'alice');
+  assert.deepEqual((await userReviews(cachedDb, 'alice')).due, ['recall']);
+  assert.equal(sessionQueries, 2);
 });
 
 test('four-tier word mastery upgrades across the 1-3-7 review ladder and downgrades on new mistakes', async () => {
@@ -551,4 +573,115 @@ test('local distractor picker and multi-context aggregation operate with zero mo
   assert.equal(contexts.items.length, 2);
   assert.equal(contexts.items[0].zh, '领导人应对了这场危机。');
   assert.deepEqual(contexts.items[0].segments.find(s => s.hit), {text: 'addressed', hit: true});
+});
+
+test('self-service password change verifies scrypt hash, rotates session, and clears old sessions and reset tokens', async () => {
+  const routes = new Map();
+  const app = {post: (path, handler) => routes.set(path, handler)};
+  const usersMap = new Map();
+  let sessionsClearedFor = null;
+  let resetTokensClearedFor = null;
+  let activeSession = null;
+  const setSessionCalls = [];
+
+  const db = {
+    collection(name) {
+      if (name === 'users') {
+        return {
+          async insertOne(doc) { usersMap.set(doc._id, {...doc}); },
+          async findOne(query) {
+            for (const doc of usersMap.values()) {
+              if ((query._id === undefined || doc._id === query._id) &&
+                  (query.email === undefined || doc.email === query.email)) {
+                return {...doc};
+              }
+            }
+            return null;
+          },
+          async updateOne(query, update) {
+            const doc = usersMap.get(query._id);
+            if (!doc) return {matchedCount: 0, modifiedCount: 0};
+            Object.assign(doc, update.$set);
+            return {matchedCount: 1, modifiedCount: 1};
+          }
+        };
+      }
+      if (name === 'email_auth_rates') {
+        return {
+          async findOneAndUpdate() { return {count: 1}; }
+        };
+      }
+      if (name === 'site_settings') {
+        return {async findOne() { return null; }};
+      }
+      if (name === 'sessions') {
+        return {async deleteMany(q) { sessionsClearedFor = q.user_id; }};
+      }
+      if (name === 'password_reset_tokens') {
+        return {async deleteMany(q) { resetTokensClearedFor = q.user_id; }};
+      }
+      throw new Error(`unexpected collection ${name}`);
+    }
+  };
+
+  registerEmailAuth(app, db, new URL('https://vocab.example.test'), {
+    current: async () => activeSession,
+    legacyHistory: async () => null,
+    setSession: async (_req, _res, userId, mode) => {
+      setSessionCalls.push({userId, mode});
+      activeSession = {user_id: userId, email: 'learner@example.test', mode};
+    },
+    newAccountId: () => 'email:u1',
+  });
+
+  const invoke = async (path, body) => {
+    let statusCode = 200;
+    let payload = null;
+    const req = {body, ip: '198.51.100.8', get: () => undefined};
+    const res = {
+      status(code) { statusCode = code; return res; },
+      json(data) { payload = data; return res; },
+    };
+    await routes.get(path)(req, res);
+    return {statusCode, payload};
+  };
+
+  const oldPassword = 'initial-password-123';
+  const newPassword = 'updated-password-456';
+
+  await assert.rejects(invoke('/api/account/password', {
+    current_password: oldPassword, new_password: newPassword
+  }), err => err instanceof HttpError && err.status === 401 && err.code === 'email_required');
+
+  const reg = await invoke('/api/auth/email/register', {email: 'Learner@Example.test', password: oldPassword});
+  assert.equal(reg.statusCode, 201);
+
+  await assert.rejects(invoke('/api/account/password', {
+    current_password: 'wrong-password-123', new_password: newPassword
+  }), err => err instanceof HttpError && err.status === 401 && err.code === 'invalid_current_password');
+
+  await assert.rejects(invoke('/api/account/password', {
+    current_password: oldPassword, new_password: 'short'
+  }), err => err instanceof HttpError && err.status === 400);
+
+  await assert.rejects(invoke('/api/account/password', {
+    current_password: oldPassword, new_password: oldPassword
+  }), err => err instanceof HttpError && err.status === 400);
+
+  const changed = await invoke('/api/account/password', {
+    current_password: oldPassword, new_password: newPassword
+  });
+  assert.deepEqual(changed.payload, {ok: true});
+  assert.equal(sessionsClearedFor, 'email:u1');
+  assert.equal(resetTokensClearedFor, 'email:u1');
+  assert.equal(setSessionCalls.length, 2);
+
+  await assert.rejects(invoke('/api/auth/email/login', {
+    email: 'learner@example.test', password: oldPassword
+  }), err => err instanceof HttpError && err.status === 401 && err.code === 'email_credentials');
+
+  const relogin = await invoke('/api/auth/email/login', {
+    email: 'learner@example.test', password: newPassword
+  });
+  assert.deepEqual(relogin.payload, {ok: true});
 });

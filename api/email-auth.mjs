@@ -82,7 +82,7 @@ export function registerEmailAuth(app, db, origin, {current, legacyHistory, setS
     app.post('/api/auth/email/login', async (req, res) => {
         const {email, password} = credentials(req.body, false);
         await limit(req, email, 'login');
-        const user = await users.findOne({email}, {projection: {password_hash: 1, password_salt: 1, disabled_at: 1}});
+        const user = await users.findOne({email}, {projection: {password_hash: 1, password_salt: 1, disabled_at: 1, credential_version: 1}});
         const key = await deriveKey(password, user ? Buffer.from(user.password_salt, 'hex') : dummySalt, 32, scryptOptions);
         const expected = user ? Buffer.from(user.password_hash, 'hex') : dummyKey;
         if (!timingSafeEqual(key, expected) || !user) {
@@ -91,9 +91,34 @@ export function registerEmailAuth(app, db, origin, {current, legacyHistory, setS
         if (user.disabled_at) {
             throw new HttpError(403, 'account_disabled', '该账号已被停用，请联系站点管理员。');
         }
-        await setSession(req, res, user._id, 'email');
+        await setSession(req, res, user._id, 'email', user.credential_version ?? 0);
         res.json({ok: true});
     });
+
+    async function replacePassword(req, res, user, password) {
+        const salt = randomBytes(16);
+        const key = await deriveKey(password, salt, 32, scryptOptions);
+        // Only one change based on the same verified password can win.
+        const result = await users.updateOne({
+            _id: user._id, password_hash: user.password_hash, disabled_at: null
+        }, {
+            $set: {password_salt: salt.toString('hex'), password_hash: key.toString('hex'), last_active_at: new Date()},
+            $inc: {credential_version: 1}
+        });
+        if (!result.matchedCount) {
+            throw new HttpError(409, 'credentials_changed', '账号信息已变更，请重新登录。');
+        }
+        const version = (user.credential_version ?? 0) + 1;
+        const older = {user_id: user._id, $or: [
+            {credential_version: {$exists: false}}, {credential_version: {$lt: version}}
+        ]};
+        await Promise.all([
+            db.collection('sessions').deleteMany(older),
+            db.collection('password_reset_tokens').deleteMany(older)
+        ]);
+        await setSession(req, res, user._id, 'email', version);
+        res.json({ok: true});
+    }
 
     app.post('/api/auth/email/reset-password', async (req, res) => {
         const {email, password} = credentials({email: req.body?.email, password: req.body?.new_password}, true);
@@ -115,17 +140,46 @@ export function registerEmailAuth(app, db, origin, {current, legacyHistory, setS
         if (user.disabled_at) {
             throw new HttpError(403, 'account_disabled', '该账号已被停用，请联系站点管理员。');
         }
-        const salt = randomBytes(16);
-        const key = await deriveKey(password, salt, 32, scryptOptions);
-        await users.updateOne({_id: user._id}, {
-            $set: {
-                password_salt: salt.toString('hex'),
-                password_hash: key.toString('hex'),
-                last_active_at: new Date(),
-            }
+        if ((consumed.credential_version ?? 0) !== (user.credential_version ?? 0)) {
+            throw new HttpError(401, 'invalid_reset_token', '重置口令已失效。');
+        }
+        await replacePassword(req, res, user, password);
+    });
+
+    app.post('/api/account/password', async (req, res) => {
+        const session = await current(req);
+        if (!session?.email) throw new HttpError(401, 'email_required', '请先登录邮箱账号。');
+        const currentPassword = req.body?.current_password;
+        if (typeof currentPassword !== 'string' || currentPassword.length < 1 || currentPassword.length > 128) {
+            throw badInput('请输入当前密码。');
+        }
+        const newPassword = req.body?.new_password;
+        if (typeof newPassword !== 'string' || newPassword.length < 12 || newPassword.length > 128) {
+            throw badInput('新密码须为 12–128 个字符。');
+        }
+        await limit(req, session.email, 'change_password');
+        const user = await users.findOne({_id: session.user_id, email: session.email}, {
+            projection: {password_hash: 1, password_salt: 1, disabled_at: 1, credential_version: 1}
         });
-        await db.collection('sessions').deleteMany({user_id: user._id});
-        await setSession(req, res, user._id, 'email');
-        res.json({ok: true});
+        const key = await deriveKey(
+            currentPassword,
+            user ? Buffer.from(user.password_salt, 'hex') : dummySalt,
+            32,
+            scryptOptions
+        );
+        const expected = user ? Buffer.from(user.password_hash, 'hex') : dummyKey;
+        if (!timingSafeEqual(key, expected) || !user) {
+            throw new HttpError(401, 'invalid_current_password', '当前密码不正确。');
+        }
+        if (user.disabled_at) {
+            throw new HttpError(403, 'account_disabled', '该账号已被停用，请联系站点管理员。');
+        }
+        if (newPassword === currentPassword) {
+            throw badInput('新密码不能与当前密码相同。');
+        }
+        if ((session.credential_version ?? 0) !== (user.credential_version ?? 0)) {
+            throw new HttpError(409, 'credentials_changed', '账号信息已变更，请重新登录。');
+        }
+        await replacePassword(req, res, user, newPassword);
     });
 }

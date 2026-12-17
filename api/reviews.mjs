@@ -108,10 +108,24 @@ export async function reviewSchedule(attempts, now = new Date()) {
     };
 }
 
+const masteryIndexCache = new WeakMap();
+const reviewsCacheByDb = new WeakMap();
+const REVIEWS_CACHE_TTL_MS = 5 * 60_000;
+const REVIEWS_CACHE_MAX_USERS = 500;
+
+function masteryIndex(reviews) {
+    let byKey = masteryIndexCache.get(reviews);
+    if (!byKey) {
+        byKey = new Map(reviews.mastery.map(item => [item.key, item]));
+        masteryIndexCache.set(reviews, byKey);
+    }
+    return byKey;
+}
+
 export function findMasteryForWord(reviews, rawWord) {
     if (!reviews?.mastery?.length || typeof rawWord !== 'string') return null;
     const key = normalizeWord(rawWord);
-    const byKey = new Map(reviews.mastery.map(item => [item.key, item]));
+    const byKey = masteryIndex(reviews);
     if (byKey.has(key)) return byKey.get(key);
     for (const candidate of lemmaCandidates(key)) {
         if (byKey.has(candidate)) return byKey.get(candidate);
@@ -119,7 +133,15 @@ export function findMasteryForWord(reviews, rawWord) {
     return null;
 }
 
-export async function userReviews(db, userId) {
+export function invalidateUserReviews(db, userId) {
+    if (!db || typeof db !== 'object') return;
+    const store = reviewsCacheByDb.get(db);
+    if (!store) return;
+    if (userId === undefined) store.clear();
+    else store.delete(String(userId));
+}
+
+async function computeUserReviews(db, userId) {
     const rows = await db.collection('practice_sessions').find({user_id: userId}, {
         projection: {
             _id: 1,
@@ -163,4 +185,30 @@ export async function userReviews(db, userId) {
         }
     }
     return reviewSchedule(attempts);
+}
+
+export async function userReviews(db, userId) {
+    if (!db || typeof db !== 'object' || !userId) return computeUserReviews(db, userId);
+    let store = reviewsCacheByDb.get(db);
+    if (!store) {
+        store = new Map();
+        reviewsCacheByDb.set(db, store);
+    }
+    const key = String(userId);
+    const today = studyDate();
+    const now = Date.now();
+    const hit = store.get(key);
+    if (hit && hit.day === today && now < hit.expires) {
+        return hit.promise;
+    }
+    const promise = computeUserReviews(db, userId).catch(error => {
+        if (store.get(key)?.promise === promise) store.delete(key);
+        throw error;
+    });
+    if (!store.has(key) && store.size >= REVIEWS_CACHE_MAX_USERS) {
+        const oldest = store.keys().next().value;
+        if (oldest !== undefined) store.delete(oldest);
+    }
+    store.set(key, {day: today, expires: now + REVIEWS_CACHE_TTL_MS, promise});
+    return promise;
 }

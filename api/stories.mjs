@@ -16,7 +16,7 @@ import {pickDistractors} from './dictionary.mjs';
 import {HttpError, badInput, isServerFault, text} from './errors.mjs';
 import {hash} from './maimemo.mjs';
 import {withQuota} from './quotas.mjs';
-import {userReviews} from './reviews.mjs';
+import {invalidateUserReviews, userReviews} from './reviews.mjs';
 import {addUsage, checkGeneration, requestModel} from './model-request.mjs';
 import {keepHistoryWrite} from './account-data.mjs';
 
@@ -656,6 +656,7 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
         if (saved.answer_hash !== answer_hash) {
             throw new HttpError(409, 'attempt_conflict', '该闪练编号已用于另一组答案。');
         }
+        invalidateUserReviews(db, user_id);
         const reviews = await userReviews(db, user_id);
         res.json({
             attempt_id,
@@ -834,6 +835,7 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
         const {user_id} = req.session;
         await stories.deleteOne({_id: generation_id, user_id});
         await attempts.deleteMany({generation_id, user_id});
+        invalidateUserReviews(db, user_id);
         res.json({ok: true});
     });
 
@@ -893,6 +895,7 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
         }
         await keepHistoryWrite(db, user_id, history_version, 'practice_sessions', _id);
         if (saved.answer_hash !== answer_hash) throw new HttpError(409, 'attempt_conflict', '该练习编号已用于另一组答案。');
+        invalidateUserReviews(db, user_id);
         res.json({...score, attempt_id, checked_at: saved.checked_at});
     });
 }

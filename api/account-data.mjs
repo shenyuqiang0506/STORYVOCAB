@@ -1,5 +1,6 @@
 import {abortUserGenerations} from './active-tasks.mjs';
 import {HttpError, badInput} from './errors.mjs';
+import {invalidateUserReviews} from './reviews.mjs';
 
 const historyCollections = ['generations', 'practice_sessions', 'study_snapshots'];
 
@@ -42,6 +43,7 @@ export function registerAccountData(app, db, authorize) {
             {history_version: {$exists: false}}, {history_version: {$lt: user.history_version}}
         ]};
         await Promise.all(historyCollections.map(name => db.collection(name).deleteMany(oldHistory)));
+        invalidateUserReviews(db, userId);
         res.json({ok: true});
     });
 }

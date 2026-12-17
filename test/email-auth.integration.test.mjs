@@ -17,10 +17,14 @@ const password = 'integration-password';
 function browser(initial = {}) {
     const cookies = new Map(Object.entries(initial).map(([name, value]) => [name, `${name}=${value}`]));
     return {
-        async request(path, {body, status = 200} = {}) {
+        async request(path, {body, status = 200, tag} = {}) {
+            if (tag === undefined && path.startsWith('/account/')) {
+                tag = (await this.request('/auth/session')).session_tag;
+            }
             const response = await fetch(`${origin}/api${path}`, {
                 method: body === undefined ? 'GET' : 'POST',
-                headers: {'Content-Type': 'application/json', Cookie: [...cookies.values()].join('; ')},
+                headers: {'Content-Type': 'application/json', ...(tag ? {'X-StoryVocab-Session': tag} : {}),
+                    Cookie: [...cookies.values()].join('; ')},
                 body: body === undefined ? undefined : JSON.stringify(body),
                 signal: AbortSignal.timeout(5000)
             });
@@ -29,7 +33,8 @@ function browser(initial = {}) {
                 cookies.set(pair.slice(0, pair.indexOf('=')), pair);
             }
             const result = await response.json();
-            assert.equal(response.status, status, `${path}: ${result.code ?? 'unexpected status'}`);
+            const expected = Array.isArray(status) ? status : [status];
+            assert.ok(expected.includes(response.status), `${path}: ${response.status} ${result.code ?? ''}`);
             return result;
         }
     };
@@ -145,6 +150,13 @@ test('email accounts keep legacy history and isolate it after replacing a Maimem
     await other.request('/auth/email/register', {status: 409, body: {email, password}});
     await other.request('/auth/email/register', {status: 201, body: {email: 'other@example.test', password}});
     assert.equal((await other.request('/auth/session')).mode, 'email');
+    const otherTag = (await other.request('/auth/session')).session_tag;
+    assert.ok(otherTag);
+    for (const tag of [otherTag, null]) {
+        const denied = await current.request('/account/history/clear', {body: {confirmed: true}, tag, status: 409});
+        assert.equal(denied.code, 'session_changed');
+    }
+    assert.equal((await current.request('/generations')).items[0].id, story.id);
     assert.deepEqual((await other.request('/generations')).items, []);
     assert.deepEqual((await other.request('/study/today')).recent_words, []);
     await other.request(practice, {status: 404});
@@ -266,4 +278,51 @@ test('email accounts keep legacy history and isolate it after replacing a Maimem
     assert.equal((await previous.request('/auth/session')).can_keep_history, false);
     await returning.request('/auth/email/login', {body: {email: 'previous-guest@example.test', password}});
     assert.equal((await returning.request('/generations')).items[0].title, 'Saved story');
+
+    const secondDevice = browser();
+    await secondDevice.request('/auth/email/login', {body: {email: 'previous-guest@example.test', password}});
+    assert.equal((await secondDevice.request('/auth/session')).email, 'previous-guest@example.test');
+
+    const updatedPassword = 'changed-password-67890';
+    await returning.request('/account/password', {status: 401, body: {
+        current_password: 'wrong-password-00000', new_password: updatedPassword
+    }});
+    await returning.request('/account/password', {status: 400, body: {
+        current_password: password, new_password: 'short'
+    }});
+    await returning.request('/account/password', {status: 400, body: {
+        current_password: password, new_password: password
+    }});
+    await returning.request('/account/password', {body: {
+        current_password: password, new_password: updatedPassword
+    }});
+
+    assert.equal((await returning.request('/auth/session')).email, 'previous-guest@example.test');
+    assert.equal((await secondDevice.request('/auth/session')).mode, null);
+    await secondDevice.request('/auth/email/login', {status: 401, body: {
+        email: 'previous-guest@example.test', password
+    }});
+    await secondDevice.request('/auth/email/login', {body: {
+        email: 'previous-guest@example.test', password: updatedPassword
+    }});
+    assert.equal((await secondDevice.request('/generations')).items[0].title, 'Saved story');
+
+    const devices = [returning, secondDevice];
+    const tags = await Promise.all(devices.map(async device => (await device.request('/auth/session')).session_tag));
+    const results = await Promise.all(devices.map((device, index) => device.request('/account/password', {
+        tag: tags[index], status: [200, 401, 409],
+        body: {current_password: updatedPassword, new_password: 'concurrent-change-' + index}
+    })));
+    assert.equal(results.filter(result => result.ok).length, 1);
+    const winner = results.findIndex(result => result.ok);
+    assert.equal((await devices[winner].request('/auth/session')).mode, 'email');
+    assert.equal((await devices[1 - winner].request('/auth/session')).mode, null);
+    const account = await db.collection('users').findOne({email: 'previous-guest@example.test'});
+    assert.equal(account.credential_version, 2);
+    // Simulate an old login finishing its session insert after the cleanup.
+    const late = randomBytes(32).toString('base64url');
+    await db.collection('sessions').insertOne({_id: hash(late), mode: 'email', user_id: account._id,
+        credential_version: 1, expires_at: new Date(Date.now() + 60_000)});
+    await browser({sv_email_test_session: late}).request('/generations', {status: 401});
+    await browser().request('/auth/email/login', {body: {email: account.email, password: 'concurrent-change-' + winner}});
 });

@@ -77,16 +77,28 @@ export function registerAuth(app, db, origin) {
     const localToken = origin.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(origin.hostname)
         ? process.env.MAIMEMO_TOKEN || undefined : undefined;
 
+    // This is a public fingerprint, never a bearer credential. A second tab may
+    // have replaced the cookie since the first tab rendered its account page.
+    const sessionTag = id => hash('client-session:' + id);
+    function checkSessionTag(req, id) {
+        const expected = req.get('X-StoryVocab-Session');
+        if ((expected !== undefined || req.path.toLowerCase().startsWith('/api/account/')) && expected !== sessionTag(id)) {
+            throw new HttpError(409, 'session_changed', '登录状态已变更，请刷新页面后重试。');
+        }
+    }
+
     async function current(req) {
         const value = cookie(req, sessionCookie);
         if (!value) return null;
         const session = await sessions.findOne({_id: hash(value), expires_at: {$gt: new Date()}});
         if (!session) return null;
+        checkSessionTag(req, session._id);
         const user = await users.findOne({_id: session.user_id}, {projection: {
             email: 1, maimemo_mode: 1, history_version: 1, maimemo_revision: 1, disabled_at: 1,
-            last_active_at: 1, last_active_ip: 1,
+            last_active_at: 1, last_active_ip: 1, credential_version: 1,
         }});
-        if (!validSessionModes(user).includes(session.mode)) return null;
+        if (!validSessionModes(user).includes(session.mode) ||
+            (session.credential_version ?? 0) !== (user.credential_version ?? 0)) return null;
         const ip = clientIp(req, origin);
         const now = new Date();
         // Keep reads such as generation polling from writing on every request.
@@ -123,20 +135,28 @@ export function registerAuth(app, db, origin) {
         return user ? {user_id, mode: user_id.startsWith('fixture:') ? 'fixture' : null} : null;
     }
 
-    async function setSession(req, res, userId, mode) {
+    async function setSession(req, res, userId, mode, version = 0) {
         const previous = cookie(req, sessionCookie);
         const sessionId = secret();
         const now = new Date();
         await users.updateOne({_id: userId}, {
             $set: {last_active_at: now, last_active_ip: clientIp(req, origin)},
             $setOnInsert: {created_at: now, settings: {}}
-        }, {upsert: true});
+        }, {upsert: mode !== 'email'});
         await sessions.insertOne({
             _id: hash(sessionId),
             user_id: userId,
+            credential_version: version,
             mode,
             expires_at: new Date(Date.now() + sessionAge)
         });
+        if (mode === 'email') {
+            const user = await users.findOne({_id: userId}, {projection: {credential_version: 1, disabled_at: 1}});
+            if (!user || user.disabled_at || (user.credential_version ?? 0) !== version) {
+                await sessions.deleteOne({_id: hash(sessionId)});
+                throw new HttpError(409, 'credentials_changed', '账号信息已变更，请重新登录。');
+            }
+        }
         if (previous) await sessions.deleteOne({_id: hash(previous)});
         res.cookie(sessionCookie, sessionId, {...options, maxAge: sessionAge});
     }
@@ -154,6 +174,7 @@ export function registerAuth(app, db, origin) {
         const [session, site] = await Promise.all([current(req), getSiteSettings(db)]);
         res.json({
             mode: session?.mode ?? null,
+            session_tag: session ? sessionTag(session._id) : null,
             email: session?.email ?? null,
             can_keep_history: !session && Boolean(await legacyHistory(req)),
             auth_mode: oidcEnabled() ? 'oidc' : 'fixture',
@@ -291,6 +312,7 @@ export function registerAuth(app, db, origin) {
 
     app.post('/api/auth/logout', async (req, res) => {
         const session = cookie(req, sessionCookie);
+        if (session) checkSessionTag(req, hash(session));
         if (session) await sessions.deleteOne({_id: hash(session)});
         res.clearCookie(sessionCookie, options);
         res.json({ok: true});

@@ -89,10 +89,10 @@ test('OIDC binds the grant to the email account, keeps the old token on scope fa
     const origin = new URL(`http://127.0.0.1:${server.address().port}`);
     registerAuth(app, db, origin);
     const cookies = new Map();
-    async function request(path, body) {
+    async function request(path, body, headers = {}) {
         const response = await originalFetch(new URL(path, origin), {
             redirect: 'manual', method: body ? 'POST' : 'GET',
-            headers: {Cookie: [...cookies.values()].join('; '), 'Content-Type': 'application/json'},
+            headers: {...headers, Cookie: [...cookies.values()].join('; '), 'Content-Type': 'application/json'},
             body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(4000)
         });
         for (const header of response.headers.getSetCookie()) {
@@ -103,7 +103,9 @@ test('OIDC binds the grant to the email account, keeps the old token on scope fa
     }
     const email = 'oidc-test@example.test';
     assert.equal((await request('/api/auth/email/register', {email, password: 'local-test-password'})).status, 201);
-    assert.equal((await request('/api/account/maimemo/token', {token: 'previous-test-token'})).status, 200);
+    const session = await (await request('/api/auth/session')).json();
+    assert.equal((await request('/api/account/maimemo/token', {token: 'previous-test-token'},
+        {'X-StoryVocab-Session': session.session_tag})).status, 200);
     const owner = await db.collection('users').findOne({email});
     async function begin() {
         const response = await request('/api/auth/maimemo/start');

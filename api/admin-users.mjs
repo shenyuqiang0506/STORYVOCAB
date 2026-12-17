@@ -283,6 +283,7 @@ export function registerAdminUsers(app, db, origin, requireAdmin) {
             _id: hash(`reset:${token}`),
             user_id: uid,
             email: user.email,
+            credential_version: user.credential_version ?? 0,
             created_at: now,
             expires_at: expiresAt,
         });

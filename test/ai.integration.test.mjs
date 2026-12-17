@@ -12,6 +12,7 @@ import {
     resetUserDailyQuota, withQuota
 } from '../api/quotas.mjs';
 import {registerStories} from '../api/stories.mjs';
+import {invalidateUserReviews} from '../api/reviews.mjs';
 import {studyDate} from '../api/study.mjs';
 
 const uri = process.env.TEST_MONGODB_URI;
@@ -145,11 +146,17 @@ test('review queue uses actual graded attempts and excludes other accounts and d
     const {db, get, post} = await setup(t, () => assert.fail('unexpected model request'));
     const {id} = await post('stories/import', {en_paragraphs: ['Art helps me recall.'], vocabulary: valid.vocabulary}, 201);
     const path = 'generations/' + id;
+    assert.equal((await get('reviews')).pending, 0);
     const attempt = {attempt_id: randomUUID(), answers: {2: 'recall'}};
     await post(path + '/practice', attempt, 200);
     await post(path + '/practice', attempt, 200);
-    assert.deepEqual((await get('reviews')).due, []);
+    const graded = await get('reviews');
+    assert.equal(graded.pending, 1);
+    assert.deepEqual(graded.due, []);
+    assert.equal(graded.mastery.find(item => item.key === 'art').wrong_count, 1);
     await db.collection('practice_sessions').updateOne({}, {$set: {checked_at: new Date(Date.now() - 86_400_000)}});
+    // Backdating bypasses the normal write path and its cache invalidation.
+    invalidateUserReviews(db, 'alice');
     assert.deepEqual((await get('reviews')).due, ['art']);
     assert.equal((await get('reviews', 'bob')).pending, 0);
     await post(path + '/delete', {}, 200);
