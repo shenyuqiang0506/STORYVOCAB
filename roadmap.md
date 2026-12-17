@@ -184,10 +184,12 @@
 
 ### 4. 管理后台与账号运维增强
 
-- [ ] **AI 费用折算、周/月活统计与同 IP 多账号提醒** · `api/admin.mjs`、`api/admin-settings.mjs`、`api/admin-users.mjs`、`web/src/Admin.tsx`
+2026-12-17 已在本地验收。发布时需同步更新 API、Web、Compose 与定时任务使用的备份脚本。模型允许列表、计价方式及重置命令见 [开发文档](development.md#后台配置与账号运维)。
+
+- [x] **AI 费用折算、周/月活统计与同 IP 多账号提醒** · `api/admin.mjs`、`api/admin-settings.mjs`、`api/admin-users.mjs`、`web/src/Admin.tsx`
   - **实现方案**：后台支持为各模型配置每百万输入/输出 Token 参考单价，结合 `daily_quotas` 已有分项用量自动折算每日/近 7 天/累计费用，并汇总近期 AI 请求耗时与失败原因计数；概览页补充 7d（WAU）/ 30d（MAU）去重活跃数；用户页聚合 `last_active_ip` 计数 `> 1` 的共享 IP 提醒卡片（仅辅助排查异常刷号，不自动误封校园网共享出口）。
-  - **验收**：配置单价后费用折算准确；同 IP 多账号提醒支持一键带入 IP 筛选查看明细。
-- [ ] **安全的模型名切换、备份状态查看、用户反馈与账号自助改密** · `api/admin-settings.mjs`、`api/admin-system.mjs`、`api/email-auth.mjs`、`web/src/Admin.tsx`、`web/src/Account.tsx`
+  - **验收**　费用按模型和北京时间分日汇总，同 IP 提醒支持一键筛选。DeepSeek 官方接口自动区分高峰、空闲和缓存命中，展示命中率与节省金额，支持手动调价及恢复内置价。旧记录缺失明细时标注估算。节假日表覆盖 2026 和 2027 年，维护方式见 [分时费用估算](development.md#deepseek-分时费用估算)。
+- [x] **安全的模型名切换、备份状态查看、用户反馈与账号自助改密** · `api/admin-settings.mjs`、`api/admin-system.mjs`、`api/email-auth.mjs`、`web/src/Admin.tsx`、`web/src/Account.tsx`
   - **实现方案**：
     - **安全模型名切换**：后台仅允许动态切换同提供商下的普通模型名/思考模型名/备用模型名，**严禁在网页后台开放修改 `AI_BASE_URL` 或读写 `AI_API_KEY`**（防止单因素会话泄露引发 SSRF 或密钥外泄）。
     - **备份状态与用户反馈**：「系统与安全」页只读展示备份目录下的最新备份时间与文件大小；练习页提供轻量「报错 / 反馈」（如译文有误、词义不准）供后台汇总查看。
@@ -392,7 +394,7 @@ db.users.updateMany({}, {
 ### 4.1 数据看板增强（基于现有集合）
 
 1. **Token 消耗与成本监控**
-   - 直接聚合 `generations.usage`（`prompt_tokens`、`completion_tokens`、`total_tokens`），展示今日、近 7 天及累计 Token 消耗总量。
+   - 合并 `daily_quotas` 分模型日统计和未入账的历史 `generations.usage`（`prompt_tokens`、`completion_tokens`、`total_tokens`），展示今日、近 7 天及累计 Token 消耗总量。
    - 按模型拆分总消耗与单篇平均消耗，标注缺少 `usage` 字段的历史记录数量。
 
 2. **近 7 / 30 天活跃与使用趋势**
@@ -420,7 +422,7 @@ db.users.updateMany({}, {
 
 ### 4.3 站点动态配置与运营开关
 
-新增 `site_settings` 集合（单文档动态配置），服务端优先读取数据库配置、缺失时回退 `.env` 环境变量默认值，无需重启容器即可生效：
+使用 `site_settings` 集合（常规配置和模型配置分文档存储），服务端优先读取数据库配置、缺失时回退 `.env` 环境变量默认值，无需重启容器即可生效：
 
 1. **注册策略与邀请码管理**
    - 后台一键切换注册模式：**开放注册 / 仅邀请码注册 / 关闭注册**。

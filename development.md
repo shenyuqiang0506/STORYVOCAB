@@ -210,7 +210,7 @@ docker compose up -d --wait api web
 - M2 通过服务端适配器切换样例和真实模型。样例模式支持 `art` 和 `recall`
   。连接真实墨墨账号但尚未配置模型时，选词页默认打开「粘贴短文」，切换短文来源时保留所选词。真实模型配置 `AI_MODE=compatible`、
   `AI_BASE_URL`、`AI_MODEL` 和 `AI_API_KEY`，使用兼容 `chat/completions` 的 JSON 输出接口。调用只发送生成所需的词、难度和风格。
-- 「考研英语阅读」使用独立提示词，按所选难度生成约 300–400 词的原创阅读文章，保留逐段中译和语境释义。使用 DeepSeek 官方 API 时，「深度思考」开启后调用 `deepseek-v4-pro` 的思考模式，关闭后使用 `AI_MODEL` 并关闭思考。两种模式都可以选择考研风格。[DeepSeek 思考模式](https://api-docs.deepseek.com/guides/thinking_mode/)
+- 「考研英语阅读」使用独立提示词，按所选难度生成约 300–400 词的原创阅读文章，保留逐段中译和语境释义。未设置后台覆盖值且使用 DeepSeek 官方 API 时，「深度思考」开启后调用 `deepseek-v4-pro` 的思考模式，关闭后使用 `AI_MODEL` 并关闭思考。两种模式都可以选择考研风格。[DeepSeek 思考模式](https://api-docs.deepseek.com/guides/thinking_mode/)
 
 ### 统一匹配规则
 
@@ -428,9 +428,39 @@ AI 生成默认每账号每天 20 次，可通过站点设置与个人限额调�
 - 每次上游请求均预留 Token，包括重试与补译。按消息 UTF-8 字节数、额外格式开销和最大输出量保守估算，余额不足时可能提前拒绝。按模型上报的用量结算，失败与取消也保留已经返回的消耗。模型未返回用量时标记为未知，无法据此判断供应商收费。未结算的 Token 预留在 150 秒后不再占用预算。
 - `daily_quotas` 保留按天、模型汇总的用量，不含原文和账号。后台合并历史短文用量和新统计，避免同一篇短文重复计算。删除新短文不影响已发生的消耗。
 
+### 后台配置与账号运维
+
+- 在服务器设置 `AI_ALLOWED_MODELS`，用英文逗号分隔同一供应商的可用模型名。默认列表包括 `AI_MODEL` 和 DeepSeek 官方端点的默认思考模型。变更环境变量后重建 API 容器。后台「站点设置 → AI 模型与参考单价」只允许从此列表选择常规、思考和备用模型。保存后对新请求生效。更换供应商地址会使已有模型选择失效。地址和密钥仅由服务器管理。
+- 备用模型默认关闭。开启后，生成或补译遇到上游不可用或超时时，若仍有时间和额度，可改用备用模型。生成最多请求两次，补译最多请求两次。切换前确认所选模型支持所需的 JSON 和思考参数。取消任务不会触发备用调用。
+- 费用以人民币元 / 百万 Token 为计价单位，单价支持六位小数。后台按模型和日期汇总后再将费用显示为两位小数，保留计算精度。后台按当前价格回算，调整单价后历史估算也会变化。只有可计算的分项计入费用，完全无法估算时显示「—」。增加计价项不会授予模型调用权限。近 7 天耗时和错误仅统计启用采集后的上游调用，含重试、取消和补译。
+- 数据概览使用北京时间自然日。7 天和 30 天活跃按生成、导入、作答或同步的用户去重。用户管理按账号最近一次活跃 IP 聚合，点击地址可检索全部匹配账号。共享 IP 仅作提示。
+- 练习页「报错与反馈」只提交分类、描述并关联本人短文。管理员在「系统与安全」查看分类计数、时间、标题和描述。同一篇同类反馈再次提交会更新，删除短文或清空学习记录会删除关联反馈。
+- 邮箱账号可在账号页校验原密码并更新。服务端管理员也可在部署目录执行以下命令，交互式输入两次新密码。密码不要放进命令参数。重置会撤销该用户的全部旧会话和未使用的重置口令，记录审计事件，不会自动登录。
+
+```sh
+docker compose -f compose.preview.yaml -f compose.public.yaml exec api node api/reset-user-password.mjs user@example.com
+```
+
+### DeepSeek 分时费用估算
+
+`api/deepseek-pricing.mjs` 内置 2026-12-17 核对的 [DeepSeek 官方价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)，只对官方接口的 Flash、Pro 及官方列出的 Flash 旧名称生效。后台「站点设置 → AI 模型与参考单价」可以手动调价或恢复内置价，保存后生效。第三方接口即使用同名模型也按普通单价配置。官方后续调价需人工核对并更新，网站不会抓取网页自行改价。
+
+- 以每次请求预留额度时的北京时间（`Asia/Shanghai`）判定日期与时段。周一至周五的 09:00 至 12:00、14:00 至 18:00 采用高峰价，起点包含、终点不包含。周末包括调休上班的周末均用空闲价。节假日估算按国务院办公厅公布的整段放假日期处理，包括 [2026 年安排](https://www.beijing.gov.cn/zhengce/zhengcefagui/202511/t20251104_4258873.html)与 [2027 年安排](https://www.forestry.gov.cn/lyj/1/szxx/20261105/695102.html)。新年度安排发布后更新 `holidays` 及 `test/deepseek-pricing.test.mjs`。未覆盖年份按星期估算，并在概览提醒。
+- 读取 [Chat Completions 用量字段](https://api-docs.deepseek.com/zh-cn/api/create-chat-completion/)，优先使用 `prompt_cache_hit_tokens` 和 `prompt_cache_miss_tokens`，兼容 `prompt_tokens_details.cached_tokens`。输入总量已包含命中和未命中，输出使用 `completion_tokens`。不重复累加缓存或推理明细，也不改变用户额度。
+- `daily_quotas.models` 下按模型分别累加 `billing.peak`、`billing.offpeak` 和 `billing.other`。每个时段的费用等于命中输入、未命中输入、输出三项用量分别乘以对应单价后的总和除以一百万。缓存节省按同一时段的命中量乘以未命中价与命中价之差计算。缓存命中率只统计可核实的缓存分项。
+- 缓存明细缺失或相互矛盾的输入按未命中估算。升级前未按时段拆分的用量，依据当前供应商和模型名匹配，按该日较高费率估算。无法确定日期时按高峰价估算。后台标注估算范围，最终支出以供应商账单为准。
+
 ### 公网备份、恢复与告警
 
 服务器使用 `storyvocab-backup.timer` 在北京时间每天 03:30 生成压缩 MongoDB 归档，保存在 `/opt/storyvocab-public/backups`，超过 14 天的归档随每日备份清理。归档含学习数据和加密凭证，目录仅供服务器管理员访问。恢复原账号的加密 Token 需要原来的 `TOKEN_ENCRYPTION_KEY`。
+
+更新备份脚本时，在公网版本目录执行以下命令。定时任务引用独立的 `ops` 副本，单独更新容器不会替换该副本。
+
+```sh
+install -m 0750 deploy/mongo-backup.sh /opt/storyvocab-public/ops/mongo-backup.sh
+```
+
+下一次备份通过压缩校验后，脚本原子更新 `/opt/storyvocab-public/backup-status/latest.json`，仅包含完成时间与归档字节数。公网 Compose 只读挂载状态目录，不挂载归档。首次写入前显示暂无状态，超过 36 小时没有成功记录时提示检查。此状态仅证明最近一次任务成功，不验证归档仍然存在或能恢复。
 
 恢复演练用隔离的 MongoDB 容器运行 `mongorestore --archive --gzip`，再比对集合数量、记录和索引。日常备份在应用运行中执行，跨集合写入期间的归档可能存在时间差。需要同一时点的归档时，先停止写入再备份。备份当前保存在同一服务器。[MongoDB 备份工具](https://www.mongodb.com/docs/database-tools/mongodump/) · [MongoDB 恢复工具](https://www.mongodb.com/docs/database-tools/mongorestore/)
 
