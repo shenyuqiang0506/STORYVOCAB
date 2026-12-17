@@ -18,6 +18,48 @@ import {handleJobStory} from './useGenerationJob';
 
 const Dictionary = lazyWithRetry(() => import('./Dictionary').then(mod => ({default: mod.Dictionary})));
 
+function StoryFeedback({id}: {id: string}) {
+    const [category, setCategory] = useState('translation');
+    const [note, setNote] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [sent, setSent] = useState(false);
+    const [error, setError] = useState('');
+    async function send(event: FormEvent) {
+        event.preventDefault();
+        if (busy) return;
+        setBusy(true);
+        setError('');
+        try {
+            await api('/generations/' + id + '/feedback', {body: {category, note: note.trim()}});
+            setNote('');
+            setSent(true);
+        } catch (err) {
+            setError(message(err));
+        } finally {
+            setBusy(false);
+        }
+    }
+    return <details className="story-feedback">
+        <summary>报错与反馈</summary>
+        <form className="form-stack" onSubmit={send} onChange={() => setSent(false)}>
+            <label>问题类型<select disabled={busy} value={category} onChange={e => setCategory(e.target.value)}>
+                <option value="translation">译文有误</option><option value="meaning">词义不准</option>
+                <option value="answer">答案有误</option><option value="other">其他</option>
+            </select></label>
+            <label>问题描述{category !== 'other' && '（可选）'}
+                <textarea rows={3} maxLength={500} required={category === 'other'} value={note} disabled={busy}
+                          placeholder="可以写下段落、单词或题号，方便我们核对。" onChange={e => setNote(e.target.value)}/>
+            </label>
+            <small className="muted">管理员将看到短文标题、问题类型和描述。同一篇短文的同类反馈会更新为最新内容。</small>
+            <div className="button-row">
+                <button className="button subtle" disabled={busy || sent}>{busy ? '提交中…' : '提交反馈'}</button>
+                {sent && <span role="status">已收到，谢谢你的反馈。</span>}
+            </div>
+            {error && <p className="error" role="alert">{error}</p>}
+        </form>
+    </details>;
+}
+
 const modes = [['reading', '精读'], ['cloze', '做题']] as const;
 type Mode = typeof modes[number][0];
 type Answers = Record<number, string>;
@@ -406,6 +448,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
                     </div>
                 </form>
                 {error && <p className="error" role="alert">{error}</p>}
+                <StoryFeedback id={id}/>
                 {lookup && <ChunkBoundary key={lookup.word} onDismiss={() => setLookup(null)}>
                     <Suspense fallback={null}>
                         <Dictionary key={lookup.word} word={lookup.word} context={lookup.meaning}

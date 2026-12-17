@@ -2,6 +2,7 @@ import {Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent} 
 import {BrandMark, Icon} from './Icons';
 import {api, ApiError, initialSession, message} from './api';
 import './admin.css';
+import {CostSummary, FeedbackList, formatCost, ModelSettings, SharedAddresses, type Operations} from './AdminOperations';
 import {AdminPapers} from './AdminPapers';
 
 const accountTypes: Record<string, string> = {
@@ -34,6 +35,8 @@ const auditLabels: Record<string, string> = {
     'admin.login': '管理员动态码登录',
     'admin.logout': '管理员退出登录',
     'admin.revoke_other_sessions': '踢出其他管理员会话',
+    'models.update': '更新模型与参考单价',
+    'user.password_cli': '服务器重置账号密码',
     'settings.update': '更新站点动态配置',
     'invite.create': '生成注册邀请码',
     'invite.revoke': '作废注册邀请码',
@@ -59,6 +62,7 @@ type TrendDay = {
     date: string;
     new_users: number;
     active_users: number;
+    estimated_cost: number | null;
     stories_ai: number;
     stories_import: number;
     stories_regular: number;
@@ -67,14 +71,17 @@ type TrendDay = {
     avg_accuracy: number | null;
 };
 
-type AdminOverview = {
+type AdminOverview = Operations & {
     users: {
         total: number;
         disabled_count?: number;
+        wau: number;
+        mau: number;
     };
     ai: {
         mode: keyof typeof modelModes;
         model: string | null;
+        fallback: string | null;
         deep_thinking_model: string | null;
         history: Array<{ name: string; generations: number }>;
     };
@@ -85,6 +92,7 @@ type AdminOverview = {
         missing_usage_count: number;
         by_model: Array<{
             model: string;
+            estimated_cost: number | null;
             generations: number;
             calls: number;
             with_usage: number;
@@ -174,6 +182,7 @@ type InviteItem = {
 };
 
 type SystemPayload = {
+    backup: {status: 'ok'; completed_at: string; size_bytes: number} | {status: 'missing' | 'invalid'};
     health: {
         mongo: string;
         ping_ms: number;
@@ -354,10 +363,14 @@ function OverviewTab() {
             </button>
         </div>
 
-        <div className="admin-panel admin-summary admin-summary-4">
+        <div className="admin-panel admin-summary">
             <div className="admin-metric">
                 <span><Icon name="users"/>用户总数</span>
                 <strong>{number.format(users.total)}<small>位</small></strong>
+                <small className="admin-subnote ops-active" title="按同步词表、生成或导入短文、交卷的账号去重">
+                    <span>7 天活跃 {number.format(users.wau)}</span>
+                    <span>30 天活跃 {number.format(users.mau)}</span>
+                </small>
                 {Boolean(users.disabled_count) &&
                     <small className="admin-subnote">已停用 {users.disabled_count} 位</small>}
             </div>
@@ -381,6 +394,7 @@ function OverviewTab() {
                 <dl>
                     <dt>常规模型</dt>
                     <dd>{ai.model ?? '未配置'}</dd>
+                    {ai.fallback && <><dt>备用模型</dt><dd>{ai.fallback}</dd></>}
                     {ai.deep_thinking_model && <>
                         <dt>深度思考</dt>
                         <dd>{ai.deep_thinking_model}</dd>
@@ -389,6 +403,7 @@ function OverviewTab() {
             </section>
         </div>
 
+        <CostSummary deepseek_usage={overview.deepseek_usage} costs={overview.costs} requests_7d={overview.requests_7d}/>
         <section className="admin-panel admin-pad admin-mt" aria-labelledby="admin-tokens-heading">
             <div className="admin-flex-between">
                 <h2 id="admin-tokens-heading">Token 消耗监控</h2>
@@ -427,6 +442,7 @@ function OverviewTab() {
                         <th>输出 Token</th>
                         <th>总 Token</th>
                         <th>每次均值</th>
+                        <th>累计预估费用</th>
                     </tr>
                     </thead>
                     <tbody>
@@ -438,6 +454,7 @@ function OverviewTab() {
                         <td>{number.format(row.completion_tokens)}</td>
                         <td><strong>{number.format(row.total_tokens)}</strong></td>
                         <td>{row.with_usage ? number.format(row.avg_tokens) : '—'}</td>
+                        <td>{formatCost(row.estimated_cost)}</td>
                     </tr>)}
                     </tbody>
                 </table>
@@ -462,6 +479,7 @@ function OverviewTab() {
                             <th>短文（AI / 导入）</th>
                             <th>深度思考</th>
                             <th>练习 / 正确率</th>
+                            <th>参考费用</th>
                         </tr>
                         </thead>
                         <tbody>
@@ -482,6 +500,7 @@ function OverviewTab() {
                                     {day.practice_count} 次
                                     {day.avg_accuracy !== null && ` · ${Math.round(day.avg_accuracy * 100)}%`}
                                 </td>
+                                <td>{formatCost(day.estimated_cost)}</td>
                             </tr>;
                         })}
                         </tbody>
@@ -760,6 +779,7 @@ function UsersTab() {
             </button>
         </div>
 
+        <SharedAddresses search={searchAll} revision={reloadTick}/>
         <section className="admin-panel">
             <form className="admin-filter-bar" onSubmit={submitSearch}>
                 <div className="admin-search admin-search-wide">
@@ -1030,6 +1050,7 @@ function SettingsTab() {
         {notice && <p className="admin-notice" role="status">{notice}</p>}
         {error && <p className="admin-error-box" role="alert">{error}</p>}
 
+        <ModelSettings revision={reloadTick}/>
         <div className="admin-grid">
             <form className="admin-panel admin-pad admin-form-stack" onSubmit={saveSettings}>
                 <h2>运营开关与配额保护</h2>
@@ -1252,6 +1273,17 @@ function SystemTab() {
                 </div>
             </div>
 
+            <section className="admin-panel admin-pad">
+                <h2>最近一次数据库备份</h2>
+                {system.backup.status === 'ok' ? <div className="ops-line">
+                    <strong>{formatDate(system.backup.completed_at)}</strong>
+                    <span>{formatBytes(system.backup.size_bytes)}</span>
+                    {Date.now() - Date.parse(system.backup.completed_at) > 36 * 3600000 &&
+                        <span className="admin-error-box">超过 36 小时未更新，请检查备份任务。</span>}
+                </div> : <p className="admin-subnote">{system.backup.status === 'missing'
+                    ? '暂无备份状态，请确认服务器已配置备份任务。' : '无法读取备份状态，请检查服务器。'}</p>}
+            </section>
+            <FeedbackList revision={reloadTick}/>
             <div className="admin-grid">
                 <section className="admin-panel admin-pad" aria-labelledby="admin-coll-heading">
                     <h2 id="admin-coll-heading">数据库集合体量</h2>

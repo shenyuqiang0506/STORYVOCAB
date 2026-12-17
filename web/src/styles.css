@@ -1709,3 +1709,11 @@ summary {
         padding-inline: .45rem;
     }
 }
+
+.story-feedback {
+    margin-top: 1.25rem;
+    color: var(--muted);
+    font-size: .9rem;
+}
+.story-feedback summary { cursor: pointer; width: fit-content; }
+.story-feedback form { max-width: 38rem; margin-top: .9rem; }

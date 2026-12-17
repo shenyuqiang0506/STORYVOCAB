@@ -810,7 +810,7 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                                 </button>
                             </div>
                             <span id="deep-thinking-model" className="muted small">{deepThinkingModel
-                                ? deepThinking ? '使用 DeepSeek Pro' : '开启后使用 DeepSeek Pro'
+                                ? deepThinking ? '已开启，生成可能需要更长时间' : '开启后生成可能需要更长时间'
                                 : '暂不可用'}</span>
                         </div>
                     </>}
