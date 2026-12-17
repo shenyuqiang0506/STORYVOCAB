@@ -1,4 +1,5 @@
 import {Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent} from 'react';
+import {sectionFor} from './navigation';
 import {Icon} from './Icons';
 import {closeSpelling, isTargetWord, readingSentences, segmentText, type Sentence} from '../../shared/cloze.mjs';
 import {renderEnglish} from './english';
@@ -125,10 +126,11 @@ function Translation({text, error, load}: { text?: string; error?: string; load:
 
 export function Practice({id, session}: { id: string; session: Session }) {
     const {back} = useLocation();
-    const fromStudy = back === '/' || back?.startsWith('/?') || back?.startsWith('/study/today');
-    const backHref = back && (fromStudy || back.startsWith('/history') || back.startsWith('/stories/'))
+    const section = back && sectionFor(back.split('?')[0]);
+    const fromStudy = back?.startsWith('/study/today') || (back?.startsWith('/?') && back.includes('review='));
+    const backHref = back && (section || fromStudy || back.startsWith('/history') || back.startsWith('/stories/'))
         ? back : '/history';
-    const backLabel = fromStudy
+    const backLabel = section && !fromStudy ? '返回' + section.title : fromStudy
         ? (backHref.includes('review=') ? '返回错词复练' : '返回今日选词')
         : backHref.startsWith('/stories/')
             ? '返回上一篇短文'

@@ -124,7 +124,7 @@ test('OIDC binds the grant to the email account, keeps the old token on scope fa
     assert.equal((await db.collection('users').findOne({_id: owner._id})).token_cipher, owner.token_cipher);
     allowStudy = true;
     const approved = await begin();
-    assert.equal((await request(approved + '&code=test')).headers.get('location'), '/study/today');
+    assert.equal((await request(approved + '&code=test')).headers.get('location'), '/');
     assert.equal((await request(approved + '&code=test')).headers.get('location'), '/?auth=invalid');
     assert.equal(exchanges, 2);
     const updated = await db.collection('users').findOne({_id: owner._id});

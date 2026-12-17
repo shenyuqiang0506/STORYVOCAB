@@ -125,7 +125,7 @@ export function onJobPage(studyHref: string) {
     const {pathname, search, origin} = window.location;
     const params = new URLSearchParams(search);
     if ((pathname !== '/' && pathname !== '/study/today') || params.has('reset_token') ||
-        (pathname === '/' && params.has('auth'))) return false;
+        (pathname === '/' && (!params.get('review') || params.has('auth')))) return false;
     const source = new URL(studyHref, origin);
     return (params.get('review') ?? '') === (source.searchParams.get('review') ?? '');
 }
@@ -251,6 +251,18 @@ function ensurePolling(params: {
     void poll();
 }
 
+function resumeJob(owner: string, key: string, draftKey: string, studyHref: string) {
+    const stored = pendingJob(key);
+    if (!stored || globalJob.id || activePollId) return;
+    ensurePolling({jobId: stored, owner, key, draftKey, studyHref, isResumed: true, isUncertainStart: false});
+}
+
+export function useResumeTodayJob(owner: string, day: string) {
+    useEffect(() => {
+        resumeJob(owner, `storyvocab:job:${owner}:`, `storyvocab:study:${owner}:${day}`, '/study/today');
+    }, [owner, day]);
+}
+
 export function useGenerationJob(owner: string, key: string, draftKey: string, setError: (error: string) => void) {
     const snap = useGlobalJob();
     const here = snap.owner === owner && onJobPage(snap.studyHref);
@@ -266,18 +278,7 @@ export function useGenerationJob(owner: string, key: string, draftKey: string, s
             else openReadyJobStory();
             return;
         }
-        const stored = pendingJob(key);
-        if (stored && !otherRunning && !globalJob.id && !activePollId) {
-            ensurePolling({
-                jobId: stored,
-                owner,
-                key,
-                draftKey,
-                studyHref,
-                isResumed: true,
-                isUncertainStart: false,
-            });
-        }
+        if (!otherRunning) resumeJob(owner, key, draftKey, studyHref);
     }, [owner, key, draftKey, studyHref, snap.readyStoryId, otherRunning, here]);
 
     useEffect(() => {

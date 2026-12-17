@@ -173,7 +173,7 @@ async function requestApi<T>(path: string, options: { body?: unknown; signal?: A
     return payload as T;
 }
 
-export function prefetchInitialData(pathname: string, search: string) {
+export function prefetchInitialData(pathname: string, search: string, mode: Session['mode']) {
     const params = new URLSearchParams(search);
     if (params.get('reset_token')?.trim() || (pathname === '/' && params.has('auth'))) return;
     const paths: string[] = [];
@@ -181,7 +181,11 @@ export function prefetchInitialData(pathname: string, search: string) {
         const review = params.get('review') ?? '';
         const match = /^([a-f0-9]{24})\.([a-z0-9-]{8,80})$/i.exec(review);
         if (match) paths.push(`/generations/${match[1]}/practice/${match[2]}/mistakes`);
-        if (!review || match) paths.push('/study/today', '/reviews');
+        if (!review || match) {
+            if (mode !== 'email') paths.push('/study/today');
+            paths.push('/reviews');
+            if (!review && pathname === '/') paths.push('/generations?page=1');
+        }
     } else if (pathname === '/history') {
         const page = Math.max(1, Number(params.get('page')) || 1);
         paths.push(`/generations?page=${page}`, '/reviews');

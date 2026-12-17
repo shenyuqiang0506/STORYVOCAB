@@ -334,7 +334,7 @@ export function Account({session, onRefresh}: { session: Session; onRefresh?: ()
                         : '连接后可同步墨墨的今日词汇。'}</p>
                 <TokenForm legacy={false} connected={maimemoConnected} envToken={session.env_token}
                            onRefresh={onRefresh}
-                           next="/study/today"/>
+                           next="/"/>
                 <a className="button subtle" href={session.token_page} target="_blank" rel="noreferrer">打开墨墨官方
                     Token 页面 <Icon name="open" size={14}/></a>
                 {(session.auth_mode === 'oidc' || (!maimemoConnected && !isFixture)) &&

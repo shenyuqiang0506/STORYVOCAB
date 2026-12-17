@@ -18,13 +18,16 @@ import {
     type Reviews,
     type Session
 } from './api';
-import {BrandMark} from './Icons';
+import {BrandMark, Icon} from './Icons';
+import {sectionFor, sections} from './navigation';
+import {Platform} from './Platform';
 import {ChunkBoundary, lazyWithRetry} from './lazy';
 import {Practice} from './Practice';
 import {navigate, useLocation} from './router';
 import {sessionOwner} from './storage';
 import {Study} from './Study';
 import './styles.css';
+import './platform.css';
 import {UpdateButton} from './Updates';
 import {
     dismissReadyJobStory, handleJobStory, onJobPage, openReadyJobStory, resetGlobalJob, storyListChanged, useGlobalJob
@@ -70,7 +73,19 @@ function Shell({path, session, children}: { path: string; session: Session | nul
         }
     }
 
-    const isStudy = path === '/' || path === '/study/today';
+    const menu = useRef<HTMLDetailsElement>(null);
+    useEffect(() => {
+        if (menu.current) menu.current.open = false;
+        function close(event: Event) {
+            if (menu.current && !menu.current.contains(event.target as Node)) menu.current.open = false;
+        }
+        document.addEventListener('pointerdown', close);
+        document.addEventListener('focusin', close);
+        return () => {
+            document.removeEventListener('pointerdown', close);
+            document.removeEventListener('focusin', close);
+        };
+    }, [path]);
     const job = useGlobalJob();
     const owner = session ? sessionOwner(session) : '';
     const offPage = job.owner === owner && !onJobPage(job.studyHref);
@@ -81,18 +96,35 @@ function Shell({path, session, children}: { path: string; session: Session | nul
     return <>
         <header className="topbar">
             <div className="topbar-inner">
-                <a className="brand" href={mode ? '/study/today' : '/'}><BrandMark/><span>词境 <small>STORYVOCAB</small></span></a>
-                {mode && <nav aria-label="主导航">
-                    <a href="/study/today" aria-current={isStudy ? 'page' : undefined}>今日选词</a>
-                    <a href="/history" aria-current={path === '/history' ? 'page' : undefined}>练习历史</a>
+                <a className="brand" href="/"><BrandMark/><span>词境 <small>STORYVOCAB</small></span></a>
+                {mode && <nav className="study-nav" aria-label="主导航">
+                    {sections.map(item => <a key={item.path} href={item.path}
+                        aria-current={(path === '/study/today' ? '/' : path) === item.path ? 'page' : undefined}>
+                        <Icon name={item.icon}/>{item.title}
+                    </a>)}
                 </nav>}
-                {mode && <div className="account">
-                    <a href="/account" aria-current={path === '/account' ? 'page' : undefined}>
-                        {session.email ? '账号' : '绑定邮箱'}
+                {mode && <div className="user-actions">
+                    <a href="/history" aria-current={path === '/history' ? 'page' : undefined}>
+                        <Icon name="history" size={17}/>练习历史
                     </a>
-                    <span className="status">{modeNames[mode]}</span>
-                    <button className="text-button" type="button" disabled={busy} onClick={() => void logout()}>退出
-                    </button>
+                    <details ref={menu} className="user-menu" onKeyDown={event => {
+                        if (event.key === 'Escape') {
+                            event.currentTarget.open = false;
+                            event.currentTarget.querySelector('summary')?.focus();
+                        }
+                    }}>
+                        <summary aria-label="账号菜单"><Icon name="user" size={19}/></summary>
+                        <div>
+                            <span>{modeNames[mode]}</span>
+                            <a href="/account" aria-current={path === '/account' ? 'page' : undefined}
+                               onClick={() => { if (menu.current) menu.current.open = false; }}>
+                                <Icon name="user" size={16}/>{session.email ? '账号设置' : '绑定邮箱'}
+                            </a>
+                            <button type="button" disabled={busy} onClick={() => void logout()}>
+                                <Icon name="exit" size={16}/>退出登录
+                            </button>
+                        </div>
+                    </details>
                 </div>}
             </div>
         </header>
@@ -310,7 +342,7 @@ function App() {
         void initialSession<Session>('/auth/session', controller.signal).then(initial => {
             if (controller.signal.aborted) return;
             bindSession(initial);
-            if (initial.mode) prefetchInitialData(window.location.pathname, window.location.search);
+            if (initial.mode) prefetchInitialData(window.location.pathname, window.location.search, initial.mode);
             setSession(initial);
         }).catch(error => {
             if (!controller.signal.aborted) setError(message(error));
@@ -361,6 +393,8 @@ function App() {
     }, [session, path]);
 
     const story = path.match(/^\/stories\/([0-9a-f]{24})$/);
+    const selection = path === '/study/today' || (path === '/' && Boolean(query.get('review')));
+    const section = sectionFor(path);
     const hasResetToken = Boolean(query.get('reset_token')?.trim());
     const isLoginView = !session?.mode || hasResetToken || (path === '/login' && !session?.email);
     const isAccountView = !isLoginView && (path === '/account' || path === '/login' || (path === '/' && query.has('auth')));
@@ -374,12 +408,14 @@ function App() {
             document.title = '账号设置 · 词境';
         } else if (path === '/history') {
             document.title = '练习历史 · 词境';
-        } else if (path === '/' || path === '/study/today') {
+        } else if (selection) {
             document.title = query.get('review') ? '错词复练 · 词境' : '今日选词 · 词境';
+        } else if (section) {
+            document.title = section.title + ' · 词境';
         } else if (!story) {
             document.title = '词境 · StoryVocab';
         }
-    }, [session, path, query, isLoginView, isAccountView, story]);
+    }, [session, path, query, isLoginView, isAccountView, story, selection, section]);
 
     if (!session) return <Shell path={path} session={null}><p className={error ? 'error' : 'empty'}
                                                               role={error ? 'alert' : 'status'}>{error || '正在连接词境服务…'}
@@ -387,7 +423,8 @@ function App() {
     </p>
     </Shell>;
     if (path === '/login/mock' && session.email) return <Shell path={path} session={session}><MockLogin search={search}/></Shell>;
-    const next = path === '/history' || path === '/account' || story ? `${path}${search}` : '/study/today';
+    const next = section || selection || path === '/history' || path === '/account' || story
+        ? path + (hasResetToken ? '' : search) : '/';
     if (isLoginView) {
         return <Shell path={path} session={session}>
             <Login session={session} next={next} onRefresh={refreshSession}/>
@@ -397,10 +434,11 @@ function App() {
         return <Shell path={path} session={session}><Account session={session} onRefresh={refreshSession}/></Shell>;
     }
     return <Shell path={path} session={session}>
-        {path === '/' || path === '/study/today' ? <Study session={session}/> : path === '/history' ?
+        {selection ? <Study session={session}/> : section ?
+            <Platform key={section.path + ':' + sessionOwner(session)} section={section} session={session}/> : path === '/history' ?
             <HistoryPage key={search} session={session} search={search}/> : story ?
                 <Practice key={story[1]} id={story[1]} session={session}/> :
-                <p className="empty">找不到这个页面。<a href="/study/today">返回今日选词</a></p>}
+                <p className="empty">找不到这个页面。<a href="/">返回今日学习</a></p>}
     </Shell>;
 }
 

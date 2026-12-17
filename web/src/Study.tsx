@@ -2,6 +2,7 @@ import {Suspense, useDeferredValue, useEffect, useMemo, useRef, useState, type F
 import {Icon} from './Icons';
 import {ChunkBoundary, lazyWithRetry} from './lazy';
 import {navigate, useLocation} from './router';
+import {useTodaySnapshot} from './useTodaySnapshot';
 import {UpdateNotice} from './Updates';
 import {
     inferVocabularyForms,
@@ -19,18 +20,14 @@ import {
     beijingDay,
     feedback,
     formatTime,
-    getCachedSnapshot,
     invalidateReviewsAndContexts,
     masteryLabels,
     masteryLevels,
     message,
-    setCachedSnapshot,
-    shouldAutoSyncSnapshot,
     type MasteryItem,
     type MasteryLevel,
     type Reviews,
     type Session,
-    type Snapshot,
     type StudyItem,
     type Statistics,
     type StoryRecord
@@ -269,10 +266,6 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
         (review ? `:review:${review.key}` : '');
     const [initialDraft] = useState(() => loadDraft(draftKey));
 
-    const [snapshot, setSnapshot] = useState<Snapshot | null>(() => connected ? getCachedSnapshot() : null);
-    const [loading, setLoading] = useState(() => connected && !getCachedSnapshot());
-    const [syncing, setSyncing] = useState(false);
-    const [studyError, setStudyError] = useState('');
     const [filter, setFilter] = useState('focus');
     const [search, setSearch] = useState('');
     const [words, setWords] = useState<Vocabulary[]>(() =>
@@ -280,10 +273,12 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
     const [skipRecent, setSkipRecent] = useState(false);
     const [selectionNote, setSelectionNote] = useState('');
     const prepare = useRef<HTMLElement>(null);
+    const importText = useRef<HTMLTextAreaElement>(null);
     const [lookup, setLookup] = useState<{ word: string; meaning?: string } | null>(null);
     const [reviews, setReviews] = useState<Reviews | null>(null);
     const [reviewsFailed, setReviewsFailed] = useState(false);
     const [reviewsReload, setReviewsReload] = useState(0);
+    const action = new URLSearchParams(useLocation().search).get('start');
     const [flashOpen, setFlashOpen] = useState(false);
     const [manual, setManual] = useState('');
     const [title, setTitle] = useState(() => initialDraft.title ?? '');
@@ -300,7 +295,7 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
     const [statsError, setStatsError] = useState('');
     const job = useGenerationJob(owner, `storyvocab:job:${owner}:${review?.key ?? ''}`, draftKey, setError);
     const busy = importing || job.busy;
-    const manualSync = useRef<AbortController | null>(null);
+    const {snapshot, loading, syncing, studyError, refresh} = useTodaySnapshot(connected, job.version);
     const active = useRef(false);
     useEffect(() => {
         active.current = true;
@@ -312,6 +307,24 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
     useEffect(() => {
         if (review) prepare.current?.scrollIntoView({block: 'start'});
     }, [review]);
+
+    useEffect(() => {
+        if (review || !action) return;
+        if (action === 'flash') setFlashOpen(true);
+        if (action === 'import') {
+            if (form !== 'import') {
+                setForm('import');
+                return;
+            }
+            importText.current?.scrollIntoView({block: 'center'});
+        }
+        if (action === 'exam' && generation.mode === 'compatible') {
+            setForm('ai');
+            setStyle('考研英语阅读');
+        }
+        // Consume a shortcut once so returning to this draft keeps the learner's edits.
+        navigate('/study/today', {replace: true, scroll: false});
+    }, [review, action, generation.mode, form]);
 
     const serializedDraft = useMemo(() => JSON.stringify({words, title, en, zh, level, style, form, deepThinking}),
         [words, title, en, zh, level, style, form, deepThinking]);
@@ -334,50 +347,6 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
             });
         return () => controller.abort();
     }, [reviewsReload, job.version]);
-
-    useEffect(() => {
-        if (!connected) {
-            setLoading(false);
-            setSyncing(false);
-            return;
-        }
-        const controller = new AbortController();
-        const {signal} = controller;
-
-        async function load() {
-            let current = getCachedSnapshot();
-            try {
-                if (!current) {
-                    current = await api<Snapshot>('/study/today', {signal});
-                    if (signal.aborted) return;
-                    setSnapshot(current);
-                    setCachedSnapshot(current);
-                    if (current.items.length > 0) setLoading(false);
-                } else {
-                    setLoading(false);
-                }
-                if (current.items.length === 0 || shouldAutoSyncSnapshot(current)) {
-                    setSyncing(true);
-                    const synced = await api<Snapshot>('/study/sync', {body: {}, signal});
-                    if (signal.aborted) return;
-                    setSnapshot(synced);
-                    setCachedSnapshot(synced, true);
-                }
-            } catch (error) {
-                if (!signal.aborted) setStudyError(message(error));
-            } finally {
-                if (!signal.aborted) {
-                    setLoading(false);
-                    setSyncing(false);
-                }
-            }
-        }
-
-        void load();
-        return () => controller.abort();
-    }, [connected, job.version]);
-
-    useEffect(() => () => manualSync.current?.abort(), [job.version]);
 
     const items = useMemo(() => (snapshot?.items ?? []).slice().sort((a, b) =>
         (reviewOrder.get(a.first_response ?? '') ?? 2) - (reviewOrder.get(b.first_response ?? '') ?? 2) ||
@@ -419,27 +388,6 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
     const canImport = englishParagraphs.length > 0 && deferredEnglishParagraphs.length > 0 && missing.length === 0;
     const canSubmit = !busy && words.length >= 2 && (form === 'import' ? canImport : canGenerate);
     const translationDifference = chineseParagraphs.length - englishParagraphs.length;
-
-    async function refresh() {
-        manualSync.current?.abort();
-        manualSync.current = new AbortController();
-        const {signal} = manualSync.current;
-        setSyncing(true);
-        setStudyError('');
-        try {
-            const synced = await api<Snapshot>('/study/sync', {body: {}, signal});
-            if (signal.aborted) return;
-            setSnapshot(synced);
-            setCachedSnapshot(synced, true);
-        } catch (error) {
-            if (!signal.aborted) setStudyError(message(error));
-        } finally {
-            if (!signal.aborted) {
-                setSyncing(false);
-                setLoading(false);
-            }
-        }
-    }
 
     function addWords(values: string[]) {
         setSelectionNote('');
@@ -817,7 +765,7 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                     {form === 'import' && <>
                         <label>标题（可选）<input value={title} onChange={event => setTitle(event.target.value)}
                                                 maxLength={150}/></label>
-                        <label>英文原文<textarea required rows={5} value={en}
+                        <label>英文原文<textarea ref={importText} required rows={5} value={en}
                                                  onChange={event => setEn(event.target.value)}
                                                  aria-describedby="import-coverage"
                                                  placeholder="用空行分隔段落。原文需包含所有目标词。"/></label>

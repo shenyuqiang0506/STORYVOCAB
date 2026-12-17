@@ -278,7 +278,7 @@ export function registerAuth(app, db, origin) {
                 $set: {maimemo_mode: 'fixture'}
             });
         }
-        res.redirect('/study/today');
+        res.redirect('/');
     });
 
     app.post('/api/auth/maimemo/token', async (req, res) => {

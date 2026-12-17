@@ -1562,7 +1562,7 @@ export function Admin() {
                                                         aria-pressed={tab === key}
                                                         onClick={() => switchTab(key)}>{label}</button>)}
                 </nav>}
-                <a href="/study/today" className="admin-return">返回学习端</a>
+                <a href="/" className="admin-return">返回学习端</a>
                 {session?.authenticated && <button type="button" disabled={busy} onClick={() => void logout()}>
                     <Icon name="exit"/>退出管理
                 </button>}

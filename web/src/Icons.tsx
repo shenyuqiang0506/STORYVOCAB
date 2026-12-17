@@ -4,6 +4,14 @@ export function BrandMark() {
 
 // Use the same rounded strokes in the reader, practice controls and admin panels.
 const paths = {
+    home: 'M3 10l9-7.5 9 7.5v9a2 2 0 0 1-2 2h-4v-8H9v8H5a2 2 0 0 1-2-2z',
+    history: 'M3 11a9 9 0 1 1 2 7M3 5v6h5m4-4v5l3.5 2',
+    chart: 'M4 4v16h17M9 15v-4m5 4V5m5 10V8',
+    pen: 'M4 15L16 3a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1zM14 5l5 5M14 21h7',
+    bolt: 'M14 2 4 14h7l-1 8 10-13h-7z',
+    calendar: 'M7 3v4m10-4v4M3 10h18M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2Z',
+    goal: 'M20.5 11A8.5 8.5 0 1 1 13 3.5M16 12a4 4 0 1 1-4-4m0 4 5-5V4l3-2v3h3l-3 3h-3',
+    user: 'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0Zm-12 14v-1a8 6 0 0 1 16 0v1',
     arrow: 'M3.5 12h16m-6-6.5L20 12l-6.5 6.5',
     previous: 'M20.5 12h-16m6-6.5L4 12l6.5 6.5',
     back: 'M15 5l-7 7 7 7',
