@@ -152,6 +152,26 @@ test('email accounts keep legacy history and isolate it after replacing a Maimem
     assert.equal((await other.request('/auth/session')).mode, 'email');
     const otherTag = (await other.request('/auth/session')).session_tag;
     assert.ok(otherTag);
+    await t.test('study goals sync between devices, reject stale writes and remain account scoped', async () => {
+        const secondDevice = browser();
+        await secondDevice.request('/auth/email/login', {body: {email, password}});
+        const path = '/account/study-goal';
+        const goal = {exam: '英语四级', date: '2028-06-18', topics: ['教育', '自然']};
+        const body = {goal, version: 0};
+        await browser().request(path, {body, status: 401});
+        await current.request(path, {body, tag: otherTag, status: 409});
+        await current.request(path, {body: {...body, goal: {...goal, date: '2027-02-29'}}, status: 400});
+        await current.request(path, {body: {...body, goal: {...goal, topics: ['invalid']}}, status: 400});
+        assert.deepEqual(await current.request(path, {body}), {study_goal: goal, goal_version: 1});
+        assert.deepEqual((await secondDevice.request('/auth/session')).study_goal, goal);
+        assert.equal((await other.request('/auth/session')).study_goal, null);
+        await secondDevice.request(path, {body, status: 409});
+        await secondDevice.request(path, {body: {goal: null, version: 1}});
+        const after = await current.request('/auth/session');
+        assert.equal(after.study_goal, null);
+        assert.equal(after.goal_version, 2);
+        await secondDevice.request('/auth/logout', {body: {}});
+    });
     for (const tag of [otherTag, null]) {
         const denied = await current.request('/account/history/clear', {body: {confirmed: true}, tag, status: 409});
         assert.equal(denied.code, 'session_changed');

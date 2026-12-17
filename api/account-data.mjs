@@ -1,3 +1,4 @@
+import {validGoal} from '../shared/study-plan.mjs';
 import {abortUserGenerations} from './active-tasks.mjs';
 import {HttpError, badInput} from './errors.mjs';
 import {invalidateUserReviews} from './reviews.mjs';
@@ -22,6 +23,22 @@ export function registerAccountData(app, db, authorize) {
         if (!req.session.email) throw new HttpError(401, 'email_required', '请先登录或绑定邮箱。');
         return req.session.user_id;
     }
+
+    app.post('/api/account/study-goal', authorize, async (req, res) => {
+        const {goal, version} = req.body ?? {};
+        if (!Number.isSafeInteger(version) || version < 0 || (goal !== null && !validGoal(goal))) {
+            throw badInput('请检查考试目标、考试日期和兴趣主题。');
+        }
+        const study_goal = goal && {exam: goal.exam, date: goal.date, topics: goal.topics};
+        const result = await users.updateOne({
+            _id: req.session.user_id, disabled_at: null,
+            ...(version === 0 ? {$or: [{goal_version: 0}, {goal_version: {$exists: false}}]} : {goal_version: version})
+        }, {$set: {study_goal}, $inc: {goal_version: 1}});
+        if (!result.matchedCount) {
+            throw new HttpError(409, 'goal_changed', '学习目标已在其他设备更新，请刷新页面后再修改。');
+        }
+        res.json({study_goal, goal_version: version + 1});
+    });
 
     app.post('/api/account/disconnect', authorize, async (req, res) => {
         const userId = emailAccount(req);

@@ -96,7 +96,7 @@ export function registerAuth(app, db, origin) {
         checkSessionTag(req, session._id);
         const user = await users.findOne({_id: session.user_id}, {projection: {
             email: 1, maimemo_mode: 1, history_version: 1, maimemo_revision: 1, disabled_at: 1,
-            last_active_at: 1, last_active_ip: 1, credential_version: 1,
+            last_active_at: 1, last_active_ip: 1, credential_version: 1, study_goal: 1, goal_version: 1,
         }});
         if (!validSessionModes(user).includes(session.mode) ||
             (session.credential_version ?? 0) !== (user.credential_version ?? 0)) return null;
@@ -111,7 +111,7 @@ export function registerAuth(app, db, origin) {
         }
         const email = user.email ?? null;
         return {
-            ...session, email,
+            ...session, email, study_goal: user.study_goal ?? null, goal_version: user.goal_version ?? 0,
             history_version: user?.history_version ?? 0,
             maimemo_revision: user?.maimemo_revision,
             mode: email ? user.maimemo_mode ?? 'email' : session.mode
@@ -175,6 +175,8 @@ export function registerAuth(app, db, origin) {
         const [session, site, models] = await Promise.all([current(req), getSiteSettings(db), loadModels(db)]);
         res.json({
             mode: session?.mode ?? null,
+            study_goal: session?.study_goal ?? null,
+            goal_version: session?.goal_version ?? 0,
             session_tag: session ? sessionTag(session._id) : null,
             email: session?.email ?? null,
             can_keep_history: !session && Boolean(await legacyHistory(req)),

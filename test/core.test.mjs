@@ -194,7 +194,8 @@ test('exam reading can use the regular model or DeepSeek Pro with thinking', asy
   assert.equal(calls[0].model, 'deepseek-flash');
   assert.deepEqual(calls[0].thinking, { type: 'disabled' });
   assert.equal(deep.model, 'deepseek-v4-pro');
-  assert.equal(deep.prompt_version, 'postgraduate-reading-v6');
+  assert.equal(deep.prompt_version, 'postgraduate-reading-v7');
+  assert.match(calls[1].messages[0].content, /350–420/);
   assert.equal(deep.deep_thinking, true);
   assert.equal(calls[1].url, 'https://api.deepseek.com/v1/chat/completions');
   assert.equal(calls[1].model, 'deepseek-v4-pro');
@@ -208,6 +209,14 @@ test('exam reading can use the regular model or DeepSeek Pro with thinking', asy
   await assert.rejects(generateStory({ ...exam, deep_thinking: true }, request), { code: 'deep_thinking_unavailable' });
   await assert.rejects(generateStory({ ...exam, deep_thinking: 'true' }, request), { code: 'invalid_input' });
   assert.equal(calls.length, 2);
+  for (const [style, expected] of [['四级英语阅读', /CET-4.*220–280/], ['六级英语阅读', /CET-6.*280–350/]]) {
+    await generateStory({...exam, style, topics: ['教育']}, request);
+    const messages = calls.at(-1).messages;
+    assert.match(messages[0].content, expected);
+    assert.deepEqual(JSON.parse(messages[1].content).preferred_topics, ['教育']);
+  }
+  await assert.rejects(generateStory({...exam, topics: ['unapproved']}, request), {code: 'invalid_input'});
+  assert.equal(calls.length, 4);
 });
 
 test('exam generation retries undeclared forms and preserves valid forms from draft and supplement', async t => {

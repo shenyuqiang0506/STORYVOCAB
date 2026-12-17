@@ -1,3 +1,4 @@
+import {lists, validTopics} from '../shared/study-plan.mjs';
 import {ObjectId} from 'mongodb';
 import {
     closeSpelling,
@@ -184,13 +185,18 @@ function mergeSupplement(story, supplement) {
     };
 }
 
-const examStyle = '考研英语阅读';
-const examPrompt = [
-    'Write an original English reading passage in the style of the Chinese postgraduate English entrance exam.',
-    'Aim for 300–400 English words in 4–5 paragraphs. Choose a topic in society, education, science, technology or culture.',
-    'Develop a clear central idea with supporting examples or contrasting views. Make the author’s stance inferable from the text.',
-    'Match the requested difficulty using appropriate vocabulary, transitions and complex sentences. Do not include exam questions or answers.',
-].join(' ');
+const examInstructions = {
+    cet4: 'Write an original CET-4 English passage about campus life or popular science. Use everyday vocabulary, concrete examples and common subordinate clauses.',
+    cet6: 'Write an original CET-6 English commentary on a social or technological issue. Compare perspectives with evidence, precise vocabulary and varied sentence structures.',
+    ky: 'Write an original English reading passage in the style of the Chinese postgraduate English entrance exam. Contrast academic viewpoints and evidence. Make the author’s stance inferable from the text.',
+};
+function examPrompt(list) {
+    return [
+        examInstructions[list.id],
+        `Aim for ${list.length} English words in 4–5 paragraphs.`,
+        'Respect the requested difficulty within this exam level. Use the preferred topics when relevant. Do not include exam questions or answers.'
+    ].join(' ');
+}
 const outputPrompt = [
     'Include each target word as a standalone word at least once in the English paragraphs (prefer the exact spelling; if a natural grammatical inflection is needed, declare every inflected spelling used in that word\'s optional "forms" array in vocabulary). Keep each vocabulary word in its original target spelling. Do not assign the same form to two targets or use another target as a form.',
     'Within each paragraph, separate the English into complete sentences in reading order. Pair each English sentence with its own Chinese translation in the same object. List only the target words, with concise Chinese meanings in context.',
@@ -267,13 +273,16 @@ export async function generateStory(body, request = fetch, reserve = async () =>
     if (typeof deep_thinking !== 'boolean') throw badInput('深度思考设置无效。');
     const models = await loadModels(context.db);
     const generation = generationAvailability(models);
-    const exam = style === examStyle;
-    const metadata = {prompt_version: exam ? 'postgraduate-reading-v6' : 'story-v7', level, style, deep_thinking};
+    const exam = lists.find(list => list.style === style);
+    const topics = body.topics === undefined ? [] : body.topics;
+    if (!validTopics(topics)) throw badInput('请选择最多 3 个兴趣主题。');
+    const version = exam?.id === 'ky' ? 'postgraduate-reading-v7' : exam ? exam.id + '-reading-v1' : 'story-v7';
+    const metadata = {prompt_version: version, level, style, deep_thinking};
     if (deep_thinking && !generation.deep_thinking_model) {
         throw new HttpError(503, 'deep_thinking_unavailable', '深度思考暂不可用，请关闭后重试。');
     }
     if (generation.mode === 'fixture') {
-        if (exam) throw new HttpError(503, 'model_not_configured', '暂时无法生成考研英语阅读短文，你可以粘贴短文练习。');
+        if (exam) throw new HttpError(503, 'model_not_configured', '暂时无法生成考试阅读短文，你可以粘贴短文练习。');
         if (words.length !== generation.sample_words.length || !words.map(normalizeWord).every(word => generation.sample_words.includes(word))) {
             throw new HttpError(400, 'fixture_words', '样例短文仅支持 art 和 recall。练习其他词时，请粘贴包含这些词的短文。');
         }
@@ -289,7 +298,7 @@ export async function generateStory(body, request = fetch, reserve = async () =>
     const modelOptions = deep_thinking
         ? {thinking: {type: 'enabled'}, reasoning_effort: 'high', max_tokens: 8192}
         : regularOptions(models);
-    const articlePrompt = exam ? examPrompt : 'Write a short coherent English story in the requested style and difficulty.';
+    const articlePrompt = exam ? examPrompt(exam) : 'Write a short coherent English story in the requested style and difficulty.';
     const paragraphTargets = words.length > 15
         ? Array.from({length: 5}, (_, index) => words.slice(Math.floor(index * words.length / 5), Math.floor((index + 1) * words.length / 5)))
         : undefined;
@@ -306,6 +315,7 @@ export async function generateStory(body, request = fetch, reserve = async () =>
             {role: 'system', content: `${prompt} ${outputPrompt}`},
             {role: 'user', content: JSON.stringify({
                 words: requestedWords, level, style, correction,
+                preferred_topics: topics.length ? topics : undefined,
                 paragraph_targets: incompleteStory ? undefined : paragraphTargets
             })}
         ];
@@ -722,12 +732,13 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
 
     app.post('/api/generate', authorize, async (req, res) => {
         const {user_id} = req.session;
-        const {request_id, words, level, style, deep_thinking, background = false} = req.body ?? {};
+        const {request_id, words, level, style, deep_thinking, topics, background = false} = req.body ?? {};
         if (typeof background !== 'boolean' || (background && request_id === undefined)) {
             throw badInput('无法开始生成，请刷新页面后重试。');
         }
         const key = request_id === undefined ? null : generationKey(user_id, request_id);
-        const fingerprint = hash(JSON.stringify([words, level, style, deep_thinking]));
+        const fingerprint = hash(JSON.stringify([words, level, style, deep_thinking,
+            ...(topics === undefined ? [] : [topics])]));
         const conflict = () => new HttpError(409, 'generation_conflict', '本次提交与之前的选词或设置不一致，请刷新后重试。');
         let task = key && generations.get(key);
         if (task && task.fingerprint !== fingerprint) throw conflict();
