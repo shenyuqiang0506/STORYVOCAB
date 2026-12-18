@@ -1,0 +1,497 @@
+[
+  {
+    "title": "AI 代笔，会让我们失去什么？",
+    "topic": "科技",
+    "focus": "作者态度",
+    "guide": "先找作者承认的便利。再读第四段最后的问句，判断下一段是在附和还是反驳。",
+    "source": {
+      "publication": "PLOS Biology",
+      "date": "2026-06-03",
+      "genre": "Perspective",
+      "original_title": "Will the widespread use of large language models in scientific writing undermine scientists’ critical thinking?",
+      "authors": [
+        "Lucas M. Bietti",
+        "Adrian Bangerter"
+      ],
+      "url": "https://doi.org/10.1371/journal.pbio.3003801",
+      "license": "https://creativecommons.org/licenses/by/4.0/",
+      "copyright": "© 2026 Bietti, Bangerter",
+      "changes": "英文原刊节选，省略参考文献编号。中文标题、导读和词义由词境添加。"
+    },
+    "word_count": 480,
+    "en_paragraphs": [
+      "Large language models (LLMs) have become deeply embedded in writing practices across society. In science, they herald a profound transformation in how knowledge is produced and communicated. As artificial intelligence (AI)-generated and human writing become increasingly indistinguishable the very notion of authorship, and scientific writing as a distinctly human endeavor, may be reaching its end. In light of this, we would contend that scientific writing is not merely communication but a form of thinking. From this perspective, the increasing outsourcing of writing to AI has two major risks: it alters the signaling function of scientific texts by reducing the cost of producing them, and it threatens the development and exercise of core cognitive skills involved in scientific reasoning.",
+      "LLMs are now used at every stage of the scientific process, from summarizing prior literature to drafting and editing manuscripts, writing grant proposals, and even conducting peer review. Their infiltration of the publishing ecosystem has been swift and largely unregulated. A recent study estimated that more than one in 10 biomedical papers published in 2024 contained AI-generated text, often without disclosure. Another, published in 2025, estimated rates of over 20% in some fields. New detection systems have been developed to identify LLM-generated writing and reviews, but they face significant limitations. As a result, the debate has broadened from policing AI use to establishing ethical norms of disclosure and accountability.",
+      "At the same time, LLMs bring clear benefits. They can support non-native English speakers by reducing linguistic barriers, accelerate literature synthesis, and assist in structuring arguments. In educational contexts, they may scaffold learning when used appropriately, for example, by providing feedback, suggesting revisions, or helping students engage with unfamiliar formats. Thus, AI is not inherently detrimental to scientific writing. Its impact depends on how it is integrated into cognitive and epistemic practices.",
+      "So, what do we lose when scientific writing gets taken over by AI? Professional writers often gripe about how difficult writing is. Likewise, some scientists believe that “the data should speak for themselves,” viewing writing as post hoc “storytelling” that is sometimes delegated to ghostwriters (who are not even acknowledged as authors). University students, starting with undergraduates all the way up to PhD students, struggle to learn to write effectively, with plagiarism a chronic temptation for those who fail to see the point in making the effort. Perhaps it is a good thing if AI takes over this chore?",
+      "We think not. Good scientific writing, and good writing more generally, is hard because, as per the adage, writing is thinking. For humans, writing has been thinking for thousands of years. The emergence of writing fundamentally transformed human cognition by externalizing memory and enabling the storage and transmission of complex information across generations. With writing, thought processes became increasingly dependent on external symbolic systems. This shift reorganized the reliance of the human brain on oral narrative, fostering new forms of analytical, abstract, and self-reflective thinking."
+    ],
+    "vocabulary": [
+      {
+        "word": "barriers",
+        "meaning": "障碍"
+      },
+      {
+        "word": "disclosure",
+        "meaning": "披露"
+      },
+      {
+        "word": "cognitive",
+        "meaning": "认知的"
+      },
+      {
+        "word": "ethical",
+        "meaning": "伦理的"
+      },
+      {
+        "word": "limitations",
+        "meaning": "局限"
+      }
+    ],
+    "id": "pbio-3003801",
+    "provider": "plos"
+  },
+  {
+    "title": "校园饮食政策，管得到外卖平台吗？",
+    "topic": "教育",
+    "focus": "转折关系",
+    "guide": "从第一段归纳学生在哪里接触食品营销，再找出第二段指出的政策盲区。",
+    "source": {
+      "publication": "PLOS Digital Health",
+      "date": "2026-07-24",
+      "genre": "Opinion",
+      "original_title": "Digital food environments and youth diet: What’s next for school nutrition policies?",
+      "authors": [
+        "Mika Matsuzaki",
+        "Emma Sanchez-Vaznaugh",
+        "Joel Gittelsohn",
+        "Jessica Fanzo"
+      ],
+      "url": "https://doi.org/10.1371/journal.pdig.0001540",
+      "license": "https://creativecommons.org/licenses/by/4.0/",
+      "copyright": "© 2026 Matsuzaki et al",
+      "changes": "英文原刊节选，省略参考文献编号。中文标题、导读和词义由词境添加。"
+    },
+    "word_count": 358,
+    "en_paragraphs": [
+      "In recent years, digital food environments have proliferated globally and become a crucial aspect of food environments. Digital food environments encompass the online spaces, platforms, and technologies through which food-related information, marketing and sales, and social and economic interactions occur. These environments are increasingly influential in shaping dietary behaviors among youth, who are highly engaged with digital media and frequently exposed to persuasive food marketing content. A recent report showed that 70% of Gen Z users identified social media as their primary tool for food discovery and restaurant information. Online applications are also widely used across generations for food delivery, especially since the start of the COVID19 pandemic. In the United States (U.S.), spending on third-party delivery more than tripled for quick-service restaurants and quadrupled for full-service restaurants between 2019 and 2022. Algorithms and targeted advertising amplify exposure to energy-dense, nutrient-poor foods, while peer-generated content and influencer endorsements further normalize and reinforce unhealthy consumption patterns. With the growing concerns around digital food environments, in 2021, the World Health Organization European Office for the Prevention and Control of Noncommunicable Diseases proposed a framework to tackle issues related to exposure to online marketing of unhealthy food and beverage products.",
+      "However, the digitization of the food environment has received disproportionately little attention in school nutrition policies and regulations, despite the increases in exposure to digital food environments during school hours. In our U.S. national survey in 2025, 1 in 4 teenagers reported having used mobile apps to order food during school hours. Given the pervasiveness of youth interactions with digital food environments, this is an opportune time to assess how schools, students, and parents should approach various aspects of the digital food environments and inform the future national guidelines and policies. Many nations around the world have enacted laws to set the nutritional standards for foods and beverages served within schools, such as the federal Healthy, Hunger-Free Kids Act (HHFKA 2010) in the U.S.. Studies have suggested the beneficial impact of these school nutrition policies—focusing largely on physical food environments within schools—on childhood obesity trends as well as adverse effects of unhealthy physical food environments near schools on youth dietary behaviors and health outcomes."
+    ],
+    "vocabulary": [
+      {
+        "word": "consumption",
+        "meaning": "消费"
+      },
+      {
+        "word": "delivery",
+        "meaning": "配送"
+      },
+      {
+        "word": "exposure",
+        "meaning": "接触"
+      },
+      {
+        "word": "adverse",
+        "meaning": "不利的"
+      },
+      {
+        "word": "framework",
+        "meaning": "框架"
+      }
+    ],
+    "id": "pdig-0001540",
+    "provider": "plos"
+  },
+  {
+    "title": "一棵行道树算不算基础设施？",
+    "topic": "城市",
+    "focus": "定义与举例",
+    "guide": "第二段如何界定城市森林？找出第三段中能支持公共投入的两条理由。",
+    "source": {
+      "publication": "PLOS Climate",
+      "date": "2026-07-01",
+      "genre": "Essay",
+      "original_title": "Rethinking urban forests as essential infrastructure for resilience, equity, and biodiversity in the current climate emergency",
+      "authors": [
+        "Manuel Esperon-Rodriguez",
+        "Rachael V. Gallagher",
+        "Stefan Arndt",
+        "Michael Osei Asibey",
+        "Benno Andreas Augustinus",
+        "Monica Ballinas",
+        "Victor L. Barradas",
+        "David N. Barton",
+        "Jürgen Bauhus",
+        "Linda J. Beaumont",
+        "Jean-François Bissonnette",
+        "Matthew Brookhouse",
+        "Pedro Calaza-Martínez",
+        "Carlo Calfapietra",
+        "Tiago Capela Lourenço",
+        "Paloma Cariñanos",
+        "Matteo Clemente",
+        "Tenley Conway",
+        "Kees de Hoogh",
+        "Karen De Pauw",
+        "Morgane Dendoncker",
+        "Cynnamon Dobbs",
+        "Peter Duinker",
+        "Ujala Ejaz",
+        "Ana Alice Eleuterio",
+        "Theodore Endreny",
+        "Diego Esperon-Rodriguez",
+        "Claire Farrell",
+        "Zhengfei Guo",
+        "Nanamhla Gwedla",
+        "Richard Hauer",
+        "Martin Hermy",
+        "Peta Jeffries",
+        "Edith Juno",
+        "Gervais Lee",
+        "Elizaveta Litvak",
+        "Natalie Love",
+        "Gabriele Manoli",
+        "Renée M. Marchin",
+        "Alexander J. F. Martin",
+        "John M. Martin",
+        "Timon McPhearson",
+        "Christian Messier",
+        "Julie Messier",
+        "Rachel Morgain",
+        "Harini Nagendra",
+        "Mark Nieuwenhuijsen",
+        "Lukas G. Olson",
+        "Johan Östberg",
+        "Diane Pataki",
+        "Sebastian Pfautsch",
+        "Sally A. Power",
+        "Mohammad A. Rahman",
+        "Thomas Randrup",
+        "Peter B. Reich",
+        "Alessio Russo",
+        "Paul D. Rymer",
+        "Rossano Schifanella",
+        "Charlie Shackleton",
+        "Mahmuda Sharmin",
+        "Davide Siclari",
+        "Sivajanani Sivarajah",
+        "Johanna Deak Sjöman",
+        "Henrik Sjöman",
+        "Ingjerd Solfjeld",
+        "Annick St-Denis",
+        "Jens-Christian Svenning",
+        "Christopher Szota",
+        "María Toledo-Garibaldi",
+        "Olivier Villemaire-Côté",
+        "Jess Vogt",
+        "Mingxuan Wan",
+        "Linsheng Wen",
+        "Geoffrey Williams",
+        "Nicholas S.G. Williams",
+        "Björn Wiström",
+        "Hong Wu",
+        "Pegbo Yan",
+        "Yuyu Zhou",
+        "Carly D. Ziter",
+        "Benewindé Jean-Bosco Zoungrana",
+        "Mark G. Tjoelker"
+      ],
+      "url": "https://doi.org/10.1371/journal.pclm.0000953",
+      "license": "https://creativecommons.org/licenses/by/4.0/",
+      "copyright": "© 2026 Esperon-Rodriguez et al",
+      "changes": "英文原刊节选，省略参考文献编号。中文标题、导读和词义由词境添加。"
+    },
+    "word_count": 355,
+    "en_paragraphs": [
+      "By 2050, nearly 70% of humanity will reside in cities, intensifying demand for greenspaces and the vital ecosystem services they provide. Cities stand at the frontline of the climate crisis, concentrating both risks and opportunities for transformative action. Rapid urban expansion drives greenhouse gas emissions, alters local climates, and accelerates biodiversity loss but also provides new opportunities for systemic change. Recognising urban forests as key components of low-carbon, climate-resilient development highlights the urgency of embedding them in global and local policy frameworks.",
+      "Urban forests encompass all trees and woody vegetation in urban landscapes, from city centres to peri-urban areas. They range from forests and woodlands, which are characterised by trees and understory vegetation, to groups of individual trees found along streets and in parks, gardens, private and public lots. Trees on public and private properties and urban woodlands (planted, spontaneous, and remnant) provide crucial ecosystem services (i.e., benefits that humans receive), which sustain and enhance cities’ climate infrastructure. Notably, many classification systems differentiate ‘forest’ as areas with relatively closed canopies from ‘woodland’, which refers to more open, scattered tree formations. Much of the tree-rich urban landscape falls within this woodland-like continuum. While we use ‘urban forest’ as the established term, recognising this spectrum can enhance ecological framing and planning for resilient urban greenspaces.",
+      "Urban forests are not just green amenities. As a dominant feature of green infrastructure, they deliver multiple ecosystem services, including cooling urban temperatures, reducing pollution and noise, enhancing soil infiltration, slowing stormwater runoff, providing habitat, protecting from UV radiation, supporting social recreation, and providing culturally important spaces and resources, all leading to a better quality of life. Urban forests also contribute to climate adaptation and mitigation by buffering weather extremes, sequestering carbon, and lowering energy demand for cooling. They promote healthier lifestyles, reduce stress-related illnesses, enhance wellbeing, and can improve local food security and health through urban foraging. Cultural ecosystem services, such as recreation, aesthetics, and spiritual enrichment, alongside traditional worldviews of nature, are gaining even more importance amid the climate emergency. When managed effectively, urban forests increase in value over time and their benefits far exceed costs to maintain the tree resource."
+    ],
+    "vocabulary": [
+      {
+        "word": "adaptation",
+        "meaning": "适应"
+      },
+      {
+        "word": "emissions",
+        "meaning": "排放"
+      },
+      {
+        "word": "landscapes",
+        "meaning": "景观"
+      },
+      {
+        "word": "contribute",
+        "meaning": "促成"
+      },
+      {
+        "word": "benefits",
+        "meaning": "益处"
+      }
+    ],
+    "id": "pclm-0000953",
+    "provider": "plos"
+  },
+  {
+    "title": "粮食贸易增长，为什么有人仍吃不饱？",
+    "topic": "经济",
+    "focus": "论据作用",
+    "guide": "对比国家和家庭两个尺度。第三段选择谷物为例，具体说明了哪一种风险？",
+    "source": {
+      "publication": "PLOS Global Public Health",
+      "date": "2026-11-11",
+      "genre": "Essay",
+      "original_title": "Trade, food security and climate risk: Connecting global policy to local realities",
+      "authors": [
+        "Helen Walls",
+        "Deborah Johnston",
+        "Mirriam Matita",
+        "Andrew Jamali",
+        "Penelope Milsom",
+        "Martin McKee"
+      ],
+      "url": "https://doi.org/10.1371/journal.pgph.0007528",
+      "license": "https://creativecommons.org/licenses/by/4.0/",
+      "copyright": "© 2026 Walls et al",
+      "changes": "英文原刊节选，省略参考文献编号。中文标题、导读和词义由词境添加。"
+    },
+    "word_count": 375,
+    "en_paragraphs": [
+      "In an era marked by intensifying climate disruptions, geopolitical instability, and widening socioeconomic disparities, trade has re-emerged as a central pillar of food security policy. Yet prevailing assessments of food trade performance, often focused on national supply levels, trade balances, or aggregate market availability, frequently obscure a more fundamental question: whether data about trade systems actually predict food and nutrition security. This disconnect between trade metrics and lived food security outcomes is increasingly consequential in a world where trade policy is seen as a lever to respond to climate shocks and price volatility that place millions at risk of hunger and malnutrition. Addressing food insecurity under climate change therefore requires reorienting how food trade policy is evaluated, away from national indicators and toward its real impact at the household level.",
+      "The interdependence of trade, food security, and climate change now constitutes a defining axis of global development discourse. These interconnected domains cut across the Sustainable Development Goals (SDGs), with particular implications for poverty eradication and food security (SDGs 1 and 2), sustainable production and consumption (SDG 12), climate action (SDG 13), and an equitable global trading system (SDG 17). Within this nexus, trade plays an important role in food security by facilitating the movement of agricultural commodities from surplus to deficit regions. In 2025, global trade in goods and services expanded by approximately US$300 billion in the first half of the year, despite mounting policy uncertainty and geopolitical tensions. Yet this aggregate growth masks deepening vulnerabilities, particularly in developing economies that rely heavily on imported staple foods.",
+      "For instance, cereals, which underpin global diets, are among the most heavily traded commodities, with approximately 25% of wheat, 14% of maize, and 10% of rice crossing international borders annually. Despite this high degree of market integration, global food insecurity remains acute. As of mid-2025, over 673 million people were undernourished, with hunger rising most sharply in Africa and Western Asia. Globally, food price inflation, driven by supply chain disruptions, climate shocks, and escalating wealth inequalities, continues to erode the affordability of healthy diets. Climate change further compounds these challenges by disrupting agricultural productivity, degrading soil and water resources, and increasing the frequency of extreme weather events. These impacts are not only biophysical but also deeply socioeconomic, and political, disproportionately affecting smallholder farmers, rural communities, and vulnerable populations."
+    ],
+    "vocabulary": [
+      {
+        "word": "availability",
+        "meaning": "可获得性"
+      },
+      {
+        "word": "aggregate",
+        "meaning": "总体的"
+      },
+      {
+        "word": "commodities",
+        "meaning": "大宗商品"
+      },
+      {
+        "word": "staple",
+        "meaning": "主要的"
+      },
+      {
+        "word": "consumption",
+        "meaning": "消费"
+      }
+    ],
+    "id": "pgph-0007528",
+    "provider": "plos"
+  },
+  {
+    "title": "社交媒体让人更亲近，还是更孤独？",
+    "topic": "社会",
+    "focus": "因果辨析",
+    "guide": "区分观察到的相关性与作者提出的解释。注意首段开头的意象如何发生转变。",
+    "source": {
+      "publication": "PLOS Medicine",
+      "date": "2026-05-11",
+      "genre": "Perspective",
+      "original_title": "Connected or chained by social media? Child and adolescent mental health in a digital era",
+      "authors": [
+        "Silja Kosola"
+      ],
+      "url": "https://doi.org/10.1371/journal.pmed.1005099",
+      "license": "https://creativecommons.org/licenses/by/4.0/",
+      "copyright": "© 2026 Silja Kosola",
+      "changes": "英文原刊节选，省略参考文献编号。中文标题、导读和词义由词境添加。"
+    },
+    "word_count": 350,
+    "en_paragraphs": [
+      "The advent of social media meant faster connections to friends, even across oceans. A decade ago, these connections began to morph into chains; an increasing proportion of young people now report being online even when they don’t want to be. Although the social media experiences of children and adolescents may be heterogenous and dependent on gender or the platform used, increasing evidence points to more harm than benefit. The younger a child is when they start using social media, the more likely they are to have mental health issues a few years later. The more adolescents use social media, the more they suffer from anxiety, and the more frequently they report body dissatisfaction, problems concentrating, risky behavior, and ironically, loneliness.",
+      "Since its genesis, social media has undergone a rapid evolution. The earliest changes utilized the psychology of social rewards: likes and followers indicated social acceptance. During the past decade, algorithms have been further developed to incorporate addictive features familiar from casinos, including fast-paced interactions, sudden surprises, and personalization of content. These features beguile users of all ages, but the effect is greatest on children and adolescents due to their developmental stage.",
+      "In the adolescent brain, the first area to mature is the limbic system which is responsible for emotions, sensation-seeking, and social rewards. The last brain areas to mature are in the prefrontal cortex and involve impulse control, delayed gratification, and identity. Due to this imbalance between sensation-seeking and impulse control, adolescents are especially susceptible to the dopamine-inducing fast pace and surprising nature of short videos, which provide excitement and thus increase the likelihood of addictive behavior and attention deficit. Insecure about their identity, adolescents have often sought idols, which makes them sensitive to the endless upward comparisons in social media and may explain subsequent body dissatisfaction. Further, the effortlessness of online communication is linked to social anxiety in real life, while personalized content may lead to echo chambers, distortion of values, and decreased trust. In addition, when adolescents spend 5–6 hours daily on their smartphones, this time is inevitably away from elements vital to mental health: sleep and physical activity."
+    ],
+    "vocabulary": [
+      {
+        "word": "attention",
+        "meaning": "注意力"
+      },
+      {
+        "word": "dependent",
+        "meaning": "依赖的"
+      },
+      {
+        "word": "emotions",
+        "meaning": "情绪"
+      },
+      {
+        "word": "inevitably",
+        "meaning": "不可避免地"
+      },
+      {
+        "word": "loneliness",
+        "meaning": "孤独"
+      }
+    ],
+    "id": "pmed-1005099",
+    "provider": "plos"
+  },
+  {
+    "title": "AI 进步有多快，取决于什么？",
+    "topic": "科技",
+    "focus": "对比论证",
+    "guide": "先找出推动 AI 进步的两个因素，再看最后两段。为什么作者对未来提出了两种不同的预测？",
+    "source": {
+      "publication": "Our World in Data",
+      "date": "2026-12-07",
+      "original_title": "AI leaders say they want transparency — here’s one metric they could start with",
+      "authors": [
+        "Hannah Ritchie",
+        "Esteban Ortiz-Ospina",
+        "Daniel Bachler"
+      ],
+      "url": "https://ourworldindata.org/ai-leaders-say-they-want-transparency-heres-one-metric-they-could-start-with",
+      "license": "https://creativecommons.org/licenses/by/4.0/",
+      "copyright": "Our World in Data · 2026",
+      "changes": "英文原文节选，略去超链接和注释。中文标题、导读和词义由词境添加。"
+    },
+    "word_count": 308,
+    "en_paragraphs": [
+      "Two things have been driving the huge progress we’ve seen in AI in the last few years.",
+      "First, the amount of compute used to train models has grown massively. Compute is the number of calculations a computer performs when it’s training a model. This has grown because companies are training larger models on much more data; this means more calculations, which means more chips and data centers needed to run them.",
+      "Second, researchers have found better ways to design and train those models. They have developed more efficient algorithms and are finding new ways to get more performance out of the same chips and hardware. We can think of this as “know-how”.",
+      "To understand how fast AI could advance in the future, we need to know how much of this progress is coming from compute versus know-how. This matters because the two face very different limits.",
+      "Compute has some real physical limits. The most advanced chips come from a very small number of factories, and new data centers need electricity — sometimes more than local grids can supply. Building new chip factories, grid connections, and power plants can take years. There are political limits, too: countries can restrict who has access to advanced chips, planning regulations can slow the buildout of power plants, and local communities can push back on new data centers.",
+      "Nobody knows exactly where these limits are. But if most of our recent progress has come from throwing more and more compute at the problem, these constraints could eventually slow it down, and some of the more dramatic growth scenarios would look less likely.",
+      "Know-how doesn’t face the same physical or political bottlenecks. If progress mostly comes from engineers creating better and better models without ever-increasing resources, this means capabilities could keep leaping forward very quickly, giving governments and all of us little time to react."
+    ],
+    "vocabulary": [
+      {
+        "word": "calculations",
+        "meaning": "计算"
+      },
+      {
+        "word": "efficient",
+        "meaning": "高效的"
+      },
+      {
+        "word": "restrict",
+        "meaning": "限制"
+      },
+      {
+        "word": "constraints",
+        "meaning": "制约因素"
+      },
+      {
+        "word": "capabilities",
+        "meaning": "能力"
+      }
+    ],
+    "id": "owid-ai-leaders-say-they-want-transparency-heres-one-metric-they-could-start-with",
+    "provider": "owid"
+  },
+  {
+    "title": "气候项目占了多少发展援助？",
+    "topic": "经济",
+    "focus": "理解限定条件",
+    "guide": "作者为什么给“气候相关”加上引号？注意项目如何分类，以及数据库覆盖了哪一类援助。",
+    "source": {
+      "publication": "Our World in Data",
+      "date": "2026-10-26",
+      "original_title": "How much development aid is spent on climate change?",
+      "authors": [
+        "Hannah Ritchie",
+        "Pablo Arriagada"
+      ],
+      "url": "https://ourworldindata.org/how-much-development-aid-is-spent-on-climate-change",
+      "license": "https://creativecommons.org/licenses/by/4.0/",
+      "copyright": "Our World in Data · 2026",
+      "changes": "英文原文节选，略去超链接和注释。中文标题、导读和词义由词境添加。"
+    },
+    "word_count": 291,
+    "en_paragraphs": [
+      "This is a question I’ve had for a while. I care a lot about climate change. I also care a lot about basic health and development programs in the world’s poorest countries — vitamin supplementation, nutrition programs, antiretroviral treatment for HIV, and bed nets treated against malaria.",
+      "These two priorities could easily come into conflict. With a fixed aid budget, every dollar spent on climate programs is one less dollar for everything else. And with large cuts to foreign aid in the last few years, that budget is shrinking.",
+      "For a long time, I didn’t have good data to see whether this tension was real. But someone recently pointed me to the RioMarkers database, which tags aid projects according to whether they target environmental outcomes under the Rio Conventions (which include biodiversity, climate change mitigation, climate change adaptation, and desertification).",
+      "Using it, we’ve constructed data on the amount of development aid allocated to climate-related projects, and how that compares with aid for other causes.",
+      "The headline statistic is that around one-fifth of development aid is now coded as climate-related.",
+      "But the “climate-related” label is not as straightforward as it might seem. Some of these projects look like ones that would have happened regardless of climate change. Untangling how many matters for anyone concerned about where aid is being spent, regardless of whether their focus is on health, development, or climate.",
+      "Development aid comes in two forms. Bilateral aid flows from one country directly to another. Multilateral aid has a middleman; donors pool money with international organizations such as the World Bank or the World Health Organization, which then run programs themselves.",
+      "The RioMarkers database covers only bilateral aid, which makes up around 90% of global development aid. That’s what I’ll focus on here."
+    ],
+    "vocabulary": [
+      {
+        "word": "priorities",
+        "meaning": "优先事项"
+      },
+      {
+        "word": "budget",
+        "meaning": "预算"
+      },
+      {
+        "word": "allocated",
+        "meaning": "分配给"
+      },
+      {
+        "word": "bilateral",
+        "meaning": "双边的"
+      },
+      {
+        "word": "donors",
+        "meaning": "援助方"
+      }
+    ],
+    "id": "owid-how-much-development-aid-is-spent-on-climate-change",
+    "provider": "owid"
+  },
+  {
+    "title": "野生动物数量真的又下降了吗？",
+    "topic": "环境",
+    "focus": "辨析数据",
+    "guide": "对比三版地球生命力指数（LPI）。为什么不能把两份报告的数字直接相减？留意非洲样本的变化。",
+    "source": {
+      "publication": "Our World in Data",
+      "date": "2026-10-08",
+      "original_title": "A 73% average decline in wildlife populations: an overview of the 2026 Living Planet Index report",
+      "authors": [
+        "Hannah Ritchie"
+      ],
+      "url": "https://ourworldindata.org/2026-lpi-update",
+      "license": "https://creativecommons.org/licenses/by/4.0/",
+      "copyright": "Our World in Data · 2026",
+      "changes": "英文原文节选，略去超链接和注释。中文标题、导读和词义由词境添加。"
+    },
+    "word_count": 190,
+    "en_paragraphs": [
+      "Let’s compare the latest results to the two previous updates.",
+      "The 2022 Living Planet Index reported an average decline of 69% since 1970. In 2024, it reported a 73% decline. And this latest report finds the same: 73%.",
+      "From this, you might assume that wildlife populations dropped by four percentage points between the 2022 and 2024 editions, and nothing has changed since then.",
+      "But that’s not the case. Almost none of this change has happened in the last few years, and the new LPIs should not be seen as simple extensions of the previous ones.",
+      "Instead, the entire trend line for the LPI has shifted as the project has gained access to data from more populations and species, and the types of populations included have changed. Since the last report, the number of populations in the LPI increased by around 1,000 (a 3% increase), and the number of species by about 300 (a 5% increase).",
+      "In this particular release, the number of populations and species from Africa increased substantially. The number of populations increased by 14%, and the number of species by 38%. This was a deliberate effort to increase data coverage in this region, as it had been so underrepresented in previous reports."
+    ],
+    "vocabulary": [
+      {
+        "word": "decline",
+        "meaning": "下降"
+      },
+      {
+        "word": "assume",
+        "meaning": "假定"
+      },
+      {
+        "word": "trend",
+        "meaning": "趋势"
+      },
+      {
+        "word": "species",
+        "meaning": "物种"
+      },
+      {
+        "word": "coverage",
+        "meaning": "覆盖范围"
+      }
+    ],
+    "id": "owid-2026-lpi-update",
+    "provider": "owid"
+  }
+]

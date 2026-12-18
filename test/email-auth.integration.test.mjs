@@ -255,6 +255,30 @@ test('email accounts keep legacy history and isolate it after replacing a Maimem
     await current.request('/generate', {status: 429, body: {words: ['art', 'recall']}});
     assert.equal((await current.request('/study/sync', {body: {}})).items[0].spelling, 'replacement');
 
+    await t.test('reading is authenticated, independent of AI quota and safe to open concurrently', async () => {
+        await browser().request('/reading', {status: 401});
+        await current.request('/reading/sources', {status: 404});
+        const {items} = await current.request('/reading');
+        assert.doesNotMatch(JSON.stringify(items), /https?:\/\//);
+        const {id} = items.find(item => item.provider === 'owid');
+        const url = '/reading/' + id + '/open';
+        await browser().request(url, {body: {}, status: 401});
+        await current.request('/reading/unknown/open', {body: {}, status: 404});
+        const open = () => current.request(url, {body: {title: 'ignore this'}, status: [200, 201]});
+        const [first, second] = await Promise.all([open(), open()]);
+        assert.equal(first.id, second.id);
+        assert.equal((await current.request('/generations')).items.length, 1);
+        const {story} = await current.request('/generations/' + first.id);
+        assert.notEqual(story.title, 'ignore this');
+        assert.ok(story.attribution.authors.length);
+        assert.equal(story.attribution.publication, 'Our World in Data');
+        assert.ok(story.paragraphs.every(p => p.en.length > 0));
+        assert.equal((await other.request('/reading')).items.some(item => item.storyId), false);
+        await other.request('/generations/' + first.id, {status: 404});
+        await current.request('/account/history/clear', {body: {confirmed: true}});
+        assert.equal((await current.request('/reading')).items.some(item => item.storyId), false);
+    });
+
     const anonymous = browser();
     await anonymous.request('/auth/guest', {status: 404, body: {}});
     const loggedOut = await anonymous.request('/auth/session');

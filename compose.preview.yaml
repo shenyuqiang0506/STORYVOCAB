@@ -34,6 +34,7 @@ services:
       SESSION_COOKIE_PREFIX: sv_preview
       ADMIN_ACCESS_KEY: ${ADMIN_ACCESS_KEY:-}
       TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:?Set a separate preview encryption key}
+      READING_SYNC: ${READING_SYNC:-on}
       AI_MODE: ${AI_MODE:-fixture}
       AI_BASE_URL: ${AI_BASE_URL:-}
       AI_MODEL: ${AI_MODEL:-}

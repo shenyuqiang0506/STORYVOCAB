@@ -1,3 +1,4 @@
+import {initializeReadings} from './reading/library.mjs';
 import {MongoClient} from 'mongodb';
 
 export async function connectDatabase() {
@@ -9,6 +10,7 @@ export async function connectDatabase() {
 
 export function createIndexes(db) {
     return Promise.all([
+        initializeReadings(db),
         db.collection('sessions').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
         db.collection('sessions').createIndex({user_id: 1, mode: 1, expires_at: 1}),
         db.collection('guest_browsers').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
@@ -33,6 +35,9 @@ export function createIndexes(db) {
         db.collection('generations').createIndex({user_id: 1, input_words: 1, created_at: -1}),
         db.collection('generations').createIndex({created_at: -1}),
         db.collection('generations').createIndex({quota_receipts: 1}, {sparse: true}),
+        db.collection('generations').createIndex({user_id: 1, history_version: 1, reading_id: 1}, {
+            unique: true, partialFilterExpression: {reading_id: {$type: 'string'}}
+        }),
         db.collection('generations').createIndex({request_key: 1}, {
             unique: true, partialFilterExpression: {request_key: {$type: 'string'}}
         }),

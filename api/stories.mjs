@@ -1,4 +1,6 @@
 import {lists, validTopics} from '../shared/study-plan.mjs';
+import {picks, readingMaterial, liveFilter} from './reading/library.mjs';
+import {studyDate} from './study.mjs';
 import {ObjectId} from 'mongodb';
 import {
     closeSpelling,
@@ -536,6 +538,44 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
         res.status(201).json(await save(req.session, 'import', {story: importStory(req.body)}));
     });
 
+    const articles = db.collection('reading_articles');
+    async function readingList(session, current) {
+        const {user_id, history_version, study_goal} = session;
+        const [snapshot, history, library] = await Promise.all([
+            session.mode !== 'email' && db.collection('study_snapshots').findOne(
+                {user_id, history_version, study_date: studyDate(), source: session.mode}, {projection: {items: 1}}),
+            stories.find({user_id, history_version, reading_id: {$type: 'string'}},
+                {projection: {reading_id: 1}}).toArray(),
+            current ? [current] : articles.find(liveFilter(), {projection: {
+                en_paragraphs: 0, zh_paragraphs: 0, digest: 0
+            }}).sort({publish_at: -1, _id: 1}).toArray()
+        ]);
+        return picks(snapshot?.items, study_goal?.topics, history, studyDate(), library);
+    }
+
+    app.get('/api/reading', authorize, async (req, res) => {
+        res.json({items: await readingList(req.session)});
+    });
+    app.post('/api/reading/:id/open', authorize, async (req, res) => {
+        const {user_id, history_version} = req.session;
+        const reading_id = req.params.id;
+        const article = await articles.findOne({_id: reading_id, ...liveFilter()});
+        if (!article) throw new HttpError(404, 'reading_not_found', '找不到这篇外刊。');
+        const [item] = await readingList(req.session, article);
+        if (item?.storyId) return res.json({id: item.storyId});
+        const material = readingMaterial(reading_id, item.matches, article);
+        const story = {...importStory(material), attribution: material.source, guide: material.guide};
+        try {
+            const saved = await save(req.session, 'import', {story, reading_id});
+            return res.status(201).json({id: saved.id});
+        } catch (err) {
+            if (err.code !== 11000) throw err;
+            const existing = await stories.findOne({user_id, history_version, reading_id}, {projection: {_id: 1}});
+            if (!existing) throw err;
+            return res.json({id: existing._id});
+        }
+    });
+
     app.get('/api/reviews', authorize, async (req, res) => {
         res.json(await userReviews(db, req.session.user_id));
     });
@@ -807,6 +847,7 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
         const rows = await stories.find({user_id: req.session.user_id}, {
             projection: {
                 'story.title': 1,
+                reading_id: 1,
                 source: 1,
                 input_words: 1,
                 created_at: 1
