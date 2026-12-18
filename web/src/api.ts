@@ -33,12 +33,16 @@ export type Snapshot = {
     possibly_incomplete: boolean;
     error?: string
 };
-export type StoryRecord = { id: string; source: 'ai' | 'import'; created_at: string; story: Story };
+export type Attribution = {
+    original_title: string; publication: string; authors: string[]; date: string;
+    copyright: string; url: string; license: string; changes: string
+};
+export type StoryRecord = { id: string; source: 'ai' | 'import'; created_at: string; story: Story & {attribution?: Attribution; guide?: string} };
 export type Practice = Score & { attempt_id: string; checked_at: string };
 export type History = {
     page: number;
     has_more: boolean;
-    items: Array<Omit<StoryRecord, 'story'> & { title: string; input_words: string[] }>
+    items: Array<Omit<StoryRecord, 'story'> & { title: string; input_words: string[]; reading_id?: string }>
 };
 export type Statistics = {
     counts: Record<string, number>; missing: number; sample_count: number; dates: string[];

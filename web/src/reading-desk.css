@@ -1,0 +1,45 @@
+.desk-intro .import-reading {margin-left: auto; white-space: nowrap}
+.journal-tabs, .edition-meta, .reading-words, .editorial footer, .daily-reading, .daily-reading b {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .65rem;
+}
+.journal-tabs {order: 0; border-bottom: 1px solid var(--line); column-gap: clamp(.85rem, 2vw, 2rem)}
+.journal-tabs a {padding: .55rem 0; color: var(--muted); font-weight: 550; border-bottom: 3px solid transparent}
+.journal-tabs a[aria-current] {border-color: var(--green); color: var(--green); font-weight: 700}
+.daily-reading {gap: .7rem 1.3rem; padding-block: 1rem; color: var(--green)}
+.daily-reading strong {color: var(--ink)}
+.daily-reading span {font-size: .87rem; color: var(--muted); margin-left: auto}
+.editorial-list {display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1.1rem}
+.editorial-list > p, .editorial.featured {grid-column: 1 / -1}
+.editorial {display: flex; flex-direction: column; gap: .85rem}
+.editorial.featured {
+    background: linear-gradient(110deg,#e9f1e5,#f6f1dc);
+    border-color: #d6deca;
+    padding: clamp(1.3rem, 3vw, 2.1rem);
+}
+.edition-meta {color: var(--muted); font-size: .83rem}
+.edition-meta b {color: var(--green)}
+.editorial h2 {font-size: 1.36rem; letter-spacing: -.02em; line-height: 1.4}
+.editorial.featured h2 {font-size: clamp(1.5rem, 3vw, 2.05rem)}
+.reading-guide {color: var(--muted); line-height: 1.75; max-width: 45em}
+.reading-words {gap: .42rem; margin-bottom: .45rem}
+.reading-words span {font: 1.04rem Georgia,serif; padding: .25rem .53rem; border-radius: 6px; background: var(--tint)}
+.featured .reading-words span {background: #fffdf8cc}
+.editorial footer {margin-top: auto; border-top: 1px solid var(--line); padding-top: .85rem; justify-content: space-between}
+.editorial small, .reading-credit {color: var(--muted); font-size: .85rem}
+.reading-credit summary {cursor: pointer; color: var(--green); font-weight: 600}
+.reading-credit {line-height: 1.65; overflow-wrap: anywhere}
+.reading-credit p {margin-top: .35rem}
+@media (max-width: 760px) {
+    .editorial-list {grid-template-columns: minmax(0,1fr); gap: .9rem}
+    .journal-tabs {font-size: .84rem; justify-content: space-between; gap: .45rem}
+    .desk-intro:has(.import-reading) {gap: .55rem; flex-wrap: wrap}
+    .desk-intro:has(.import-reading) h1 {font-size: 1.6rem}
+    .daily-reading strong {width: 100%}
+    .daily-reading span {margin-left: 0; margin-right: auto}
+    .editorial.featured {padding: 1.1rem}
+    .editorial footer .button {padding-inline: .65rem}
+    .edition-meta {gap: .32rem .6rem}
+}

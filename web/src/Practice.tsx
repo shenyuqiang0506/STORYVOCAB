@@ -389,6 +389,17 @@ export function Practice({id, session}: { id: string; session: Session }) {
                         <button type="button" key={key} aria-pressed={mode === key}
                                 onClick={() => setMode(key)}>{label}</button>)}</div>
                 </header>
+                {story.attribution && <div className="reading-credit small">
+                    <details>
+                        <summary>{story.attribution.publication} · {story.attribution.date} · 来源与许可</summary>
+                        <p lang="en"><cite>{story.attribution.original_title}</cite></p>
+                        <p>{story.attribution.authors.join(', ')}</p>
+                        <p>{story.attribution.copyright}{story.attribution.changes && ' · ' + story.attribution.changes}</p>
+                        {story.attribution.url && <p>出处　{story.attribution.url}</p>}
+                        <p>许可　{story.attribution.license === 'https://creativecommons.org/licenses/by/4.0/' && 'CC BY 4.0 · '}{story.attribution.license}</p>
+                    </details>
+                    {!filling && <p>{story.guide}</p>}
+                </div>}
                 <form onSubmit={check}>
                     {filling && restored && <p className="muted small" role="status">已恢复上次作答，可以继续填写。</p>}
                     {filling && (!score || score.correct_count < score.total_count) && <p className="muted small">{score

@@ -1,6 +1,6 @@
 import {Suspense, useEffect, useState} from 'react';
 import {
-    api, beijingDay, feedback, formatTime, masteryLabels, masteryLevels, message,
+    beijingDay, feedback, formatTime, masteryLabels, masteryLevels,
     type History, type MasteryLevel, type Reviews, type Session, type Statistics
 } from './api';
 import {Icon} from './Icons';
@@ -12,6 +12,8 @@ import {currentGoal, StudyGoal, type GoalUpdate} from './StudyGoal';
 import {goalList, listProgress, lists, recommendWords, type ListId} from '../../shared/study-plan.mjs';
 import {ExamTags, ListPicker, ListStatus, useExamWords} from './ExamWords';
 import type {Snapshot} from './api';
+import {ReadingDesk, DailyReading} from './ReadingDesk';
+import {useResource} from './useResource';
 import {UpdateNotice} from './Updates';
 import {useGlobalJob, useResumeTodayJob} from './useGenerationJob';
 import {useTodaySnapshot} from './useTodaySnapshot';
@@ -20,28 +22,6 @@ const Dictionary = lazyWithRetry(() => import('./Dictionary').then(mod => ({defa
 const dayLabel = new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric', weekday: 'long'
 });
-
-function useResource<T>(path: string) {
-    const {version} = useGlobalJob();
-    const [value, setValue] = useState<T>();
-    const [error, setError] = useState('');
-    const [attempt, setAttempt] = useState(0);
-    useEffect(() => {
-        const controller = new AbortController();
-        const {signal} = controller;
-        setError('');
-        api<T>(path, {signal}).then(result => {
-            if (!signal.aborted) setValue(result);
-        }).catch(err => {
-            if (!signal.aborted) setError(message(err));
-        });
-        return () => controller.abort();
-    }, [path, version, attempt]);
-    const status = error ? <p className="muted" role="alert">{error} <button className="text-button"
-        onClick={() => setAttempt(n => n + 1)}>重试</button></p> :
-        !value && <p className="muted" role="status">正在加载…</p>;
-    return {value, status};
-}
 
 function RecentStories() {
     const {value, status} = useResource<History>('/generations?page=1');
@@ -56,7 +36,7 @@ function RecentStories() {
                 <span className="story-symbol"><Icon name={item.source === 'import' ? 'paper' : 'book'} size={22}/></span>
                 <span>
                     <strong>{item.title}</strong>
-                    <small>{item.source === 'import' ? '导入短文' : '生成短文'} · {item.input_words.length} 个目标词 · {formatTime(item.created_at)}</small>
+                    <small>{item.reading_id ? '外刊精读' : item.source === 'import' ? '导入短文' : '生成短文'} · {item.input_words.length} 个目标词 · {formatTime(item.created_at)}</small>
                 </span>
                 <Icon name="back" size={16}/>
             </a>) : <div className="first-story">
@@ -170,6 +150,7 @@ function Today({session, today, onGoalSave}: {
         </header>
         <UpdateNotice/>
         {list && reviews.value && <ExamProgress id={list.id} reviews={reviews.value} snapshot={snapshot}/>}
+        <DailyReading key={today + ':' + (snapshot?.synced_at ?? '') + ':' + session.goal_version}/>
         <div className="desk-columns"><RecentStories/><Revision {...reviews}/></div>
     </>;
 }
@@ -249,15 +230,14 @@ export function Platform({section, session, onGoalSave}: {
     const canGenerate = session.generation.mode === 'compatible';
     return <div className="study-desk">
         {path === '/' ? <Today key={today} session={session} today={today} onGoalSave={onGoalSave}/> : <>
-            <header className="desk-intro"><Icon name={icon} size={30}/><h1>{title}</h1></header>
-            {path === '/vocabulary' ? <Vocabulary/> : path === '/report' ? <Report/> : <>
+            <header className="desk-intro"><Icon name={icon} size={30}/><h1>{title}</h1>
+                {path === '/reading' && <a className="button subtle import-reading" href="/study/today?start=import">
+                    <Icon name="plus" size={16}/>导入文章</a>}
+            </header>
+            {path === '/vocabulary' ? <Vocabulary/> : path === '/report' ? <Report/> :
+                path === '/reading' ? <ReadingDesk key={today} session={session}/> : <>
                 <section className="desk-panel module-intro">
-                    {path === '/reading' ? <>
-                        <h2>用自己的文章精读</h2>
-                        <p>粘贴英文原文，选出想练的词。逐句查看译文，再用原文做挖空练习。</p>
-                        <a className="button primary" href="/study/today?start=import">导入文章 <Icon name="arrow"/></a>
-                        <small>外刊文章库与个性化推荐尚未开放。</small>
-                    </> : path === '/exams' ? <>
+                    {path === '/exams' ? <>
                         <h2>分级阅读练习</h2>
                         <p>{canGenerate ? '选择词汇，按考试风格生成阅读短文。' : '从备考词表选词，导入自己的阅读材料练习。'}</p>
                         <div className="exam-links">{lists.map(list =>
