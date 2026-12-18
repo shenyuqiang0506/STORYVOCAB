@@ -277,6 +277,74 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
     t.mock.timers.enable({apis: ['Date'], now: Date.now() + step});
     await admin2.call('/admin/login', {body: {code: codeFor(challenge.setup.secret)}});
 
+    await t.test('only approved in-site readings go live at the scheduled China time, and withdrawal blocks direct opens', async () => {
+        const path = '/admin/readings';
+        const draft = {action: 'create', title: '绿色城市', topic: '自然', focus: '理解细节', guide: '作者如何解决问题？',
+            level: '四级', en_paragraphs: ['City gardens provide shade and shelter for families.'],
+            vocabulary: [{word: 'shade', meaning: '阴凉处'}, {word: 'shelter', meaning: '庇护'}],
+            source: {publication: '词境', authors: ['Test'], original_title: 'Green Cities', date: '2026-01-01',
+                license: '原创', copyright: 'Test'}, state: 'published'};
+        await alice.call(path, {status: 401});
+        await alice.call(path, {body: draft, status: 401});
+        const {id, revision} = await admin1.call(path, {body: draft});
+        const visible = async () => (await alice.call('/reading')).items.find(x => x.id === id);
+        assert.equal(await visible(), undefined);
+        const url = '/reading/' + id + '/open';
+        await alice.call(url, {body: {}, status: 404});
+        await admin1.call(path, {body: {...draft, title: 'Copy'}, status: 409});
+        const publish = {action: 'publish', id, revision};
+        await admin1.call(path, {body: publish, status: 400});
+        const date = new Date(Date.now() + 8 * 3600000 + 120000).toISOString().slice(0, 16);
+        const scheduled = await admin1.call(path, {body: {...publish, confirmed: true, schedule: date}});
+        assert.equal((await admin1.call(path + '/' + id)).state, 'scheduled');
+        assert.equal(await visible(), undefined);
+        await admin2.call(path, {body: {...draft, action: 'save', id, revision}, status: 409});
+        const now = Date.now();
+        t.mock.timers.setTime(now + 121000);
+        assert.equal((await visible()).title, '绿色城市');
+        assert.equal((await admin1.call(path + '/' + id)).state, 'published');
+        await admin1.call(path, {body: {action: 'archive', id, revision: scheduled.revision}});
+        assert.equal(await visible(), undefined);
+        await alice.call(url, {body: {}, status: 404});
+        t.mock.timers.setTime(now);
+    });
+
+    await t.test('automatic collection inserts one private draft per source and preserves editorial changes', async () => {
+        const {collectBatch} = await import('../api/reading/pipeline.mjs');
+        const item = {title: 'Plants', by: 'A Bell', date: '2026-03-12', url: 'https://ourworldindata.org/plants'};
+        const page = `<link rel="canonical" href="${item.url}"><article>
+            <p class="article-block__text">${'The new garden creates green space for local families. '.repeat(16)}</p>
+            <code class="wp-code-snippet__code">A Bell (2026) - “Plants”</code>
+            <p>Articles produced by Our World in Data are completely open access under the
+            <a href="https://creativecommons.org/licenses/by/4.0/">licence</a></p></article>`;
+        const run = () => collectBatch(db, 'owid', [item], async () => new Response(page));
+        await Promise.all([run(), run()]);
+        const path = '/admin/readings';
+        const list = (await admin1.call(path)).items.filter(x => x.title === 'Plants');
+        assert.equal(list.length, 1);
+        const article = await admin1.call(path + '/' + list[0].id);
+        assert.equal(article.state, 'draft');
+        assert.equal((await alice.call('/reading')).items.some(x => x.id === article.id), false);
+        await admin1.call(path, {body: {...article, action:'publish', confirmed:true}, status:400});
+        await admin1.call(path, {body: {...article, action:'save', title:'城市花园', source:{license:'other'}}});
+        await run();
+        const saved = await admin1.call(path + '/' + article.id);
+        assert.equal(saved.title, '城市花园');
+        assert.equal(saved.source.license, 'https://creativecommons.org/licenses/by/4.0/');
+        await alice.call(path + '/collect', {body: {provider:'owid'}, status:401});
+        await admin1.call(path + '/collect', {body: {provider:'github'}, status:400});
+    });
+
+    await t.test('a withdrawn built-in reading stays withdrawn after initialization', async () => {
+        const path = '/admin/readings';
+        const [row] = (await admin1.call(path + '?state=published')).items;
+        await admin1.call(path, {body: {action: 'archive', id: row.id, revision: row.revision}});
+        await createIndexes(db);
+        assert.equal((await admin1.call(path + '/' + row.id)).state, 'archived');
+        assert.equal((await alice.call('/reading')).items.some(x => x.id === row.id), false);
+        await alice.call('/reading/' + row.id + '/open', {body: {}, status: 404});
+    });
+
     await t.test('private paper intake, review, stale writes, archive, recovery and removal', async () => {
         const path = '/admin/papers';
         const draft = {action: 'create', title: 'Reading [1]', year: 2025, exam: 'postgraduate1',

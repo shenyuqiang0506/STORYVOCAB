@@ -1,6 +1,7 @@
 import {randomBytes, timingSafeEqual} from 'node:crypto';
 import {loadModels, usageSummary} from './ai-settings.mjs';
 import {recordAdminAudit} from './admin-audit.mjs';
+import {registerAdminReadings} from './admin-readings.mjs';
 import {registerAdminPapers} from './admin-papers.mjs';
 import {registerAdminSettings} from './admin-settings.mjs';
 import {registerAdminSystem} from './admin-system.mjs';
@@ -415,6 +416,7 @@ export function registerAdmin(app, db, origin) {
         });
     });
 
+    registerAdminReadings(app, db, requireAdmin);
     registerAdminPapers(app, db, requireAdmin);
     registerAdminUsers(app, db, origin, requireAdmin);
     registerAdminSettings(app, db, requireAdmin);

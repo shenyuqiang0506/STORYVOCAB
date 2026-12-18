@@ -3,6 +3,7 @@ import {BrandMark, Icon} from './Icons';
 import {api, ApiError, initialSession, message} from './api';
 import './admin.css';
 import {CostSummary, FeedbackList, formatCost, ModelSettings, SharedAddresses, type Operations} from './AdminOperations';
+import {AdminReadings} from './AdminReadings';
 import {AdminPapers} from './AdminPapers';
 
 const accountTypes: Record<string, string> = {
@@ -25,6 +26,12 @@ const registrationLabels: Record<string, string> = {
     closed: '关闭注册',
 };
 const auditLabels: Record<string, string> = {
+    'reading.collect': '采集外刊',
+    'reading.create': '导入外刊',
+    'reading.save': '保存外刊',
+    'reading.publish': '审核发布外刊',
+    'reading.archive': '下架或归档外刊',
+    'reading.reopen': '外刊转为草稿',
     'paper.create': '新建试卷',
     'paper.save': '修改试卷',
     'paper.review': '校对试卷',
@@ -54,7 +61,7 @@ const clockFormat = new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai',
 const number = new Intl.NumberFormat('zh-CN');
 const chartColors = ['#216955', '#77b5a1', '#e3b768', '#64829c', '#aa8880', '#a5b685'];
 
-type AdminTab = 'overview' | 'users' | 'papers' | 'settings' | 'system';
+type AdminTab = 'overview' | 'users' | 'papers' | 'readings' | 'settings' | 'system';
 type AdminSession = { enabled: boolean; enrolled: boolean; authenticated: boolean };
 
 type TokenBucket = { prompt_tokens: number; completion_tokens: number; total_tokens: number };
@@ -1506,6 +1513,7 @@ const tabs: Array<[AdminTab, string]> = [
     ['overview', '数据概览'],
     ['users', '用户管理'],
     ['papers', '题库管理'],
+    ['readings', '外刊管理'],
     ['settings', '站点设置'],
     ['system', '系统与安全'],
 ];
@@ -1531,7 +1539,12 @@ export function Admin() {
         return () => controller.abort();
     }, []);
 
+    function discardReadingEdits() {
+        return !document.querySelector('.edition-editor[data-dirty=true]') || confirm('外刊草稿尚未保存，确定放弃修改？');
+    }
+
     function switchTab(next: AdminTab) {
+        if (tab === next || !discardReadingEdits()) return;
         setTab(next);
         const url = new URL(window.location.href);
         if (next === 'overview') url.searchParams.delete('tab');
@@ -1540,6 +1553,7 @@ export function Admin() {
     }
 
     async function logout() {
+        if (!discardReadingEdits()) return;
         setError('');
         setBusy(true);
         try {
@@ -1573,6 +1587,7 @@ export function Admin() {
             {tab === 'overview' && <OverviewTab/>}
             {tab === 'users' && <UsersTab/>}
             {tab === 'papers' && <AdminPapers/>}
+            {tab === 'readings' && <AdminReadings/>}
             {tab === 'settings' && <SettingsTab/>}
             {tab === 'system' && <SystemTab/>}
         </main> : <main className="admin-auth">

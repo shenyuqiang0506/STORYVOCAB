@@ -1,0 +1,36 @@
+.edition-admin > .admin-flex-between, .edition-editor > .admin-flex-between {margin: 0}
+.edition-admin {overflow-wrap: anywhere; grid-template-columns: minmax(0, 1fr)}
+.edition-actions {display: flex; gap: .6rem; flex-wrap: wrap}
+.admin .edition-primary {background: var(--green); border-color: var(--green); color: white}
+.admin .edition-primary:hover:enabled {background: #124c3b; color: white}
+.edition-admin button:disabled {opacity: .55}
+.edition-states {display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .7rem}
+.edition-states button {justify-content: space-between; padding: .85rem 1.1rem; border-radius: 12px; color: var(--muted)}
+.edition-states b {font-size: 1.4rem; color: var(--ink)}
+.edition-states [aria-pressed=true] {background: #e7f3ec; color: var(--green); border-color: #8cbca6}
+.edition-row {display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .35rem 1.4rem; padding: 1rem 0; border-top: 1px solid var(--line)}
+.edition-row strong {font-size: 1rem; line-height: 1.45}
+.edition-row > span {color: var(--muted); font-size: .82rem}
+.edition-row:last-child {padding-bottom: 0}
+.edition-empty {text-align: center; padding: 2.6rem .5rem; color: var(--muted)}
+.edition-sources summary {font-weight: 600; color: var(--green); cursor: pointer}
+.edition-sources p, .edition-credit p {margin-top: .45rem; line-height: 1.55}
+.edition-sources section, .edition-sources details {margin-top: 1rem; border-top: 1px solid var(--line); padding-top: 1rem}
+.edition-fields {border: 0; padding: 0; margin: 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; gap: 1.4rem}
+.edition-fields label, .edition-schedule {display: grid; gap: .4rem; grid-template-columns: minmax(0, 1fr); font-weight: 550}
+.edition-fields :is(input, textarea, select), .edition-schedule input {width: 100%; min-width: 0; max-width: 100%; padding: .6rem; font: inherit; font-weight: 400; border: 1px solid #ccd9d2; border-radius: 8px; background-color: var(--paper); color: var(--ink)}
+.edition-fields textarea {resize: vertical; line-height: 1.6}
+.edition-fields .edition-original {min-height: 26rem; font: 1.07rem/1.7 Georgia, serif}
+.edition-fields :disabled {opacity: 1; -webkit-text-fill-color: var(--ink); background-color: var(--canvas)}
+.edition-credit {padding: .95rem; border-radius: 8px; background: var(--canvas); line-height: 1.5}
+.edition-schedule {max-width: 23rem}
+.edition-editor .admin-check input {width: 1.1rem; height: 1.1rem; flex-shrink: 0}
+@media (max-width: 800px) {
+    .edition-fields {grid-template-columns: minmax(0, 1fr)}
+    .edition-fields .edition-original {min-height: 17rem}
+    .edition-states {grid-template-columns: repeat(2, minmax(0, 1fr))}
+    .edition-states button {padding: .6rem .8rem}
+    .edition-row {grid-template-columns: minmax(0, 1fr) auto; column-gap: .65rem}
+    .edition-row > span {grid-area: 2/1}
+    .edition-row button {grid-area: 1/2/3}
+}

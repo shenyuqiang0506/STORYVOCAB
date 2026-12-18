@@ -1,0 +1,275 @@
+import {useEffect, useRef, useState} from 'react';
+import {api, beijingDay, formatTime, message, type Attribution} from './api';
+import {Icon} from './Icons';
+import {readingFile, type Chapter} from './readingFile';
+import './admin-readings.css';
+
+const path = '/admin/readings';
+const states = {draft: '待审核', scheduled: '定时发布', published: '已发布', archived: '已下架'};
+type State = keyof typeof states;
+type Entry = {
+    id: string; title: string; revision: number; state: State; publication: string; level?: string;
+    word_count: number; updated_at: string; publish_at?: string;
+};
+type Detail = Entry & {
+    source: Attribution; provider: string; en_paragraphs: string[]; zh_paragraphs?: string[];
+    topic: string; focus: string; guide: string; vocabulary: {word: string; meaning: string}[];
+};
+type List = {items: Entry[]; counts: Record<State, number>};
+type Batch = {date: string; added: number; attempted: number; failures: {title: string; reason: string}[]};
+type Catalog = Record<'plos' | 'owid' | 'github', {
+    date: string; checked?: string; stale: boolean; batch?: Batch;
+    items: {title?: string; name?: string; dates?: string[]}[]
+}>;
+type Action = 'create' | 'save' | 'publish' | 'archive' | 'reopen';
+const labels = {plos: 'PLOS', owid: 'Our World in Data', github: '杂志刊期'};
+const asDate = (date: string) => new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23'
+}).format(new Date(date));
+
+function Sources({catalog, busy, collect}: {
+    catalog: Catalog; busy: boolean; collect: (key: 'plos' | 'owid') => void
+}) {
+    return <details className="admin-panel admin-pad edition-sources">
+        <summary>采集记录与来源</summary>
+        <p className="muted">从最近的目录中依次提取尚未收录的正文，每个来源每次最多两篇。所有新稿都需要审核。</p>
+        {(Object.keys(labels) as Array<keyof Catalog>).map(key => {
+            const {batch, date, checked, stale, items} = catalog[key];
+            return <section key={key}>
+                <div className="admin-flex-between">
+                    <div><h2>{labels[key]}</h2>
+                        <p className="admin-subnote">{stale ? '更新失败，沿用目录' : '目录更新'} · {checked ? formatTime(checked) : date}
+                            {key !== 'github' && ' · ' + items.length + ' 篇候选'}</p></div>
+                    {key !== 'github' && <button disabled={busy} onClick={() => collect(key)}>采集下一批</button>}
+                </div>
+                {batch && <p>{formatTime(batch.date)} · 尝试 {batch.attempted} 篇，新增 {batch.added} 份草稿</p>}
+                {!!batch?.failures.length && <details><summary>待处理 {batch.failures.length} 篇</summary>
+                    {batch.failures.map(f => <p key={f.title}>{f.reason} · {f.title}</p>)}</details>}
+                {key === 'github' && items.map(m => <p key={m.name}>{m.name} · 最新一期 {m.dates?.[0]}</p>)}
+            </section>;
+        })}
+    </details>;
+}
+
+function Editor({entry, close, done}: {
+    entry: Detail | null; close: () => void; done: (row: Entry) => void;
+}) {
+    const form = useRef<HTMLFormElement>(null);
+    const [busy, setBusy] = useState(false);
+    const [dirty, setDirty] = useState(false);
+    const [error, setError] = useState('');
+    const [confirmed, setConfirmed] = useState(false);
+    const [schedule, setSchedule] = useState('');
+    const [chapters, setChapters] = useState<Chapter[]>([]);
+    const [english, setEnglish] = useState(entry?.en_paragraphs.join('\n\n') ?? '');
+    const [title, setTitle] = useState(entry?.title ?? '');
+    const [original, setOriginal] = useState(entry?.source.original_title ?? '');
+    const source = entry?.source;
+    const editable = !entry || entry.state === 'draft';
+    const manual = !entry || entry.provider === 'manual';
+    const paragraphs = english.split(/\n+/).map(x => x.trim()).filter(Boolean);
+    const words = english.match(/[a-z]+(?:[’'-][a-z]+)*/gi)?.length ?? 0;
+    useEffect(() => {
+        if (!dirty) return;
+        const warn = (e: BeforeUnloadEvent) => {e.preventDefault(); e.returnValue = true;};
+        window.addEventListener('beforeunload', warn);
+        return () => window.removeEventListener('beforeunload', warn);
+    }, [dirty]);
+    function change() {setDirty(true); setConfirmed(false); setError('');}
+    function choose(chapter: Chapter) {
+        change();
+        setEnglish(chapter.english);
+        setTitle(chapter.title.slice(0, 150));
+        setOriginal(chapter.title);
+    }
+    async function load(file: File) {
+        if (english && !confirm('用导入文章替换当前正文和标题？')) return;
+        setBusy(true);
+        try {
+            const list = await readingFile(file);
+            setChapters(list);
+            choose(list[0]);
+        } catch (e) {setError(message(e));}
+        finally {setBusy(false);}
+    }
+    function fields() {
+        const data = new FormData(form.current!);
+        const get = (name: string) => String(data.get(name) ?? '').trim();
+        const vocabulary = get('vocabulary').split(/\n/).map(line => line.trim()).filter(Boolean).map(line => {
+            const [word, ...definition] = line.split(/\s+/);
+            return {word, meaning: definition.join(' ')};
+        });
+        return {title, topic: get('topic'), focus: get('focus'), guide: get('guide'), level: get('level'),
+            vocabulary, en_paragraphs: paragraphs, zh_paragraphs: get('zh') ? get('zh').split(/\n+/) : [],
+            source: manual ? {publication: get('publication'), authors: get('authors').split(/[、,，]/).map(a => a.trim()).filter(Boolean),
+                original_title: original, date: get('date'), url: get('url'), copyright: get('copyright'),
+                license: get('license'), changes: get('changes')} : undefined};
+    }
+    async function submit(action: Action) {
+        if (busy) return;
+        if (action === 'archive' && !confirm('该文章将从公共库移除。已有的个人练习将保留，确定继续？')) return;
+        if (action === 'reopen' && entry?.state !== 'archived' && !confirm('转回草稿将停止展示或取消定时发布，确定继续？')) return;
+        const body = {id: entry?.id, revision: entry?.revision, action, confirmed, schedule,
+            ...(['create', 'save'].includes(action) ? fields() : {})};
+        setError(''); setBusy(true);
+        try {done(await api<Entry>(path, {body}));}
+        catch (e) {setError(message(e));}
+        finally {setBusy(false);}
+    }
+    return <section data-dirty={dirty} className="admin-panel admin-pad edition-editor admin-form-stack">
+        <div className="admin-flex-between">
+            <button disabled={busy} onClick={() => {if (!dirty || confirm('未保存的修改将丢失，确定返回？')) close();}}>
+                <Icon name="back" size={15}/>外刊列表</button>
+            <h2>{entry ? states[entry.state] : '导入文章'}{entry?.publish_at && ' · ' + asDate(entry.publish_at)}</h2>
+        </div>
+        <form ref={form} onChange={change} onSubmit={e => e.preventDefault()}>
+            <fieldset disabled={busy || !editable} className="edition-fields">
+                <div className="admin-form-stack">
+                    {editable && manual && <>
+                        <label>本地文件 · TXT、Markdown 或 EPUB<input type="file" accept=".txt,.md,.markdown,.epub"
+                            onChange={e => {const file = e.target.files?.[0]; if (file) void load(file); e.target.value = '';}}/></label>
+                        {chapters.length > 1 && <label>选择章节<select onChange={e => choose(chapters[Number(e.target.value)])}>
+                            {chapters.map((c, i) => <option key={i} value={i}>{i + 1} · {c.title.slice(0, 65)}</option>)}</select></label>}
+                    </>}
+                    <label>文章标题<input name="title" value={title} maxLength={150} onChange={e => setTitle(e.target.value)}/></label>
+                    <label>英文正文 · {words} 词 · {paragraphs.length} 段
+                        <textarea lang="en" className="edition-original" name="english" placeholder="每段单独一行，最多 30 段、2000 词"
+                            value={english} onChange={e => setEnglish(e.target.value)}/></label>
+                    <label>中文译文（选填）<textarea rows={5} name="zh" placeholder="每段一行，按顺序与原文对应"
+                        defaultValue={entry?.zh_paragraphs?.join('\n\n')}/></label>
+                </div>
+                <div className="admin-form-stack">
+                    <h2>选读与练习</h2>
+                    <div className="admin-form-cols">
+                        <label>主题<input name="topic" placeholder="如 科技" defaultValue={entry?.topic}/></label>
+                        <label>难度<select name="level" defaultValue={entry?.level ?? ''}>
+                            <option value="">暂未分级</option>{['四级','六级','考研','雅思'].map(t => <option key={t}>{t}</option>)}
+                        </select></label>
+                    </div>
+                    <label>训练重点<input name="focus" placeholder="如 作者态度" defaultValue={entry?.focus}/></label>
+                    <label>导读<textarea name="guide" rows={3} defaultValue={entry?.guide}/></label>
+                    <label>重点词与释义 · 每行一组，2–20 组<textarea name="vocabulary" rows={5}
+                        placeholder={'climate 气候\nshelter 庇护'} defaultValue={entry?.vocabulary.map(v => v.word + ' ' + v.meaning).join('\n')}/></label>
+                    <h2>来源与许可</h2>
+                    {manual ? <>
+                        <div className="admin-form-cols">
+                            <label>刊物名称<input name="publication" defaultValue={source?.publication}/></label>
+                            <label>原刊日期<input type="date" name="date" defaultValue={source?.date || beijingDay()}/></label>
+                        </div>
+                        <label>原题<input name="original_title" value={original} onChange={e => setOriginal(e.target.value)}/></label>
+                        <label>作者（用顿号分隔）<input name="authors" defaultValue={source?.authors.join('、')}/></label>
+                        <label>版权署名<input name="copyright" defaultValue={source?.copyright}/></label>
+                        <label>使用许可<input name="license" placeholder="如 原创、授权范围或许可名称" defaultValue={source?.license}/></label>
+                        <label>出处（选填）<input name="url" defaultValue={source?.url}/></label>
+                        <label>修改说明（选填）<input name="changes" defaultValue={source?.changes}/></label>
+                    </> : source && <div className="edition-credit">
+                        <b>{source.publication} · {source.date}</b><p>{source.original_title}</p>
+                        <p>{source.authors.join('、')}</p><p>{source.copyright}</p><p>{source.url}</p>
+                        <p>{source.license}</p><p>{source.changes}</p></div>}
+                </div>
+            </fieldset>
+        </form>
+        {entry && editable && !dirty && <>
+            <label className="edition-schedule">定时发布（北京时间，留空立即发布）
+                <input type="datetime-local" value={schedule} onChange={e => setSchedule(e.target.value)}/></label>
+            <label className="admin-check"><input name="confirmed" type="checkbox" checked={confirmed}
+                onChange={e => setConfirmed(e.target.checked)}/>已审核正文、词义和署名，确认允许在词境内公开展示此选段及练习。</label>
+        </>}
+        {error && <p role="alert" className="error">{error}</p>}
+        <div className="edition-actions">
+            {editable && <button className="edition-primary" disabled={busy || !dirty}
+                onClick={() => void submit(entry ? 'save' : 'create')}>保存草稿</button>}
+            {entry && editable && !dirty && <button className="edition-primary" disabled={busy || !confirmed}
+                onClick={() => void submit('publish')}>{schedule ? '审核并定时发布' : '审核并发布'}</button>}
+            {!editable && <button disabled={busy} onClick={() => void submit('reopen')}>转回草稿</button>}
+            {entry && entry.state !== 'archived' && <button disabled={busy || dirty} onClick={() => void submit('archive')}>
+                {entry.state === 'published' ? '下架' : '归档'}</button>}
+        </div>
+    </section>;
+}
+
+export function AdminReadings() {
+    const [state, setState] = useState<State>('draft');
+    const [page, setPage] = useState(1);
+    const [version, setVersion] = useState(0);
+    const [listing, setListing] = useState<List>();
+    const [catalog, setCatalog] = useState<Catalog>();
+    const [editor, setEditor] = useState<Detail | null>();
+    const [error, setError] = useState('');
+    const [notice, setNotice] = useState('');
+    const [busy, setBusy] = useState(false);
+    useEffect(() => {
+        const controller = new AbortController();
+        const {signal} = controller;
+        setError(''); setListing(undefined);
+        Promise.all([api<List>(path + '?state=' + state + '&page=' + page, {signal}),
+            api<Catalog>(path + '/sources', {signal})]).then(([list, info]) => {
+                if (signal.aborted) return;
+                setListing(list); setCatalog(info);
+            }).catch(e => {if (!signal.aborted) setError(message(e));});
+        return () => controller.abort();
+    }, [state, page, version]);
+    async function open(id: string, saved = false) {
+        setBusy(true); setError(''); setNotice('');
+        try {
+            setEditor(await api<Detail>(path + '/' + id));
+            if (saved) setNotice('草稿已保存。核对内容后，在下方确认审核并选择发布时间。');
+            window.scrollTo(0, 0);
+        } catch (e) {setError(message(e));}
+        finally {setBusy(false);}
+    }
+    async function collect(provider: 'plos' | 'owid') {
+        setBusy(true); setError(''); setNotice('正在采集 ' + labels[provider] + '…');
+        try {
+            const result = await api<Batch>(path + '/collect', {body: {provider}});
+            setNotice(labels[provider] + ' 新增 ' + result.added + ' 份草稿' + (result.failures.length ? '，待处理原因见采集记录。' : '。'));
+            setState('draft'); setPage(1); setVersion(v => v + 1);
+        } catch (e) {setNotice(''); setError(message(e));}
+        finally {setBusy(false);}
+    }
+    function done(row: Entry) {
+        setPage(1); setState(row.state); setVersion(v => v + 1);
+        if (row.state === 'draft') void open(row.id, true);
+        else {
+            setEditor(undefined); setNotice(row.title + ' · ' + states[row.state]); window.scrollTo(0, 0);
+        }
+    }
+    return <div className="edition-admin admin-stack">
+        <div className="admin-flex-between">
+            <h1>外刊管理中心</h1>
+            {editor === undefined && <div className="edition-actions">
+                <button disabled={busy} onClick={() => {setVersion(v => v + 1); setNotice('');}}><Icon name="refresh" size={16}/>刷新</button>
+                <button disabled={busy} className="edition-primary" onClick={() => {setEditor(null); setNotice(''); setError('');}}>
+                    <Icon name="pen" size={16}/>导入文章</button>
+            </div>}
+        </div>
+        {error && <p role="alert" className="error">{error}</p>}
+        {notice && <p role="status">{notice}</p>}
+        {editor !== undefined ? <Editor key={editor?.id + '-' + editor?.revision} entry={editor}
+            close={() => {setEditor(undefined); setVersion(v => v + 1);}} done={done}/> : <>
+            <div className="edition-states">{(Object.keys(states) as State[]).map(key =>
+                <button key={key} disabled={busy} aria-pressed={key === state} onClick={() => {setState(key); setPage(1); setNotice('');}}>
+                    {states[key]}<b>{listing?.counts[key] ?? '–'}</b>
+                </button>)}</div>
+            <section className="admin-panel admin-pad">
+                <div className="admin-flex-between"><h2>{states[state]}文章</h2><span className="admin-subnote">北京时间</span></div>
+                {!listing && !error && <p>正在读取…</p>}
+                {listing?.items.length === 0 && <p className="edition-empty">{state === 'draft'
+                    ? '暂无待审核文章。可导入文章，或在下方选择来源采集。' : '此处暂无文章。'}</p>}
+                {listing?.items.map(row => <article className="edition-row" key={row.id}>
+                    <div><strong>{row.title}</strong>
+                        <p className="admin-subnote">{[row.publication, row.level, row.word_count + ' 词'].filter(Boolean).join(' · ')}</p>
+                    </div>
+                    <span>{row.publish_at ? '发布 ' + asDate(row.publish_at) : '更新 ' + formatTime(row.updated_at)}</span>
+                    <button disabled={busy} onClick={() => void open(row.id)}>{state === 'draft' ? '编辑审核' : '查看'}</button>
+                </article>)}
+                {listing && (page > 1 || listing.counts[state] > 15) && <div className="admin-pager">
+                    <button disabled={busy || page === 1} onClick={() => setPage(page - 1)}>上一页</button>
+                    <span>{page} / {Math.ceil(listing.counts[state] / 15)}</span>
+                    <button disabled={busy || page * 15 >= listing.counts[state]} onClick={() => setPage(page + 1)}>下一页</button>
+                </div>}
+            </section>
+            {catalog && <Sources catalog={catalog} busy={busy} collect={key => void collect(key)}/>}
+        </>}
+    </div>;
+}
