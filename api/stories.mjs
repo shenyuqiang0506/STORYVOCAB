@@ -547,7 +547,7 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
             stories.find({user_id, history_version, reading_id: {$type: 'string'}},
                 {projection: {reading_id: 1}}).toArray(),
             current ? [current] : articles.find(liveFilter(), {projection: {
-                en_paragraphs: 0, zh_paragraphs: 0, digest: 0
+                en_paragraphs: 0, zh_paragraphs: 0, digest: 0, pairs: 0, questions: 0, quota_receipts: 0
             }}).sort({publish_at: -1, _id: 1}).toArray()
         ]);
         return picks(snapshot?.items, study_goal?.topics, history, studyDate(), library);
@@ -564,9 +564,15 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
         const [item] = await readingList(req.session, article);
         if (item?.storyId) return res.json({id: item.storyId});
         const material = readingMaterial(reading_id, item.matches, article);
-        const story = {...importStory(material), attribution: material.source, guide: material.guide};
+        const story = {...importStory(material), attribution: material.source, guide: material.guide, level: material.level};
+        let comprehension_key;
+        if (material.pairs && material.questions) {
+            story.paragraphs = story.paragraphs.map(({en}, i) => ({en, sentences:material.pairs[i]}));
+            story.questions = material.questions.map(({stem, options}) => ({stem, options}));
+            comprehension_key = material.questions.map(({answer, evidence, explanation}) => ({answer, evidence, explanation}));
+        }
         try {
-            const saved = await save(req.session, 'import', {story, reading_id});
+            const saved = await save(req.session, 'import', {story, reading_id, ...(comprehension_key && {comprehension_key})});
             return res.status(201).json({id: saved.id});
         } catch (err) {
             if (err.code !== 11000) throw err;
@@ -862,8 +868,23 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
     });
 
     app.get('/api/generations/:id', authorize, async (req, res) => {
-        const {_id, story, source, created_at} = await ownStory(db, req.session.user_id, req.params.id);
-        res.json({id: _id, story, source, created_at});
+        const {_id, story, source, created_at, comprehension} = await ownStory(db, req.session.user_id, req.params.id);
+        res.json({id: _id, story, source, created_at, comprehension});
+    });
+
+    app.post('/api/generations/:id/comprehension', authorize, async (req, res) => {
+        const {user_id, history_version} = req.session;
+        const {_id, comprehension_key: key} = await storedStory(db, user_id, req.params.id);
+        if (!key?.length) throw new HttpError(404, 'questions_missing', '该篇文章暂无阅读理解题。');
+        const answers = req.body?.answers;
+        if (!Array.isArray(answers) || answers.length !== key.length || !answers.every(a => ['A','B','C','D'].includes(a))) {
+            throw badInput('请完成所有阅读理解题。');
+        }
+        const items = key.map((q, i) => ({...q, selected: answers[i]}));
+        const comprehension = {items, correct:items.filter(q => q.selected === q.answer).length, checked_at:new Date()};
+        const saved = await stories.updateOne({_id, user_id, history_version}, {$set:{comprehension}});
+        if (!saved.matchedCount) throw new HttpError(404, 'story_not_found', '找不到这篇外刊。');
+        res.json(comprehension);
     });
 
     app.post('/api/generations/:id/paragraphs/:index/translate', authorize, async (req, res) => {

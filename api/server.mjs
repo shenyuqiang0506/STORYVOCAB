@@ -1,3 +1,4 @@
+import {startReadingWorker} from './reading/worker.mjs';
 import {startReadingSync} from './reading/library.mjs';
 import express from 'express';
 import {registerAccountData} from './account-data.mjs';
@@ -102,11 +103,13 @@ app.use((error, _req, res, _next) => {
     return res.status(503).json({code: 'service_unavailable', message: '词境服务暂不可用，请稍后重试。'});
 });
 
+const stopReadingWorker = process.env.TEST_MONGODB_URI ? null : startReadingWorker(db);
 const stopReadingSync = process.env.READING_SYNC === 'off' || process.env.TEST_MONGODB_URI
     ? null : startReadingSync(db);
 const server = app.listen(3000, '0.0.0.0', () => console.log('StoryVocab API listening on :3000'));
 for (const signal of ['SIGINT', 'SIGTERM']) {
     process.once(signal, () => {
+        stopReadingWorker?.();
         stopReadingSync?.();
         clearInterval(recovery);
         server.close(() => client.close());

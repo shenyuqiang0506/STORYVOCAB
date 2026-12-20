@@ -703,6 +703,63 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
     });
     assert.equal(upgraderRes.status, 201);
 
+    await t.test('editors review lessons and students get grading with evidence only after submitting answers', async () => {
+        const path = '/admin/readings';
+        process.env.AI_MODE = 'compatible';
+        process.env.AI_BASE_URL = 'https://api.deepseek.com';
+        process.env.AI_MODEL = 'deepseek-flash';
+        await bob.call(path + '/automation', {body:{enabled:true}, status:401});
+        assert.equal((await admin1.call(path + '/automation', {body:{enabled:false}})).enabled, false);
+        const articles = db.collection('reading_articles');
+        await articles.insertOne({_id:'auto-preview', id:'auto-preview', digest:'auto-preview', state:'draft',
+            revision:1, provider:'plos', vocabulary:[], source:{license:'https://creativecommons.org/licenses/by/4.0/'}});
+        await admin1.call(path + '/automation', {body:{enabled:true}});
+        assert.equal((await admin1.call(path)).items.find(row => row.id === 'auto-preview').ai.status, 'queued');
+        assert.equal((await admin1.call(path + '/auto-preview')).ai.status, 'queued');
+        await admin1.call(path + '/automation', {body:{enabled:false}});
+        assert.equal((await admin1.call(path + '/auto-preview')).ai, undefined);
+        await articles.deleteOne({_id:'auto-preview'});
+        const draft = {action:'create', title:'The Park', en_paragraphs:['Rain filled the pond. Frogs returned.'], vocabulary:[],
+            source:{publication:'词境', date:'2026-01-01', original_title:'The Park', authors:['Test'], copyright:'Test',license:'原创'}};
+        const {id, revision} = await admin1.call(path, {body:draft});
+        const body = {id,revision,action:'process',confirmed:true};
+        await admin1.call(path, {body:{...body,confirmed:false},status:400});
+        const job = await admin1.call(path, {body});
+        await admin1.call(path, {body,status:409});
+        await admin1.call(path, {body:{...draft,id,revision:job.revision,action:'save'},status:409});
+        const {runReadingJob} = await import('../api/reading/worker.mjs');
+        const output = {title:'雨后的池塘', guide:'想一想前后变化。', level:'四级', level_reason:'句式简单。', topic:'自然',focus:'细节',
+            translations:[{id:1,zh:'雨水注满池塘。'},{id:2,zh:'青蛙回来了。'}],
+            vocabulary:[{word:'pond', meaning:'池塘'},{word:'returned', meaning:'回来'}],
+            questions:['What fell?', 'What filled up?', 'Who returned?'].map((stem,i)=>({
+                stem,options:['Rain','A pond','Frogs','Birds'],answer:'ABC'[i],evidence:i===2?2:1,explanation:'题目解析示例'}))};
+        const result = await runReadingJob(db,async()=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(output)}}]}));
+        assert.equal(result.status,'ready');
+        const edited = await admin1.call(path + '/' + id);
+        assert.equal(edited.state,'draft');
+        assert.equal(edited.questions.length,3);
+        assert.equal(edited.pairs[0][1].en,'Frogs returned.');
+        await admin1.call(path,{body:{...body,revision:edited.revision},status:400});
+        await bob.call('/reading/' + id + '/open',{body:{},status:404});
+        const update = {...edited,action:'save',translations:[{id:1,zh:'雨水灌满了池塘。'},output.translations[1]]};
+        const saved = await admin1.call(path,{body:update});
+        await admin1.call(path,{body:{action:'publish',confirmed:true,id,revision:saved.revision}});
+        const opened = await bob.call('/reading/' + id + '/open',{body:{},status:201});
+        const record = '/generations/' + opened.id;
+        const {story} = await bob.call(record);
+        assert.equal(story.paragraphs[0].sentences[0].zh,'雨水灌满了池塘。');
+        assert.equal(story.level,'四级');
+        assert.deepEqual(Object.keys(story.questions[0]).sort(),['options','stem']);
+        const answers = ['A','D','C'];
+        await alice.call(record + '/comprehension',{body:{answers},status:404});
+        await bob.call(record + '/comprehension',{body:{answers:['A']},status:400});
+        const score = await bob.call(record + '/comprehension',{body:{answers}});
+        assert.equal(score.correct,2);
+        assert.equal(score.items[1].answer,'B');
+        assert.equal(score.items[1].evidence,1);
+        assert.equal((await bob.call(record)).comprehension.correct,2);
+    });
+
     const actions = new Set();
     for (let page = 1; ; page++) {
         const audits = await admin1.call('/admin/audit-logs?page=' + page);

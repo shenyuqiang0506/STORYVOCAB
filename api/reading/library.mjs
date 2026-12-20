@@ -75,6 +75,7 @@ export function indexedFields(article) {
 
 export async function initializeReadings(db) {
     const articles = db.collection('reading_articles');
+    await articles.createIndex({quota_receipts: 1}, {sparse: true});
     await articles.createIndex({digest: 1}, {unique: true});
     await articles.createIndex({'source.url': 1}, {unique: true, partialFilterExpression: {'source.url': {$gt: ''}}});
     await articles.createIndex({state: 1, publish_at: -1});

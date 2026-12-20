@@ -34,7 +34,9 @@ function settleBucket(quotas, _id, id, success) {
 }
 
 async function hasReceipt(db, id) {
-    return Boolean(await db.collection('generations').findOne({quota_receipts: id}, {projection: {_id: 1}}));
+    const options = {projection: {_id: 1}};
+    return Boolean(await db.collection('generations').findOne({quota_receipts: id}, options) ||
+        await db.collection('reading_articles').findOne({quota_receipts: id}, options));
 }
 
 // A receipt is written atomically with the story or translation. If the process
@@ -104,10 +106,10 @@ export async function reserveDailyQuota(db, userId, action, now = new Date(), id
     }
 
     try {
-        const label = action === 'generation' ? 'AI 生成' : '逐句补译';
+        const label = action === 'generation' ? 'AI 生成' : action === 'reading' ? '外刊加工' : '逐句补译';
         await reserve(quotaBucketId(userId, action, bucket), userMax,
             new HttpError(429, 'daily_quota_reached', `今日${label}已达 ${userMax} 次，额度在北京时间零点重置。`));
-        if (action === 'generation') {
+        if (action === 'generation' || action === 'reading') {
             await reserve(quotaBucketId('__site_global__', 'generation', bucket),
                 settings.daily_global_ai_limit || Number.MAX_SAFE_INTEGER,
                 new HttpError(429, 'global_quota_reached', '今日全站 AI 生成次数已达上限，请明日再试或粘贴短文练习。'));
