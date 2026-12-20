@@ -135,3 +135,46 @@ test('the article collector checks identity, licence and byline, and never rende
     await assert.rejects(collectArticle('owid', {...owid, url: 'https://ourworldindata.org.evil.test/'}, () => {called = true;}));
     assert.equal(called, false);
 });
+
+test('reading recommendations group inflections, retain full coverage and adapt to review history and goals', () => {
+    const article = (id, words, level = '四级') => ({id, words, level, topic:'科技', source:{}, vocabulary:[],
+        word_count:words.length});
+    const articles = [article('simple', ['light','sky']), article('hard', ['climate','pollution'], '考研'),
+        article('weak', ['paths','path','gardens','clouds','rain','shade','fog','birds','frogs','rainbow'])];
+    const weak = ['path','garden','cloud','rain','shade','fog','bird','missing'].map((spelling,i) =>
+        ({spelling,first_response:i < 3 ? 'FORGET' : 'VAGUE'}));
+    weak.push({spelling:'Path',first_response:'VAGUE'});
+    const rank = (items, profile) => picks(items, [], [], '2026-12-20', articles, profile);
+    const first = rank(weak)[0];
+    assert.equal(first.id, 'weak');
+    assert.equal(first.matches.length, 7);
+    assert.deepEqual(first.hits.forget, ['path','garden','cloud']);
+    assert.equal(first.hits.vague.length, 4);
+    assert.equal(first.weak_total, 8);
+    assert.equal(first.minutes, 1);
+    assert.ok(first.unknown_percent >= 70);
+    assert.equal(rank([], {exam:'考研英语一'})[0].id,'hard');
+    const history = rank([], {mastery:[{word:'frog',is_due:true,wrong_count:2}, {word:'shade',wrong_count:1},
+        {word:'sky',wrong_count:1,level:'mastered'}]});
+    assert.equal(history[0].id, 'weak');
+    assert.deepEqual(history[0].hits.due, ['frog']);
+    assert.deepEqual(history[0].hits.wrong, ['shade']);
+    assert.deepEqual(history.find(x => x.id === 'simple').matches, []);
+});
+
+test('reading cards show the original spelling for each match and never overload a cloze exercise', () => {
+    const words = ['gardens','trees','axes','rain','fog','pond','birds','paths','summer','light','sky','shade',
+        'water','road','houses','river','grass','city','bees','air','plants','fields','street','sun','farms','seed',
+        'winter','nature','leaf','people','books','bridge','flower','college','work','study','library'];
+    const article = {id:'many', source:{}, topic:'科技', words, word_count:words.length,
+        en_paragraphs:[words.join(' ') + '.'], vocabulary:[{word:'trees'}, {word:'sky'}]};
+    const entries = ['garden','tree','axe','axis',...words.slice(3)].map(spelling=>({spelling,first_response:'FORGET'}));
+    const [item] = picks(entries,[],[],'2026-12-20',[article]);
+    assert.equal(item.matches.length,words.length - 1);
+    assert.equal(item.hit_forms.garden, 'gardens');
+    assert.equal(item.hit_forms.tree, 'trees');
+    const story = importStory(readingMaterial(article.id,item.matches,article));
+    assert.equal(story.vocabulary.length,30);
+    assert.deepEqual(story.vocabulary.find(v=>v.word==='garden').forms,['gardens']);
+    assert.equal(story.vocabulary.some(v=>v.word==='tree'),false);
+});

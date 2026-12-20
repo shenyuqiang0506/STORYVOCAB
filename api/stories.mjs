@@ -541,21 +541,41 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
     const articles = db.collection('reading_articles');
     async function readingList(session, current) {
         const {user_id, history_version, study_goal} = session;
-        const [snapshot, history, library] = await Promise.all([
+        const [snapshot, history, reviews, user, library] = await Promise.all([
             session.mode !== 'email' && db.collection('study_snapshots').findOne(
                 {user_id, history_version, study_date: studyDate(), source: session.mode}, {projection: {items: 1}}),
             stories.find({user_id, history_version, reading_id: {$type: 'string'}},
-                {projection: {reading_id: 1}}).toArray(),
+                {projection: {reading_id: 1, reading_progress: 1, reading_at: 1, created_at: 1}}).toArray(),
+            userReviews(db, user_id),
+            !current && users.findOne({_id: user_id}, {projection: {reading_favorites: 1}}),
             current ? [current] : articles.find(liveFilter(), {projection: {
                 en_paragraphs: 0, zh_paragraphs: 0, digest: 0, pairs: 0, questions: 0, quota_receipts: 0
             }}).sort({publish_at: -1, _id: 1}).toArray()
         ]);
-        return picks(snapshot?.items, study_goal?.topics, history, studyDate(), library);
+        const favorites = new Set(user?.reading_favorites);
+        return picks(snapshot?.items, study_goal?.topics, history, studyDate(), library,
+            {exam: study_goal?.exam, mastery: reviews.mastery}).map(item => ({...item, favorite: favorites.has(item.id)}));
     }
 
     app.get('/api/reading', authorize, async (req, res) => {
         res.json({items: await readingList(req.session)});
     });
+    app.post('/api/reading/:id/favorite', authorize, async (req, res) => {
+        const {user_id, history_version} = req.session;
+        const {id} = req.params;
+        const favorite = req.body?.favorite;
+        if (typeof favorite !== 'boolean') throw badInput('请选择收藏或取消收藏。');
+        if (!await articles.findOne({_id: id, ...liveFilter()}, {projection: {_id: 1}})) {
+            throw new HttpError(404, 'reading_not_found', '找不到这篇外刊。');
+        }
+        const saved = await users.updateOne({
+            _id: user_id, disabled_at: null,
+            ...(history_version ? {history_version} : {history_version: {$in: [0, null]}})
+        }, {[favorite ? '$addToSet' : '$pull']: {reading_favorites: id}});
+        if (!saved.matchedCount) throw new HttpError(409, 'history_cleared', '学习数据已变更，请刷新后再试。');
+        res.json({favorite});
+    });
+
     app.post('/api/reading/:id/open', authorize, async (req, res) => {
         const {user_id, history_version} = req.session;
         const reading_id = req.params.id;
@@ -564,7 +584,7 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
         const [item] = await readingList(req.session, article);
         if (item?.storyId) return res.json({id: item.storyId});
         const material = readingMaterial(reading_id, item.matches, article);
-        const story = {...importStory(material), attribution: material.source, guide: material.guide, level: material.level};
+        const story = {...importStory(material), attribution: material.source, guide: material.guide, level: item.level};
         let comprehension_key;
         if (material.pairs && material.questions) {
             story.paragraphs = story.paragraphs.map(({en}, i) => ({en, sentences:material.pairs[i]}));
@@ -868,8 +888,22 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
     });
 
     app.get('/api/generations/:id', authorize, async (req, res) => {
-        const {_id, story, source, created_at, comprehension} = await ownStory(db, req.session.user_id, req.params.id);
-        res.json({id: _id, story, source, created_at, comprehension});
+        const {_id, story, source, created_at, comprehension, reading_position, reading_progress} = await ownStory(db, req.session.user_id, req.params.id);
+        res.json({id: _id, story, source, created_at, comprehension, reading_position, reading_progress});
+    });
+
+    app.post('/api/generations/:id/reading-progress', authorize, async (req, res) => {
+        const {user_id, history_version} = req.session;
+        const position = req.body?.position;
+        if (!Number.isInteger(position) || position < 0 || position > 10000) throw badInput('阅读位置无效。');
+        const saved = await stories.updateOne({
+            _id: storyId(req.params.id), user_id, history_version, reading_id: {$type: 'string'}
+        }, {
+            $set: {reading_position: position, reading_at: new Date()},
+            $max: {reading_progress: position}
+        });
+        if (!saved.matchedCount) throw new HttpError(404, 'story_not_found', '找不到这篇外刊。');
+        res.json({ok: true});
     });
 
     app.post('/api/generations/:id/comprehension', authorize, async (req, res) => {

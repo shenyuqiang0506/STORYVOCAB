@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {isTargetWord, normalizeWord, segmentText} from '../../shared/cloze.mjs';
+import {buildWordIndex, goalList} from '../../shared/study-plan.mjs';
+import {isTargetWord, lemmaCandidates, maxTargetWords, normalizeWord, segmentText} from '../../shared/cloze.mjs';
 import {studyDate} from '../study.mjs';
 import {HttpError} from '../errors.mjs';
 
@@ -90,30 +91,105 @@ export async function initializeReadings(db) {
 export const liveFilter = () => ({state: 'approved', publish_at: {$lte: new Date()}});
 const builtins = selected.map(article => ({...article, ...indexedFields(article)}));
 
-export function picks(items = [], topics = [], existing = [], today = studyDate(), articles = builtins) {
-    const weak = new Map();
-    for (const {first_response, spelling} of items) {
-        if (typeof spelling !== 'string' || !['FORGET', 'VAGUE'].includes(first_response)) continue;
-        const word = normalizeWord(spelling);
-        weak.set(word, Math.max(weak.get(word) ?? 0, first_response === 'FORGET' ? 3 : 2));
+const examWords = buildWordIndex(read('../../shared/exam-words.json').groups).byWord;
+const weights = {forget: 6, vague: 4, due: 3, wrong: 2, known: 0};
+
+// Exact spellings take precedence over inferred forms. Ambiguous forms are not counted.
+function headword(word, index, exact = true) {
+    if (exact && index.has(word)) return word;
+    const candidates = lemmaCandidates(word).filter(key => index.has(key));
+    return candidates.length === 1 ? candidates[0] : word;
+}
+
+function readingProfile(items, mastery) {
+    const raw = new Map();
+    function add(word, type) {
+        if (typeof word !== 'string' || !isTargetWord(word)) return;
+        const key = normalizeWord(word);
+        if (!raw.has(key) || weights[type] > weights[raw.get(key)]) raw.set(key, type);
     }
+    for (const {first_response, spelling} of items) {
+        const type = {FORGET:'forget', VAGUE:'vague', FAMILIAR:'known', WELL_FAMILIAR:'known'}[first_response];
+        if (type) add(spelling, type);
+    }
+    for (const item of mastery) {
+        if (item.is_due) add(item.word, 'due');
+        else if (item.level === 'mastered') add(item.word, 'known');
+        else if (item.wrong_count) add(item.word, 'wrong');
+        else if (item.correct_count) add(item.word, 'known');
+    }
+    const profile = new Map();
+    for (const [word, type] of raw) {
+        const key = headword(word, raw, false);
+        if (!profile.has(key) || weights[type] > weights[profile.get(key)]) profile.set(key, type);
+    }
+    return profile;
+}
+
+export function picks(items = [], topics = [], existing = [], today = studyDate(), articles = builtins,
+    {exam, mastery = []} = {}) {
+    const profile = readingProfile(items, mastery);
+    const weak_total = [...profile.values()].filter(v => v === 'forget' || v === 'vague').length;
+    const goal = goalList(exam);
+    const history = new Map(existing.map(item => [item.reading_id, item]));
     const day = Math.floor(Date.parse(today) / 86400000);
     return articles.map((article, i) => {
-        const words = new Set(article.words);
-        const {id, title, topic, focus, guide, word_count, source, vocabulary} = article;
-        const matches = [...weak.keys()].filter(w => words.has(w)).sort((a, b) => weak.get(b) - weak.get(a)).slice(0, 5);
-        const storyId = existing.find(x => x.reading_id === id)?._id;
-        const score = matches.reduce((sum, w) => sum + weak.get(w), 0) + Number(topics.includes(topic));
-        return {id, provider: article.provider, level: article.level, title, topic, focus, guide, word_count, publication: source.publication, date: source.date,
-            preview: vocabulary.map(v => v.word), matches, storyId, score, offset: (i + day) % articles.length};
-    }).sort((a, b) => Number(!!a.storyId) - Number(!!b.storyId) || b.score - a.score || a.offset - b.offset)
+        const {id, title, topic, focus, guide, word_count, source, vocabulary, words} = article;
+        const hits = {forget: [], vague: [], due: [], wrong: []};
+        const seen = new Set();
+        const hit_forms = Object.create(null);
+        let long = 0, unfamiliar = 0;
+        for (const word of words) {
+            if (word.length >= 8) long++;
+            const key = headword(word, profile);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const type = profile.get(key);
+            if (type && type !== 'known') {
+                hits[type].push(key);
+                if (key !== word) hit_forms[key] = word;
+                unfamiliar++;
+            } else if (!type && word.length >= 9 &&
+                !examWords.get(headword(word, examWords))?.includes(goal?.id ?? 'cet4')) {
+                unfamiliar++;
+            }
+        }
+        const density = long / Math.max(1, words.length);
+        const difficulty = density < 0.25 ? '基础' : density < 0.38 ? '进阶' : '挑战';
+        const estimatedLevel = {基础:'四级', 进阶:'六级', 挑战:'考研'}[difficulty];
+        const level = article.level || estimatedLevel;
+        const matches = Object.values(hits).flat();
+        const saved = history.get(id);
+        const storyId = saved?._id;
+        const progress = saved?.reading_progress ?? 0;
+        const last_read = saved?.reading_at ?? saved?.created_at;
+        const score = Object.entries(hits).reduce((sum, [type, list]) => sum + weights[type] * list.length, 0)
+            + (topics.includes(topic) ? 2 : 0) + (goal?.label === level ? 3 : 0) + (goal?.label === estimatedLevel ? 1 : 0);
+        return {id, provider: article.provider, level, difficulty, title, topic, focus, guide, word_count,
+            publication: source.publication, date: source.date, minutes: Math.max(1, Math.ceil(word_count / 110)),
+            unknown_percent: Math.round(100 * unfamiliar / Math.max(1, seen.size)), weak_total, hits, hit_forms,
+            preview: vocabulary.map(v => v.word), matches, storyId, progress, last_read, score, offset: (i + day) % articles.length};
+    }).sort((a, b) => Number(!!a.storyId) - Number(!!b.storyId) ||
+        Number(a.progress === 10000) - Number(b.progress === 10000) ||
+        b.score - a.score || (a.last_read && b.last_read && b.last_read - a.last_read) || a.offset - b.offset)
         .map(({score, offset, ...info}) => info);
 }
 
 export function readingMaterial(id, matches, article = builtins.find(entry => entry.id === id)) {
     if (!article) throw new HttpError(404, 'reading_not_found', '找不到这篇外刊。');
-    const words = new Set(article.words);
-    const vocabulary = new Map(article.vocabulary.map(v => [v.word, v]));
-    for (const word of matches) if (words.has(word) && !vocabulary.has(word)) vocabulary.set(word, {word});
+    const vocabulary = new Map(article.vocabulary.map(v => [normalizeWord(v.word), v]));
+    const candidates = new Set(matches);
+    const available = new Map();
+    for (const form of article.words) {
+        if (vocabulary.has(form) || form.length > 60) continue;
+        const key = headword(form, candidates);
+        // Avoid adding a headword if the form is ambiguous with an editor's existing target.
+        if (key !== form && lemmaCandidates(form).some(candidate => vocabulary.has(candidate))) continue;
+        if (form === key || !available.has(key)) available.set(key, form);
+    }
+    for (const word of matches) {
+        if (vocabulary.size >= maxTargetWords) break;
+        if (available.has(word) && !vocabulary.has(word)) vocabulary.set(word, {word});
+    }
     return {...article, vocabulary: [...vocabulary.values()]};
 }
