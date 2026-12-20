@@ -28,6 +28,7 @@ const registrationLabels: Record<string, string> = {
 const auditLabels: Record<string, string> = {
     'reading.automation': '设置外刊自动加工',
     'reading.process': '加工外刊',
+    'reading.analyze': '补充外刊长难句',
     'reading.collect': '采集外刊',
     'reading.create': '导入外刊',
     'reading.save': '保存外刊',

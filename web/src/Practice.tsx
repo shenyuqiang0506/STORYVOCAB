@@ -12,6 +12,7 @@ import {
     message,
     type Practice as Result,
     type Session,
+    type SentenceAnalysis,
     type StoryRecord
 } from './api';
 import {ChunkBoundary, lazyWithRetry} from './lazy';
@@ -126,6 +127,18 @@ function Translation({text, error, load}: { text?: string; error?: string; load:
     </>;
 }
 
+function SentenceNotes({note}: {note: SentenceAnalysis}) {
+    return <details className="sentence-analysis">
+        <summary>长难句解析</summary>
+        <dl>
+            <dt>句子主干</dt><dd lang="en">{note.core}</dd>
+            <dt>结构拆解</dt><dd>{note.structure}</dd>
+            <dt>重点搭配</dt><dd>{note.phrases}</dd>
+            <dt>翻译思路</dt><dd>{note.tip}</dd>
+        </dl>
+    </details>;
+}
+
 export function Practice({id, session}: { id: string; session: Session }) {
     const {back} = useLocation();
     const section = back && sectionFor(back.split('?')[0]);
@@ -161,10 +174,14 @@ export function Practice({id, session}: { id: string; session: Session }) {
     const paragraphs = useMemo(() => {
         if (!record) return [];
         const {story} = record;
+        const notes = new Map(story.analyses?.map(note => [note.id, note]));
+        let number = 0;
         const segment = (text: string) => segmentText(text, story.vocabulary, {includeWords: true});
         return story.paragraphs.map(paragraph => ({
             segments: segment(paragraph.en),
-            lines: readingSentences(paragraph).map(({en, zh}) => ({segments: segment(en), zh}))
+            // Reviewed notes use the server's sentence numbers, independent of browser segmentation.
+            lines: (notes.size && paragraph.sentences?.length ? paragraph.sentences : readingSentences(paragraph))
+                .map(({en, zh}) => ({segments: segment(en), zh, note: notes.get(++number)}))
         }));
     }, [record]);
 
@@ -432,6 +449,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
                                     {lines.map((line, sentenceIndex) => <div className="reading-sentence"
                                                                              key={sentenceIndex}>
                                         <p className="english" lang="en">{renderWords(line.segments)}</p>
+                                        {!hideHighlights && line.note && <SentenceNotes note={line.note}/>}
                                         {(Boolean(line.zh) || aiAvailable) &&
                                             <Translation text={line.zh} error={translationErrors[index]}
                                                          load={() => void translate(index)}/>}

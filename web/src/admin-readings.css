@@ -42,3 +42,24 @@
 .lesson-review label {margin-top: .8rem}
 .lesson-review [lang=en] {font: 1.05rem/1.55 Georgia, serif}
 .lesson-review blockquote {border-left: 3px solid #93b4a3; padding: .3rem .85rem; margin: .8rem 0 0}
+
+.reading-costs {display: grid; gap: .7rem; grid-template-columns: minmax(0, 1fr); line-height: 1.55}
+.reading-costs > .admin-flex-between {margin: 0}
+.reading-costs summary {cursor: pointer; font-weight: 600; color: var(--green)}
+.reading-costs details {font-size: .86rem; color: var(--muted)}
+.reading-costs p {margin: 0}
+.reading-costs details p, details.reading-costs .reading-cost-parts {margin-top: .5rem}
+.reading-periods, .reading-cost-parts {display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .7rem}
+.reading-periods button {display: grid; justify-items: start; justify-content: start; gap: .25rem; padding: .7rem 1rem; color: var(--muted)}
+.reading-periods strong {font-size: 1.3rem; color: var(--ink); font-variant-numeric: tabular-nums}
+.reading-periods button[aria-pressed=true] {border-color: #8cbca6; color: var(--green); background: #e7f3ec}
+.reading-cost-parts > div {display: grid; align-content: start; padding-inline: 1rem; font-size: .86rem; color: var(--muted)}
+.reading-cost-parts b {color: var(--ink); font-variant-numeric: tabular-nums}
+@media (max-width: 640px) {
+    .reading-periods {gap: .35rem}
+    .reading-periods button {padding: .55rem .35rem; font-size: .8rem; min-width: 0; white-space: normal}
+    .reading-periods strong {font-size: 1rem; overflow-wrap: anywhere}
+    .reading-cost-parts {grid-template-columns: minmax(0, 1fr); gap: .3rem}
+    .reading-cost-parts > div {grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline; gap: .45rem; padding: 0; font-size: .81rem}
+    .reading-cost-parts small {min-width: 6.3rem; text-align: right}
+}

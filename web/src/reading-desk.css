@@ -76,3 +76,15 @@
     .editorial footer .button {padding-inline: .65rem}
     .edition-meta {gap: .32rem .6rem}
 }
+
+.sentence-analysis {color: var(--ink); font-size: .95rem; line-height: 1.75; overflow-wrap: anywhere}
+.sentence-analysis summary {cursor: pointer; color: var(--green); font-weight: 600; width: fit-content; padding: .3rem 0}
+.sentence-analysis[open] {background: #f5f8f3; border-radius: 10px; padding: .5rem 1rem 1rem}
+.sentence-analysis dl {display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .7rem 1.25rem; margin: .65rem 0 0}
+.sentence-analysis dt {font-weight: 600; color: var(--green)}
+.sentence-analysis dd {margin: 0; white-space: pre-line}
+.sentence-analysis dd[lang=en] {font: 1.15rem/1.55 Georgia, serif}
+@media (max-width: 600px) {
+    .sentence-analysis dl {grid-template-columns: minmax(0, 1fr); gap: .1rem}
+    .sentence-analysis dd + dt {margin-top: .65rem}
+}
