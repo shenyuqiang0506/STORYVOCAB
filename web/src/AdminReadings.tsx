@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
-import {api, beijingDay, formatTime, message, type Attribution} from './api';
+import {api, beijingDay, formatTime, message, type Attribution, type ReadingGrade, type ReadingQuestion} from './api';
 import {Icon} from './Icons';
 import {readingFile, type Chapter} from './readingFile';
 import './admin-readings.css';
@@ -7,11 +7,17 @@ import './admin-readings.css';
 const path = '/admin/readings';
 const states = {draft: '待审核', scheduled: '定时发布', published: '已发布', archived: '已下架'};
 type State = keyof typeof states;
+type Automation = {available: boolean; model: string; enabled: boolean; paused: boolean};
+const progress = {queued:'等待加工', running:'加工中', ready:'已加工', failed:'加工失败'};
+type Job = {model: string; status: keyof typeof progress; error?: string; usage?: {total_tokens?: number}};
+const working = (ai?: Job) => ai?.status === 'queued' || ai?.status === 'running';
 type Entry = {
+    ai?: Job;
     id: string; title: string; revision: number; state: State; publication: string; level?: string;
     word_count: number; updated_at: string; publish_at?: string;
 };
 type Detail = Entry & {
+    level_reason?: string; pairs?: {en: string; zh: string}[][]; questions?: Array<ReadingGrade & ReadingQuestion>;
     source: Attribution; provider: string; en_paragraphs: string[]; zh_paragraphs?: string[];
     topic: string; focus: string; guide: string; vocabulary: {word: string; meaning: string}[];
 };
@@ -21,7 +27,7 @@ type Catalog = Record<'plos' | 'owid' | 'github', {
     date: string; checked?: string; stale: boolean; batch?: Batch;
     items: {title?: string; name?: string; dates?: string[]}[]
 }>;
-type Action = 'create' | 'save' | 'publish' | 'archive' | 'reopen';
+type Action = 'process' | 'create' | 'save' | 'publish' | 'archive' | 'reopen';
 const labels = {plos: 'PLOS', owid: 'Our World in Data', github: '杂志刊期'};
 const asDate = (date: string) => new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23'
@@ -51,7 +57,34 @@ function Sources({catalog, busy, collect}: {
     </details>;
 }
 
-function Editor({entry, close, done}: {
+function LessonReview({entry}: {entry: Detail}) {
+    const lines = entry.pairs!.flat();
+    const [evidence, setEvidence] = useState(() => entry.questions?.map(q => q.evidence) ?? []);
+    return <div className="lesson-review admin-form-stack">
+        <details>
+            <summary>逐句校对 · {lines.length} 句</summary>
+            {lines.map((line, i) => <label key={i}><span lang="en">{i + 1}. {line.en}</span>
+                <textarea rows={2} name={'zh' + (i + 1)} defaultValue={line.zh}/></label>)}
+        </details>
+        {entry.questions?.map((q,i) => <details key={i} className="question-review">
+            <summary>第 {i + 1} 题 · {q.stem}</summary>
+            <label>英文题干<textarea rows={2} name={'stem' + i} defaultValue={q.stem}/></label>
+            {q.options.map((option,j) => <label key={j}>选项 {'ABCD'[j]}
+                <textarea rows={2} name={'option' + i + j} defaultValue={option}/></label>)}
+            <div className="admin-form-cols">
+                <label>正确答案<select name={'answer' + i} defaultValue={q.answer}>
+                    {Array.from('ABCD', c => <option key={c}>{c}</option>)}</select></label>
+                <label>依据句编号<input name={'evidence' + i} type="number" min={1} max={lines.length} value={evidence[i] || ''}
+                    onChange={e => setEvidence(evidence.map((n, j) => i === j ? Number(e.target.value) : n))}/></label>
+            </div>
+            <blockquote lang="en">{lines[evidence[i] - 1]?.en ?? '请检查句子编号'}</blockquote>
+            <label>解析<textarea name={'explain' + i} rows={4} defaultValue={q.explanation}/></label>
+        </details>)}
+    </div>;
+}
+
+function Editor({entry, close, done, config}: {
+    config?: Automation;
     entry: Detail | null; close: () => void; done: (row: Entry) => void;
 }) {
     const form = useRef<HTMLFormElement>(null);
@@ -65,7 +98,7 @@ function Editor({entry, close, done}: {
     const [title, setTitle] = useState(entry?.title ?? '');
     const [original, setOriginal] = useState(entry?.source.original_title ?? '');
     const source = entry?.source;
-    const editable = !entry || entry.state === 'draft';
+    const editable = !entry || (entry.state === 'draft' && !working(entry.ai));
     const manual = !entry || entry.provider === 'manual';
     const paragraphs = english.split(/\n+/).map(x => x.trim()).filter(Boolean);
     const words = english.match(/[a-z]+(?:[’'-][a-z]+)*/gi)?.length ?? 0;
@@ -99,7 +132,15 @@ function Editor({entry, close, done}: {
             const [word, ...definition] = line.split(/\s+/);
             return {word, meaning: definition.join(' ')};
         });
-        return {title, topic: get('topic'), focus: get('focus'), guide: get('guide'), level: get('level'),
+        const lesson = entry?.pairs ? {
+            level_reason: get('level_reason'),
+            translations: entry.pairs.flat().map((_, i) => ({id:i + 1, zh:get('zh' + (i+1))})),
+            questions: entry.questions?.map((q,i) => ({
+                stem:get('stem' + i), options:q.options.map((_,j) => get('option' + i + j)),
+                answer:get('answer' + i), evidence:Number(get('evidence' + i)), explanation:get('explain' + i)
+            }))
+        } : {};
+        return {...lesson, title, topic: get('topic'), focus: get('focus'), guide: get('guide'), level: get('level'),
             vocabulary, en_paragraphs: paragraphs, zh_paragraphs: get('zh') ? get('zh').split(/\n+/) : [],
             source: manual ? {publication: get('publication'), authors: get('authors').split(/[、,，]/).map(a => a.trim()).filter(Boolean),
                 original_title: original, date: get('date'), url: get('url'), copyright: get('copyright'),
@@ -109,7 +150,10 @@ function Editor({entry, close, done}: {
         if (busy) return;
         if (action === 'archive' && !confirm('该文章将从公共库移除。已有的个人练习将保留，确定继续？')) return;
         if (action === 'reopen' && entry?.state !== 'archived' && !confirm('转回草稿将停止展示或取消定时发布，确定继续？')) return;
-        const body = {id: entry?.id, revision: entry?.revision, action, confirmed, schedule,
+        if (action === 'process' && !confirm('确认有权将已保存的英文选段发送给 DeepSeek？本次会产生模型费用，生成结果将替换草稿的标题、导读、重点词和难度，仍需人工审核。')) return;
+        const clearLesson = action === 'save' && !!entry?.pairs && JSON.stringify(paragraphs) !== JSON.stringify(entry.en_paragraphs);
+        if (clearLesson && !confirm('英文正文已改变。保存后将清除旧的逐句译文、阅读题和分级依据，需重新加工。')) return;
+        const body = {id: entry?.id, revision: entry?.revision, action, confirmed: action === 'process' || confirmed, schedule, clearLesson,
             ...(['create', 'save'].includes(action) ? fields() : {})};
         setError(''); setBusy(true);
         try {done(await api<Entry>(path, {body}));}
@@ -122,6 +166,16 @@ function Editor({entry, close, done}: {
                 <Icon name="back" size={15}/>外刊列表</button>
             <h2>{entry ? states[entry.state] : '导入文章'}{entry?.publish_at && ' · ' + asDate(entry.publish_at)}</h2>
         </div>
+        {entry?.ai && <p className="edition-credit" role="status">
+            {entry.ai.model} · {progress[entry.ai.status]}
+            {entry.ai.usage?.total_tokens && ' · ' + entry.ai.usage.total_tokens.toLocaleString() + ' tokens'}
+            {entry.ai.error && ' · ' + entry.ai.error}
+            {working(entry.ai) && '，可离开此页，完成后再审核。'}
+        </p>}
+        {entry && editable && !dirty && !entry.pairs && config?.available && <div className="edition-actions">
+            <button type="button" disabled={busy || config.paused} onClick={() => void submit('process')}>
+                {entry.ai?.status === 'failed' ? '重试加工' : '使用 DeepSeek 加工'}</button>
+        </div>}
         <form ref={form} onChange={change} onSubmit={e => e.preventDefault()}>
             <fieldset disabled={busy || !editable} className="edition-fields">
                 <div className="admin-form-stack">
@@ -135,8 +189,8 @@ function Editor({entry, close, done}: {
                     <label>英文正文 · {words} 词 · {paragraphs.length} 段
                         <textarea lang="en" className="edition-original" name="english" placeholder="每段单独一行，最多 30 段、2000 词"
                             value={english} onChange={e => setEnglish(e.target.value)}/></label>
-                    <label>中文译文（选填）<textarea rows={5} name="zh" placeholder="每段一行，按顺序与原文对应"
-                        defaultValue={entry?.zh_paragraphs?.join('\n\n')}/></label>
+                    {entry?.pairs ? <LessonReview entry={entry}/> : <label>中文译文（选填）<textarea rows={5} name="zh" placeholder="每段一行，按顺序与原文对应"
+                        defaultValue={entry?.zh_paragraphs?.join('\n\n')}/></label>}
                 </div>
                 <div className="admin-form-stack">
                     <h2>选读与练习</h2>
@@ -146,6 +200,7 @@ function Editor({entry, close, done}: {
                             <option value="">暂未分级</option>{['四级','六级','考研','雅思'].map(t => <option key={t}>{t}</option>)}
                         </select></label>
                     </div>
+                    {entry?.pairs && <label>分级依据<textarea rows={3} name="level_reason" defaultValue={entry.level_reason}/></label>}
                     <label>训练重点<input name="focus" placeholder="如 作者态度" defaultValue={entry?.focus}/></label>
                     <label>导读<textarea name="guide" rows={3} defaultValue={entry?.guide}/></label>
                     <label>重点词与释义 · 每行一组，2–20 组<textarea name="vocabulary" rows={5}
@@ -173,7 +228,7 @@ function Editor({entry, close, done}: {
             <label className="edition-schedule">定时发布（北京时间，留空立即发布）
                 <input type="datetime-local" value={schedule} onChange={e => setSchedule(e.target.value)}/></label>
             <label className="admin-check"><input name="confirmed" type="checkbox" checked={confirmed}
-                onChange={e => setConfirmed(e.target.checked)}/>已审核正文、词义和署名，确认允许在词境内公开展示此选段及练习。</label>
+                onChange={e => setConfirmed(e.target.checked)}/>已审核正文、译文、词义、题目和署名，确认允许在词境内公开展示此选段及练习。</label>
         </>}
         {error && <p role="alert" className="error">{error}</p>}
         <div className="edition-actions">
@@ -181,8 +236,8 @@ function Editor({entry, close, done}: {
                 onClick={() => void submit(entry ? 'save' : 'create')}>保存草稿</button>}
             {entry && editable && !dirty && <button className="edition-primary" disabled={busy || !confirmed}
                 onClick={() => void submit('publish')}>{schedule ? '审核并定时发布' : '审核并发布'}</button>}
-            {!editable && <button disabled={busy} onClick={() => void submit('reopen')}>转回草稿</button>}
-            {entry && entry.state !== 'archived' && <button disabled={busy || dirty} onClick={() => void submit('archive')}>
+            {!editable && !working(entry?.ai) && <button disabled={busy} onClick={() => void submit('reopen')}>转回草稿</button>}
+            {entry && !working(entry.ai) && entry.state !== 'archived' && <button disabled={busy || dirty} onClick={() => void submit('archive')}>
                 {entry.state === 'published' ? '下架' : '归档'}</button>}
         </div>
     </section>;
@@ -193,6 +248,7 @@ export function AdminReadings() {
     const [page, setPage] = useState(1);
     const [version, setVersion] = useState(0);
     const [listing, setListing] = useState<List>();
+    const [config, setConfig] = useState<Automation>();
     const [catalog, setCatalog] = useState<Catalog>();
     const [editor, setEditor] = useState<Detail | null>();
     const [error, setError] = useState('');
@@ -203,12 +259,36 @@ export function AdminReadings() {
         const {signal} = controller;
         setError(''); setListing(undefined);
         Promise.all([api<List>(path + '?state=' + state + '&page=' + page, {signal}),
-            api<Catalog>(path + '/sources', {signal})]).then(([list, info]) => {
+            api<Catalog>(path + '/sources', {signal}), api<Automation>(path + '/automation', {signal})]).then(([list, info, ai]) => {
                 if (signal.aborted) return;
-                setListing(list); setCatalog(info);
+                setListing(list); setCatalog(info); setConfig(ai);
             }).catch(e => {if (!signal.aborted) setError(message(e));});
         return () => controller.abort();
     }, [state, page, version]);
+    useEffect(() => {
+        if (busy || (editor !== undefined ? !working(editor?.ai) : !listing?.items.some(r => working(r.ai)))) return;
+        const controller = new AbortController();
+        const timer = setInterval(async () => {
+            const {signal} = controller;
+            try {
+                if (editor) {
+                    const fresh = await api<Detail>(path + '/' + editor.id, {signal});
+                    if (!signal.aborted && (fresh.revision !== editor.revision || fresh.ai?.status !== editor.ai?.status)) setEditor(fresh);
+                } else {
+                    const fresh = await api<List>(path + '?state=' + state + '&page=' + page, {signal});
+                    if (!signal.aborted) setListing(fresh);
+                }
+            } catch (e) {if (!signal.aborted) setError(message(e));}
+        }, 3500);
+        return () => {clearInterval(timer); controller.abort();};
+    }, [busy, editor, listing, state, page]);
+    async function toggle(enabled: boolean) {
+        if (enabled && !confirm('自动发送未编辑的 PLOS 和 Our World in Data 公开草稿给 DeepSeek 加工，会产生模型费用。确认开启？')) return;
+        setBusy(true); setError('');
+        try {setConfig(await api<Automation>(path + '/automation', {body:{enabled}})); setVersion(v => v+1);}
+        catch (e) {setError(message(e));}
+        finally {setBusy(false);}
+    }
     async function open(id: string, saved = false) {
         setBusy(true); setError(''); setNotice('');
         try {
@@ -229,7 +309,7 @@ export function AdminReadings() {
     }
     function done(row: Entry) {
         setPage(1); setState(row.state); setVersion(v => v + 1);
-        if (row.state === 'draft') void open(row.id, true);
+        if (row.state === 'draft') void open(row.id, !working(row.ai));
         else {
             setEditor(undefined); setNotice(row.title + ' · ' + states[row.state]); window.scrollTo(0, 0);
         }
@@ -245,8 +325,15 @@ export function AdminReadings() {
         </div>
         {error && <p role="alert" className="error">{error}</p>}
         {notice && <p role="status">{notice}</p>}
-        {editor !== undefined ? <Editor key={editor?.id + '-' + editor?.revision} entry={editor}
+        {editor !== undefined ? <Editor config={config} key={editor?.id + '-' + editor?.revision} entry={editor}
             close={() => {setEditor(undefined); setVersion(v => v + 1);}} done={done}/> : <>
+            {config && <section className="admin-panel admin-pad edition-automation">
+                <div><h2>DeepSeek 自动加工 · {config.enabled ? '已开启' : '已关闭'}</h2>
+                    <p className="admin-subnote">{!config.available ? '请在服务器配置 DeepSeek 官方接口' : config.paused ? '全站 AI 已暂停' :
+                        config.model + ' · 仅自动处理未编辑的公开采集稿，人工审核后发布。手动导入稿需逐篇确认。'}</p></div>
+                <button disabled={busy || (!config.available && !config.enabled)} onClick={() => void toggle(!config.enabled)}>
+                    {config.enabled ? '关闭自动加工' : '开启自动加工'}</button>
+            </section>}
             <div className="edition-states">{(Object.keys(states) as State[]).map(key =>
                 <button key={key} disabled={busy} aria-pressed={key === state} onClick={() => {setState(key); setPage(1); setNotice('');}}>
                     {states[key]}<b>{listing?.counts[key] ?? '–'}</b>
@@ -258,7 +345,7 @@ export function AdminReadings() {
                     ? '暂无待审核文章。可导入文章，或在下方选择来源采集。' : '此处暂无文章。'}</p>}
                 {listing?.items.map(row => <article className="edition-row" key={row.id}>
                     <div><strong>{row.title}</strong>
-                        <p className="admin-subnote">{[row.publication, row.level, row.word_count + ' 词'].filter(Boolean).join(' · ')}</p>
+                        <p className="admin-subnote">{[row.publication, row.level, row.word_count + ' 词', row.ai && progress[row.ai.status]].filter(Boolean).join(' · ')}</p>
                     </div>
                     <span>{row.publish_at ? '发布 ' + asDate(row.publish_at) : '更新 ' + formatTime(row.updated_at)}</span>
                     <button disabled={busy} onClick={() => void open(row.id)}>{state === 'draft' ? '编辑审核' : '查看'}</button>

@@ -37,7 +37,10 @@ export type Attribution = {
     original_title: string; publication: string; authors: string[]; date: string;
     copyright: string; url: string; license: string; changes: string
 };
-export type StoryRecord = { id: string; source: 'ai' | 'import'; created_at: string; story: Story & {attribution?: Attribution; guide?: string} };
+export type ReadingQuestion = {stem: string; options: string[]};
+export type ReadingGrade = {answer: string; evidence: number; explanation: string};
+export type ReadingScore = {correct: number; items: Array<ReadingGrade & {selected: string}>; checked_at: string};
+export type StoryRecord = { comprehension?: ReadingScore; id: string; source: 'ai' | 'import'; created_at: string; story: Story & {attribution?: Attribution; guide?: string; level?: string; questions?: ReadingQuestion[]} };
 export type Practice = Score & { attempt_id: string; checked_at: string };
 export type History = {
     page: number;

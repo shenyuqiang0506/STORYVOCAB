@@ -34,3 +34,11 @@
     .edition-row > span {grid-area: 2/1}
     .edition-row button {grid-area: 1/2/3}
 }
+
+.edition-automation {display: flex; align-items: center; gap: .9rem; flex-wrap: wrap; justify-content: space-between}
+.edition-automation div {flex: 1 1 20rem}
+.lesson-review details {border: 1px solid var(--line); border-radius: 10px; padding: .8rem; background: var(--paper)}
+.lesson-review summary {cursor: pointer; color: var(--green); line-height: 1.5; font-weight: 600}
+.lesson-review label {margin-top: .8rem}
+.lesson-review [lang=en] {font: 1.05rem/1.55 Georgia, serif}
+.lesson-review blockquote {border-left: 3px solid #93b4a3; padding: .3rem .85rem; margin: .8rem 0 0}

@@ -26,6 +26,8 @@ const registrationLabels: Record<string, string> = {
     closed: '关闭注册',
 };
 const auditLabels: Record<string, string> = {
+    'reading.automation': '设置外刊自动加工',
+    'reading.process': '加工外刊',
     'reading.collect': '采集外刊',
     'reading.create': '导入外刊',
     'reading.save': '保存外刊',
