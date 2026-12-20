@@ -1,5 +1,6 @@
 import {Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent} from 'react';
 import {sectionFor} from './navigation';
+import {useReadingProgress} from './useReadingProgress';
 import {ReadingQuiz} from './ReadingQuiz';
 import {Icon} from './Icons';
 import {closeSpelling, isTargetWord, readingSentences, segmentText, type Sentence} from '../../shared/cloze.mjs';
@@ -156,6 +157,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
     const attempt = useRef<string | null>(null);
     const submitting = useRef(false);
     const reading = useRef<HTMLDivElement>(null);
+    const progress = useReadingProgress(record, reading, mode === 'reading');
     const paragraphs = useMemo(() => {
         if (!record) return [];
         const {story} = record;
@@ -458,6 +460,13 @@ export function Practice({id, session}: { id: string; session: Session }) {
                                                        onClick={() => setHideHighlights(v => !v)}>
                             {hideHighlights ? '显示高亮' : '隐藏高亮'}
                         </button>}
+                        {mode === 'reading' && story.attribution && <>
+                            <button className="text-button" type="button" onClick={() => progress.jump(progress.complete ? 0 : 10000)}>
+                                {progress.complete ? '已读 · 回到开头' : '标记已读'}
+                            </button>
+                            {progress.failed && <span role="alert">进度保存失败，<button className="text-button"
+                                type="button" onClick={progress.retry}>重试</button></span>}
+                        </>}
                         {mode === 'cloze' && <button className="button subtle" type="button" disabled={busy}
                                                      onClick={() => setReveal(!reveal)}>{reveal ? '隐藏答案' : '查看答案'}</button>}
                         {mode === 'cloze' && <button className="text-button" type="button" disabled={busy}

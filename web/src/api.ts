@@ -40,7 +40,7 @@ export type Attribution = {
 export type ReadingQuestion = {stem: string; options: string[]};
 export type ReadingGrade = {answer: string; evidence: number; explanation: string};
 export type ReadingScore = {correct: number; items: Array<ReadingGrade & {selected: string}>; checked_at: string};
-export type StoryRecord = { comprehension?: ReadingScore; id: string; source: 'ai' | 'import'; created_at: string; story: Story & {attribution?: Attribution; guide?: string; level?: string; questions?: ReadingQuestion[]} };
+export type StoryRecord = { reading_position?: number; reading_progress?: number; comprehension?: ReadingScore; id: string; source: 'ai' | 'import'; created_at: string; story: Story & {attribution?: Attribution; guide?: string; level?: string; questions?: ReadingQuestion[]} };
 export type Practice = Score & { attempt_id: string; checked_at: string };
 export type History = {
     page: number;
@@ -155,7 +155,7 @@ export function bindSession(session: Session) {
 
 export const sessionSignal = 'storyvocab:session-changed';
 
-async function requestApi<T>(path: string, options: { body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+async function requestApi<T>(path: string, options: { body?: unknown; signal?: AbortSignal; keepalive?: boolean } = {}): Promise<T> {
     const headers = new Headers();
     if (options.body !== undefined) headers.set('Content-Type', 'application/json');
     const tag = sessionTag;
@@ -167,6 +167,7 @@ async function requestApi<T>(path: string, options: { body?: unknown; signal?: A
         headers,
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
         signal: options.signal,
+        keepalive: options.keepalive,
     });
     const payload = await response.json().catch(() => null);
     if (tag && tag === sessionTag && ['session_changed', 'session_required'].includes(payload?.code)) {
@@ -212,7 +213,7 @@ export function prefetchInitialData(pathname: string, search: string, mode: Sess
     }
 }
 
-export async function api<T>(path: string, options: { body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+export async function api<T>(path: string, options: { body?: unknown; signal?: AbortSignal; keepalive?: boolean } = {}): Promise<T> {
     if (options.body === undefined) {
         const entry = bootCache.get(path);
         if (entry) {

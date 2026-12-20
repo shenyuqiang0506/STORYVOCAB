@@ -1,5 +1,5 @@
 .desk-intro .import-reading {margin-left: auto; white-space: nowrap}
-.journal-tabs, .edition-meta, .reading-words, .editorial footer, .daily-reading, .daily-reading b {
+.journal-tabs, .edition-meta, .reading-words, .editorial footer, .daily-link, .daily-reading b {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -8,9 +8,36 @@
 .journal-tabs {order: 0; border-bottom: 1px solid var(--line); column-gap: clamp(.85rem, 2vw, 2rem)}
 .journal-tabs a {padding: .55rem 0; color: var(--muted); font-weight: 550; border-bottom: 3px solid transparent}
 .journal-tabs a[aria-current] {border-color: var(--green); color: var(--green); font-weight: 700}
-.daily-reading {gap: .7rem 1.3rem; padding-block: 1rem; color: var(--green)}
-.daily-reading strong {color: var(--ink)}
-.daily-reading span {font-size: .87rem; color: var(--muted); margin-left: auto}
+.daily-reading {display: grid; gap: .65rem; color: var(--green); grid-template-columns: minmax(0,1fr)}
+.daily-reading strong {font-size: 1.3rem; color: var(--ink)}
+.daily-link {margin-left: auto; color: var(--green); font-weight: 600; gap: .25rem}
+.daily-reading .edition-meta b {font-size: 1rem}
+.edition-stats, .match-counts, .word-group, .reading-filters, .edition-save, .journal-info {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .4rem .8rem;
+}
+.edition-stats {color: var(--muted); font-size: .86rem; margin-bottom: .2rem}
+.reading-filters {gap: .75rem 1rem; font-size: .92rem}
+.reading-filters .text-button {display: inline-flex; align-items: center}
+.journal-selects {display: grid; grid-template-columns: 1fr 1fr 1.22fr; gap: .6rem; margin-left: auto; min-width: 0}
+.journal-selects select {font-size: .92rem; min-height: 43px}
+.journal-info {justify-content: space-between; color: var(--muted); font-size: .85rem; margin-block: -.4rem}
+.journal-info details {max-width: 42rem; line-height: 1.65}
+.journal-info summary {cursor: pointer}
+.journal-info p {margin-top: .45rem}
+.journal-empty {text-align: center; color: var(--muted)}
+.edition-save {gap: .3rem; color: var(--green); border: 0; background: none; padding: .4rem .15rem; min-height: 36px; margin-left: auto}
+.edition-save[aria-pressed=true] svg {fill: currentColor}
+.match-counts {font-size: .85rem; margin-bottom: .5rem; color: var(--muted)}
+.match-counts b {color: var(--green)}
+.word-group {gap: .4rem}
+.word-group .text-button {min-height: 30px; font-size: .86rem}
+.reading-words .word-group[data-kind=forget] span {background: #f8e3d5; color: #853e23}
+.reading-words .word-group[data-kind=vague] span {background: #f8edca; color: #735214}
+.reading-words .word-group[data-kind=due] span {background: #dcefe3; color: #21583f}
+.reading-words .word-group[data-kind=wrong] span {background: #e3e8f6; color: #414e75}
 .editorial-list {display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1.1rem}
 .editorial-list > p, .editorial.featured {grid-column: 1 / -1}
 .editorial {display: flex; flex-direction: column; gap: .85rem}
@@ -37,8 +64,14 @@
     .journal-tabs {font-size: .84rem; justify-content: space-between; gap: .45rem}
     .desk-intro:has(.import-reading) {gap: .55rem; flex-wrap: wrap}
     .desk-intro:has(.import-reading) h1 {font-size: 1.6rem}
-    .daily-reading strong {width: 100%}
-    .daily-reading span {margin-left: 0; margin-right: auto}
+    .daily-reading .edition-meta > span:not(.daily-link) {order: 3; width: 100%}
+    .reading-filters .switches, .journal-selects {width: 100%}
+    .reading-filters .switches button {flex: 1; padding-inline: .15rem; font-size: .89rem}
+    .journal-selects {gap: .32rem; grid-template-columns: 1fr 1fr 1.26fr}
+    .journal-selects select {font-size: .84rem; padding-inline: .42rem 1.3rem; background-position: right .25rem center}
+    .editorial footer .button {width: 100%}
+    .editorial .edition-meta {font-size: .8rem}
+    .journal-info {margin-block: 0}
     .editorial.featured {padding: 1.1rem}
     .editorial footer .button {padding-inline: .65rem}
     .edition-meta {gap: .32rem .6rem}
