@@ -1,0 +1,68 @@
+.practice-layout.quiz-layout {width: min(100%, 74rem)}
+.quiz-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: clamp(1rem, 3vw, 2rem);
+    align-items: start;
+    overflow-wrap: anywhere;
+}
+.quiz-passage {
+    position: sticky;
+    top: 1rem;
+    gap: 1rem;
+    font: 1.22rem/1.78 Georgia, serif;
+    padding-right: 1rem;
+    border-right: 1px solid var(--line);
+}
+.quiz-highlight {background: #ffecae; border-radius: .18rem}
+.quiz-form {scroll-margin-top: 1rem}
+.quiz-progress {display: flex; align-items: center; justify-content: space-between; color: var(--green)}
+.quiz-question {border: none; min-width: 0; margin: 0; padding: 0}
+.quiz-question legend {padding: 0; font: bold 1.13rem/1.5 Georgia, serif}
+.quiz-question label {
+    display: flex;
+    gap: .6rem;
+    align-items: baseline;
+    margin-top: .55rem;
+    padding: .65rem .8rem;
+    line-height: 1.5;
+    border-radius: .6rem;
+    border: 1px solid var(--line);
+    cursor: pointer;
+    font-weight: 400;
+}
+.quiz-question input[type=radio] {
+    margin: 0;
+    padding: 0;
+    flex: none;
+    width: .95rem;
+    height: .95rem;
+    min-height: 0;
+    accent-color: var(--green);
+}
+.quiz-question label:has(:disabled) {cursor: default}
+.quiz-question label.selected, .quiz-question label.correct {
+    background: #ecf6ef;
+    color: var(--green);
+    border-color: #7aab93;
+}
+.quiz-question label.wrong {color: #943e30; background: #fff3ee; border-color: #e3ad9c}
+.quiz-analysis {margin: .8rem 0; font-size: .93rem; line-height: 1.7}
+.quiz-analysis strong {color: var(--green)}
+.quiz-analysis blockquote {
+    border-left: 3px solid #93b4a3;
+    padding: .3rem .85rem;
+    margin: .6rem 0;
+    font: 1.05rem/1.55 Georgia, serif;
+}
+@media (max-width: 780px) {
+    .quiz-body {grid-template-columns: minmax(0, 1fr)}
+    .quiz-passage {
+        position: static;
+        max-block-size: 42svh;
+        border-right: 0;
+        border-bottom: 1px solid var(--line);
+        padding: 0 .3rem .8rem 0;
+        font-size: 1.1rem;
+    }
+}

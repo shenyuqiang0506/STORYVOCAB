@@ -1,5 +1,6 @@
 import {Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent} from 'react';
 import {sectionFor} from './navigation';
+import {ReadingQuiz} from './ReadingQuiz';
 import {Icon} from './Icons';
 import {closeSpelling, isTargetWord, readingSentences, segmentText, type Sentence} from '../../shared/cloze.mjs';
 import {renderEnglish} from './english';
@@ -61,7 +62,7 @@ function StoryFeedback({id}: {id: string}) {
     </details>;
 }
 
-const modes = [['reading', '精读'], ['cloze', '做题']] as const;
+const modes = [['reading', '精读'], ['cloze', '做题'], ['quiz', '阅读理解']] as const;
 type Mode = typeof modes[number][0];
 type Answers = Record<number, string>;
 
@@ -321,6 +322,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
                            role={error ? 'alert' : 'status'}>{error || '正在加载短文…'}</p>;
     const {story} = record;
     const grades = new Map(score?.answer_items.map(item => [item.group_id, item.correct]));
+    const quiz = mode === 'quiz' && !!story.questions?.length;
     const filling = mode === 'cloze' && !reveal;
 
     function onReadingClick(event: MouseEvent<HTMLDivElement>) {
@@ -375,17 +377,17 @@ export function Practice({id, session}: { id: string; session: Session }) {
     }
 
     return <>
-        <div className="practice-layout">
+        <div className={quiz ? 'practice-layout quiz-layout' : 'practice-layout'}>
             <section className="surface reading" aria-label="短文练习">
                 <header className="reading-header">
                     <div className="reading-heading">
                         <a data-route-back className="reading-back" href={backHref} aria-label={backLabel}><Icon name="back" size={25}/></a>
                         <div>
                             <h1>{story.title}</h1>
-                            <p className="muted small">{story.vocabulary.length} 个目标词 · {paragraphs.length} 段</p>
+                            <p className="muted small">{story.level && story.level + ' · '}{story.vocabulary.length} 个目标词 · {paragraphs.length} 段</p>
                         </div>
                     </div>
-                    <div className="switches" role="group" aria-label="阅读模式">{modes.map(([key, label]) =>
+                    <div className="switches" role="group" aria-label="阅读模式">{modes.filter(([key]) => key !== 'quiz' || story.questions?.length).map(([key, label]) =>
                         <button type="button" key={key} aria-pressed={mode === key}
                                 onClick={() => setMode(key)}>{label}</button>)}</div>
                 </header>
@@ -398,9 +400,11 @@ export function Practice({id, session}: { id: string; session: Session }) {
                         {story.attribution.url && <p>出处　{story.attribution.url}</p>}
                         <p>许可　{story.attribution.license === 'https://creativecommons.org/licenses/by/4.0/' && 'CC BY 4.0 · '}{story.attribution.license}</p>
                     </details>
-                    {!filling && <p>{story.guide}</p>}
+                    {mode === 'reading' && <p>{story.guide}</p>}
                 </div>}
-                <form onSubmit={check}>
+                {quiz ? <ReadingQuiz key={id} record={record} draftKey={draftKey + ':comprehension'}
+                    onScore={comprehension => setRecord(prev => prev?.id === id ? {...prev, comprehension} : prev)}/>
+                    : <form onSubmit={check}>
                     {filling && restored && <p className="muted small" role="status">已恢复上次作答，可以继续填写。</p>}
                     {filling && (!score || score.correct_count < score.total_count) && <p className="muted small">{score
                         ? '错题旁显示原文答案。「接近」表示只差一个字母，仍计为错题。'
@@ -459,7 +463,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
                         {mode === 'cloze' && <button className="text-button" type="button" disabled={busy}
                                                      onClick={() => reset()}>重新作答</button>}
                     </div>
-                </form>
+                </form>}
                 {error && <p className="error" role="alert">{error}</p>}
                 <StoryFeedback id={id}/>
                 {lookup && <ChunkBoundary key={lookup.word} onDismiss={() => setLookup(null)}>
@@ -468,7 +472,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
                                     close={() => setLookup(null)}/>
                     </Suspense>
                 </ChunkBoundary>}
-                {score && <div className="notice score-actions">
+                {!quiz && score && <div className="notice score-actions">
                     <strong role="status">答对 {score.correct_count} / {score.total_count} 题
                         · {Math.round(score.ratio * 100)}%</strong>
                     {score.correct_count < score.total_count && <div className="button-row">
@@ -481,7 +485,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
                     </div>}
                 </div>}
             </section>
-            <aside className="practice-tools">
+            {!quiz && <aside className="practice-tools">
                 <section className="surface">
                     <h2>词义提示</h2>
                     {hints ? <ol className="notes">{story.vocabulary.map(({word, meaning}) => <li
@@ -495,7 +499,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
                             <strong>{item.correct_count} / {item.total_count}</strong></li>)}</ul> :
                         <p className="muted">提交检查后，成绩会保存在这里。</p>}
                 </section>
-            </aside>
+            </aside>}
         </div>
     </>;
 }
