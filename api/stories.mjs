@@ -549,7 +549,7 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
             userReviews(db, user_id),
             !current && users.findOne({_id: user_id}, {projection: {reading_favorites: 1}}),
             current ? [current] : articles.find(liveFilter(), {projection: {
-                en_paragraphs: 0, zh_paragraphs: 0, digest: 0, pairs: 0, questions: 0, quota_receipts: 0
+                en_paragraphs: 0, zh_paragraphs: 0, digest: 0, pairs: 0, questions: 0, analyses: 0, quota_receipts: 0, legacy_charge: 0
             }}).sort({publish_at: -1, _id: 1}).toArray()
         ]);
         const favorites = new Set(user?.reading_favorites);
@@ -588,6 +588,7 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
         let comprehension_key;
         if (material.pairs && material.questions) {
             story.paragraphs = story.paragraphs.map(({en}, i) => ({en, sentences:material.pairs[i]}));
+            if (material.analyses?.length) story.analyses = material.analyses;
             story.questions = material.questions.map(({stem, options}) => ({stem, options}));
             comprehension_key = material.questions.map(({answer, evidence, explanation}) => ({answer, evidence, explanation}));
         }

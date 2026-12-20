@@ -2,8 +2,9 @@ import {randomUUID} from 'node:crypto';
 import {recordAdminAudit} from './admin-audit.mjs';
 import {badInput, HttpError, text} from './errors.mjs';
 import {indexedFields, liveFilter, readingSources} from './reading/library.mjs';
-import {readingAutomation, setReadingAutomation, showPendingReadings} from './reading/worker.mjs';
-import {checkQuestions, sentencePairs} from './reading/processing.mjs';
+import {legacyCharge, queueReading, readingAutomation, setReadingAutomation, showPendingReadings} from './reading/worker.mjs';
+import {checkAnalyses, checkQuestions, sentencePairs} from './reading/processing.mjs';
+import {readingCostReport} from './reading/costs.mjs';
 import {importStory} from './stories.mjs';
 
 const conflict = () => new HttpError(409, 'reading_changed', '文章已变更，请重新打开。');
@@ -50,10 +51,13 @@ function draft(body, current) {
     if (current?.pairs) {
         if (JSON.stringify(en_paragraphs) !== JSON.stringify(current.en_paragraphs)) {
             if (body.clearLesson !== true) throw badInput('修改英文后需要重新加工，请确认清除旧题和旧译文。');
-            return {...fields, ...indexed, pairs:null, questions:null, ai:null, level_reason:'', zh_paragraphs:[]};
+            return {...fields, ...indexed, pairs:null, questions:null, analyses:null, ai:null, level_reason:'', zh_paragraphs:[]};
         }
         fields.pairs = sentencePairs(en_paragraphs, body.translations);
         fields.questions = checkQuestions(body.questions, fields.pairs.flat().length);
+        if (current.analyses?.length || body.analyses !== undefined) {
+            fields.analyses = checkAnalyses(body.analyses ?? current.analyses, fields.pairs.flat().length);
+        }
         fields.level_reason = text(body.level_reason, 300, '分级依据');
     }
     return {...fields, ...indexed};
@@ -66,9 +70,10 @@ function approve(row, body) {
     if (!row.topic || !row.focus || !row.guide || row.vocabulary.some(v => !v.meaning)) {
         throw badInput('请补充主题、导读、训练重点和词义。');
     }
-    if (row.ai?.status === 'ready') {
+    if (row.pairs || row.ai?.status === 'ready') {
         if (!row.pairs || !['四级','六级','考研','雅思'].includes(row.level)) throw badInput('请核对分级与逐句译文。');
         checkQuestions(row.questions, row.pairs.flat().length);
+        if (row.analyses) checkAnalyses(row.analyses, row.pairs.flat().length);
     }
     importStory(row);
     let publish_at = new Date();
@@ -96,7 +101,7 @@ export function registerAdminReadings(app, db, requireAdmin) {
             throw badInput('状态或页码不正确。');
         }
         const [rows, counts] = await Promise.all([
-            articles.find(filters[state], {projection: {words: 0, en_paragraphs: 0, zh_paragraphs: 0, pairs: 0, questions: 0}})
+            articles.find(filters[state], {projection: {words: 0, en_paragraphs: 0, zh_paragraphs: 0, pairs: 0, questions: 0, analyses: 0}})
                 .sort(state === 'scheduled' ? {publish_at: 1} : {updated_at: -1, _id: 1})
                 .skip((page - 1) * 15).limit(15).toArray(),
             Promise.all(Object.entries(filters).map(async ([key, filter]) => [key, await articles.countDocuments(filter)]))
@@ -104,6 +109,7 @@ export function registerAdminReadings(app, db, requireAdmin) {
         await showPendingReadings(db, rows);
         res.json({items: rows.map(brief), counts: Object.fromEntries(counts)});
     });
+    app.get(base + '/costs', requireAdmin, async (_req, res) => res.json(await readingCostReport(db)));
     app.get(base + '/automation', requireAdmin, async (_req,res) => res.json(await readingAutomation(db)));
     app.post(base + '/automation', requireAdmin, async (req,res) =>
         res.json(await setReadingAutomation(db, req.body?.enabled)));
@@ -118,7 +124,7 @@ export function registerAdminReadings(app, db, requireAdmin) {
         res.json(batch);
     });
     app.get(base + '/:id', requireAdmin, async (req, res) => {
-        const row = await articles.findOne({_id: req.params.id}, {projection: {digest: 0, words: 0, quota_receipts: 0}});
+        const row = await articles.findOne({_id: req.params.id}, {projection: {digest: 0, words: 0, quota_receipts: 0, legacy_charge: 0}});
         if (!row) throw missing();
         await showPendingReadings(db, [row]);
         res.json({...row, state: stateOf(row)});
@@ -143,16 +149,17 @@ export function registerAdminReadings(app, db, requireAdmin) {
                     throw new HttpError(409, 'reading_busy', '文章正在加工，完成后再编辑。');
                 }
                 let changes;
-                if (action === 'process' && row.state === 'draft') {
-                    if (row.pairs || body.confirmed !== true) throw badInput('请确认将未加工的英文选段发送给 DeepSeek。');
+                if (['process', 'analyze'].includes(action) && row.state === 'draft') {
+                    if (body.confirmed !== true) throw badInput('请确认将英文选段发送给 DeepSeek。');
                     const config = await readingAutomation(db);
                     if (!config.available || config.paused) throw badInput('DeepSeek 未配置或已暂停。');
-                    changes = {ai: {status:'queued', model: config.model}};
+                    changes = queueReading(row, config.model, action === 'analyze');
                 } else if (action === 'save' && row.state === 'draft') changes = draft(body, row);
                 else if (action === 'publish' && row.state === 'draft') changes = approve(row, body);
                 else if (action === 'archive' && row.state !== 'archived') changes = {state: 'archived', publish_at: null};
                 else if (action === 'reopen' && row.state !== 'draft') changes = {state: 'draft', publish_at: null};
                 else throw badInput('当前文章状态不支持此操作。');
+                if (changes.ai === null && legacyCharge(row)) changes.legacy_charge = legacyCharge(row);
                 result = await articles.findOneAndUpdate(filter, {$set: {...changes, updated_at}, $inc: {revision: 1}},
                     {returnDocument: 'after'});
                 if (!result) throw conflict();

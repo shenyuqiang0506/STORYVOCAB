@@ -145,8 +145,8 @@ export async function withQuota(db, userId, action, work) {
 }
 
 // Per-call cost is independent of whether a story is valid, saved or later deleted.
-// Keep only daily per-model totals, never prompts, credentials or user identifiers.
-export async function reserveModelTokens(db, model, messages, maxTokens, now = new Date()) {
+// Keep daily model totals and reading-specific usage, never prompts, credentials or user identifiers.
+export async function reserveModelTokens(db, model, messages, maxTokens, now = new Date(), readingId) {
     const settings = await getSiteSettings(db);
     if (settings.ai_paused) throw paused();
     const limit = settings.daily_global_token_limit;
@@ -189,7 +189,9 @@ export async function reserveModelTokens(db, model, messages, maxTokens, now = n
         // counters from before the upgrade still contribute to the admission limit.
         await quotas.updateOne({_id, 'holds.ticket': ticket}, {
             $pull: {holds: {ticket}}, $inc: counts, $unset: {expires_at: ''},
-            $set: {usage_day: now, [prefix + '.model']: model}
+            $set: {usage_day: now, [prefix + '.model']: model},
+            // One settlement, one entry even when the response later fails editorial validation.
+            ...(readingId && {$push: {reading_calls: {article: readingId, model, at: now, usage: usage ?? null}}})
         });
     };
 }

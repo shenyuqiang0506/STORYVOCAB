@@ -6,6 +6,10 @@ const input = {en_paragraphs: ['Trees shade the paths. Gardens shelter birds.', 
 const lesson = {
     title: '花园中的树', topic: '自然', focus: '细节理解', guide: '留意树木和花园分别发挥的作用。',
     level: '四级', level_reason: '句子短，词汇以常见动词为主。',
+    analyses: [
+        {id: 1, core:'Trees shade the paths.', structure:'主语 Trees，谓语 shade，宾语 the paths。', phrases:'shade the paths 给小路遮阴', tip:'顺译动宾结构。'},
+        {id: 2, core:'Gardens shelter birds.', structure:'主谓宾结构。', phrases:'shelter birds 庇护鸟类', tip:'把 shelter 译成动词。'}
+    ],
     translations: [{id: 2, zh: '花园给鸟儿提供庇护。'}, {id: 1, zh: '树木为小路遮阴。'}, {id: 3, zh: '雨水注满池塘。'}],
     vocabulary: [{word: 'shade', meaning: '给……遮阴'}, {word: 'shelter', meaning: '庇护'}],
     questions: ['What shades the paths?', 'Where do birds find shelter?', 'What fills the pond?'].map((stem, i) =>
@@ -26,6 +30,12 @@ test('DeepSeek uses numbered original sentences and validates translations, mean
     const result = await run({});
     assert.deepEqual(result.pairs[0][0], {en: 'Trees shade the paths.', zh: '树木为小路遮阴。'});
     assert.equal(result.questions[2].evidence, 3);
+    assert.deepEqual(result.analyses, lesson.analyses);
+    const [one,two] = lesson.analyses;
+    for (const analyses of [[],[one],[one,one],[one,{...two,id:4}],[one,{...two,core:''}],
+        [one,{...two,tip:'https://example.com 无效'}],[one,{...two,structure:'<b>结构</b>'}]]) {
+        await assert.rejects(run({analyses}), {code:'reading_invalid'});
+    }
     for (const patch of [{level:'unknown'}, {translations:lesson.translations.slice(1)},
         {translations:lesson.translations.map(x => ({...x,id:1}))},
         {vocabulary: [...lesson.vocabulary, {word:'missing',meaning:'缺失'}]},
@@ -85,4 +95,36 @@ test('one public draft gets one shared lesson, failures never publish, repeat or
     assert.equal(await getUserDailyQuotaUsed(db,'__site_global_tokens__','tokens'),130);
     assert.equal(await getUserDailyQuotaUsed(db,'__site_global__'),1);
     assert.equal(await getUserDailyQuotaUsed(db,'learner'),0);
+    const {readingCostReport} = await import('../api/reading/costs.mjs');
+    const report = await readingCostReport(db);
+    assert.equal(report.total.calls,2);
+    assert.equal(report.by_article.next.output,23);
+    assert.equal(report.total.cache_unknown,84);
+    assert.equal(report.legacy,0);
+});
+
+test('reading estimates use Beijing days, peak and cache rates, and preserve incomplete calls', async () => {
+    const {readingCosts} = await import('../api/reading/costs.mjs');
+    const call = (at, article, usage) => ({at:new Date(at), article, model:'deepseek-flash', usage});
+    const split = {prompt_tokens:1000000,prompt_cache_hit_tokens:250000,prompt_cache_miss_tokens:750000,completion_tokens:100000};
+    const records = [
+        call('2026-12-18T01:00:00Z','peak',split),
+        call('2026-12-17T15:59:59Z','retry',split),
+        call('2026-12-17T16:00:00Z','retry',{prompt_tokens:1000000,completion_tokens:0}),
+        call('2026-12-11T01:00:00Z','old',split),
+        call('2026-12-18T02:00:00Z','missing',{total_tokens:50})
+    ];
+    const summary = readingCosts(records, {}, new Date('2026-12-18T04:00:00Z'));
+    assert.equal(summary.today.calls,3);
+    assert.equal(summary.today.amount,3.31);
+    assert.equal(summary.days_7.amount,4.465);
+    assert.equal(summary.total.amount,6.775);
+    assert.equal(summary.today.unknown,1);
+    assert.equal(summary.today.cache_unknown,1000000);
+    assert.equal(summary.today.hit_cost,0.01);
+    assert.equal(summary.today.miss_cost,2.5);
+    assert.equal(summary.today.output_cost,0.8);
+    assert.equal(summary.today.saved,0.49);
+    assert.equal(summary.by_article.retry.amount,2.155);
+    assert.equal(summary.by_article.missing.amount,null);
 });

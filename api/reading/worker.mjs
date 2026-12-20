@@ -40,6 +40,22 @@ export async function showPendingReadings(db, rows) {
     }
 }
 
+// Older drafts have only the last response. Keep it when replacing the job status.
+export function legacyCharge(row) {
+    if (row.legacy_charge) return row.legacy_charge;
+    const ai = row.ai;
+    if (!ai?.started || !ai.model || ai.tracked || !ai.usage) return;
+    return {article: row._id, model: ai.model, at: ai.started, usage: ai.usage};
+}
+
+export function queueReading(row, model, supplement) {
+    if (supplement ? (!row.pairs?.length || row.analyses?.length) : row.pairs) {
+        throw badInput('请检查文章加工状态，已有内容不能重复加工。');
+    }
+    const previous = legacyCharge(row);
+    return {ai: {status:'queued', model, supplement}, ...(previous && {legacy_charge:previous})};
+}
+
 export async function runReadingJob(db, request = fetch) {
     const articles = db.collection('reading_articles');
     const now = new Date();
@@ -51,17 +67,20 @@ export async function runReadingJob(db, request = fetch) {
     const conditions = [{'ai.status':'queued'}];
     if (enabled) conditions.push(automatic);
     const row = await articles.findOneAndUpdate({state:'draft', $or:conditions},
-        {$set:{ai:{status:'running', started:now, model}}, $inc:{revision:1}},
+        {$set:{'ai.status':'running', 'ai.started':now, 'ai.model':model, 'ai.tracked':true}, $inc:{revision:1}},
         {sort:{'ai.status':-1, updated_at:1},returnDocument:'after'});
     if (!row) return;
     const filter = {_id:row._id, revision:row.revision, state:'draft', 'ai.status':'running'};
     let usage;
-    const info = status => ({status, started:now, finished:new Date(), model, usage});
+    const supplement = row.ai.supplement === true;
+    const info = status => ({status, started:now, finished:new Date(), model, usage, supplement, tracked:true});
     let result;
     try {
         result = await withQuota(db, '__reading_editor__', 'reading', async (reserve, receipt) => {
             await reserve();
-            const lesson = await processReading(row, {model}, request, {db, reportUsage: raw => {usage = raw;}});
+            const lesson = await processReading(row, {model}, request, {
+                db, supplement, readingId:row._id, reportUsage: raw => {usage = raw;}
+            });
             const ai = info('ready');
             const saved = await articles.updateOne(filter, {$set:{...lesson, ai, updated_at:new Date()},
                 $inc:{revision:1}, $push:{quota_receipts:receipt}});
@@ -74,7 +93,7 @@ export async function runReadingJob(db, request = fetch) {
         const saved = await articles.updateOne(filter, {$set:{ai:result, updated_at:new Date()},$inc:{revision:1}});
         if (!saved.matchedCount) return;
     }
-    await recordAdminAudit(db, 'reading.process', row._id, {model, status: result.status, tokens: usage?.total_tokens});
+    await recordAdminAudit(db, 'reading.process', row._id, {model, supplement, status: result.status, tokens: usage?.total_tokens});
     return {id:row._id, ...result};
 }
 

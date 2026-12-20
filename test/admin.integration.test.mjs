@@ -728,7 +728,11 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         await admin1.call(path, {body,status:409});
         await admin1.call(path, {body:{...draft,id,revision:job.revision,action:'save'},status:409});
         const {runReadingJob} = await import('../api/reading/worker.mjs');
-        const output = {title:'雨后的池塘', guide:'想一想前后变化。', level:'四级', level_reason:'句式简单。', topic:'自然',focus:'细节',
+        const analyses = [
+            {id:1,core:'Rain filled the pond.',structure:'主语是 Rain。',phrases:'fill the pond 注满池塘',tip:'按原句顺序翻译。'},
+            {id:2,core:'Frogs returned.',structure:'主谓结构。',phrases:'frogs returned 青蛙回来了',tip:'注意过去时。'}
+        ];
+        const output = {analyses,title:'雨后的池塘', guide:'想一想前后变化。', level:'四级', level_reason:'句式简单。', topic:'自然',focus:'细节',
             translations:[{id:1,zh:'雨水注满池塘。'},{id:2,zh:'青蛙回来了。'}],
             vocabulary:[{word:'pond', meaning:'池塘'},{word:'returned', meaning:'回来'}],
             questions:['What fell?', 'What filled up?', 'Who returned?'].map((stem,i)=>({
@@ -738,10 +742,13 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         const edited = await admin1.call(path + '/' + id);
         assert.equal(edited.state,'draft');
         assert.equal(edited.questions.length,3);
+        assert.deepEqual(edited.analyses, analyses);
         assert.equal(edited.pairs[0][1].en,'Frogs returned.');
         await admin1.call(path,{body:{...body,revision:edited.revision},status:400});
         await bob.call('/reading/' + id + '/open',{body:{},status:404});
         const update = {...edited,action:'save',translations:[{id:1,zh:'雨水灌满了池塘。'},output.translations[1]]};
+        await admin1.call(path, {body:{...update,analyses:[analyses[0],analyses[0]]},status:400});
+        update.analyses[0].tip = '先译主干，再补充地点。';
         const saved = await admin1.call(path,{body:update});
         await admin1.call(path,{body:{action:'publish',confirmed:true,id,revision:saved.revision}});
         const opened = await bob.call('/reading/' + id + '/open',{body:{},status:201});
@@ -749,6 +756,7 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         const {story} = await bob.call(record);
         assert.equal(story.paragraphs[0].sentences[0].zh,'雨水灌满了池塘。');
         assert.equal(story.level,'四级');
+        assert.equal(story.analyses[0].tip,'先译主干，再补充地点。');
         assert.deepEqual(Object.keys(story.questions[0]).sort(),['options','stem']);
         const answers = ['A','D','C'];
         await alice.call(record + '/comprehension',{body:{answers},status:404});
@@ -758,6 +766,40 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         assert.equal(score.items[1].answer,'B');
         assert.equal(score.items[1].evidence,1);
         assert.equal((await bob.call(record)).comprehension.correct,2);
+
+        // A V2 article already has reviewed translations and questions. Only request syntax.
+        const old = {...edited, _id:'legacy-article', id:'legacy-article', digest:'legacy-article',
+            ai:{status:'ready',model:'deepseek-flash',started:new Date('2026-12-18T03:00:00Z'),
+                usage:{prompt_tokens:1000,prompt_cache_hit_tokens:500,prompt_cache_miss_tokens:500,completion_tokens:2000}}};
+        delete old.analyses;
+        await articles.insertOne(old);
+        const supplement = {action:'analyze', id:old.id, revision:old.revision, confirmed:true};
+        await admin1.call(path,{body:{...supplement,confirmed:false},status:400});
+        await admin1.call(path,{body:supplement});
+        await admin1.call(path,{body:supplement,status:409});
+        const backfill = await runReadingJob(db,async (_,options) => {
+            const payload = JSON.parse(options.body);
+            assert.doesNotMatch(payload.messages[1].content,/雨水|questions|translation/);
+            return Response.json({usage:{prompt_tokens:100,completion_tokens:20,prompt_cache_hit_tokens:80},
+                choices:[{finish_reason:'stop',message:{content:JSON.stringify({analyses, title:'不可覆盖',questions:[]})}}]});
+        });
+        assert.equal(backfill.status,'ready');
+        const enriched = await admin1.call(path + '/' + old.id);
+        assert.deepEqual(enriched.pairs,old.pairs);
+        assert.deepEqual(enriched.questions,old.questions);
+        assert.equal(enriched.title,old.title);
+        assert.equal(enriched.state,'draft');
+        assert.deepEqual(enriched.analyses,analyses);
+        await bob.call(path + '/costs', {status:401});
+        const bill = await admin1.call(path + '/costs');
+        assert.equal(bill.total.calls,3);
+        assert.equal(bill.total.articles,2);
+        assert.equal(bill.total.unknown,1);
+        assert.equal(bill.by_article[old.id].calls,2);
+        assert.equal(bill.by_article[old.id].hit,580);
+        assert.equal(bill.by_article[old.id].output,2020);
+        assert.equal(bill.by_article[id].amount,null);
+        await admin1.call(path,{body:{...supplement,revision:enriched.revision},status:400});
     });
 
     const actions = new Set();

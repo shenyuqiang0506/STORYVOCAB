@@ -42,10 +42,10 @@ export function checkGeneration(signal) {
     throw new HttpError(409, 'generation_cancelled', '已取消本次生成。');
 }
 
-export async function requestModel(model, options, messages, request, {db, signal} = {}, timeout = 45_000) {
+export async function requestModel(model, options, messages, request, {db, signal, readingId} = {}, timeout = 45_000) {
     const {AI_API_KEY: key, AI_BASE_URL: base} = process.env;
     checkGeneration(signal);
-    const settle = db && await reserveModelTokens(db, model, messages, options.max_tokens);
+    const settle = db && await reserveModelTokens(db, model, messages, options.max_tokens, new Date(), readingId);
     const single = AbortSignal.timeout(timeout);
     const combined = signal ? AbortSignal.any([signal, single]) : single;
     let usage;
