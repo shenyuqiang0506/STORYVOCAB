@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import {api, beijingDay, formatTime, message, type Attribution, type ReadingGrade, type ReadingQuestion, type SentenceAnalysis} from './api';
+import {ReadingPlan, type Plan} from './ReadingPlan';
 import {ArticleCost, ArticleCostDetails, ReadingCosts, type ReadingCharge, type ReadingReport} from './ReadingCosts';
 import {Icon} from './Icons';
 import {readingFile, type Chapter} from './readingFile';
@@ -28,7 +29,7 @@ type Catalog = Record<'plos' | 'owid' | 'github', {
     date: string; checked?: string; stale: boolean; batch?: Batch;
     items: {title?: string; name?: string; dates?: string[]}[]
 }>;
-type Action = 'analyze' | 'process' | 'create' | 'save' | 'publish' | 'archive' | 'reopen';
+type Action = 'schedule' | 'analyze' | 'process' | 'create' | 'save' | 'publish' | 'archive' | 'reopen';
 const labels = {plos: 'PLOS', owid: 'Our World in Data', github: '杂志刊期'};
 const asDate = (date: string) => new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23'
@@ -96,7 +97,9 @@ function LessonReview({entry}: {entry: Detail}) {
     </div>;
 }
 
-function Editor({entry, close, done, config, charge}: {
+function Editor({entry, close, done, config, charge, suggestion, refresh}: {
+    suggestion?: string;
+    refresh: () => void;
     charge?: ReadingCharge;
     config?: Automation;
     entry: Detail | null; close: () => void; done: (row: Entry) => void;
@@ -172,11 +175,15 @@ function Editor({entry, close, done, config, charge}: {
         if (action === 'process' && !confirm('确认有权将已保存的英文选段发送给 DeepSeek？本次会产生模型费用，生成结果将替换草稿的标题、导读、重点词和难度，仍需人工审核。')) return;
         const clearLesson = action === 'save' && !!entry?.pairs && JSON.stringify(paragraphs) !== JSON.stringify(entry.en_paragraphs);
         if (clearLesson && !confirm('英文正文已改变。保存后将清除旧的逐句译文、长难句解析、阅读题和分级依据，需重新加工。')) return;
-        const body = {id: entry?.id, revision: entry?.revision, action, confirmed: action === 'process' || action === 'analyze' || confirmed, schedule, clearLesson,
+        const body = {id: entry?.id, revision: entry?.revision, action, confirmed: action === 'process' || action === 'analyze' || confirmed,
+            schedule: action === 'schedule' ? suggestion : schedule, clearLesson,
             ...(['create', 'save'].includes(action) ? fields() : {})};
         setError(''); setBusy(true);
         try {done(await api<Entry>(path, {body}));}
-        catch (e) {setError(message(e));}
+        catch (e) {
+            setError(message(e));
+            if (action === 'schedule') {setConfirmed(false); refresh();}
+        }
         finally {setBusy(false);}
     }
     return <section data-dirty={dirty} className="admin-panel admin-pad edition-editor admin-form-stack">
@@ -248,7 +255,11 @@ function Editor({entry, close, done, config, charge}: {
             </fieldset>
         </form>
         {entry && editable && !dirty && <>
-            <label className="edition-schedule">定时发布（北京时间，留空立即发布）
+            {suggestion && !schedule && <div className="edition-suggestion">
+                <strong>建议排期 · {entry.level}</strong>
+                <span>{suggestion.replace('T', ' ')}（北京时间）</span>
+            </div>}
+            <label className="edition-schedule">手动定时（北京时间，可选）
                 <input type="datetime-local" value={schedule} onChange={e => setSchedule(e.target.value)}/></label>
             <label className="admin-check"><input name="confirmed" type="checkbox" checked={confirmed}
                 onChange={e => setConfirmed(e.target.checked)}/>已审核正文、译文、词义、长难句、题目和署名，确认允许在词境内公开展示此选段及练习。</label>
@@ -257,7 +268,10 @@ function Editor({entry, close, done, config, charge}: {
         <div className="edition-actions">
             {editable && <button className="edition-primary" disabled={busy || !dirty}
                 onClick={() => void submit(entry ? 'save' : 'create')}>保存草稿</button>}
-            {entry && editable && !dirty && <button className="edition-primary" disabled={busy || !confirmed}
+            {entry && editable && !dirty && suggestion && !schedule &&
+                <button className="edition-primary" disabled={busy || !confirmed} onClick={() => void submit('schedule')}>
+                    审核并智能排期</button>}
+            {entry && editable && !dirty && <button className={suggestion && !schedule ? '' : 'edition-primary'} disabled={busy || !confirmed}
                 onClick={() => void submit('publish')}>{schedule ? '审核并定时发布' : '审核并发布'}</button>}
             {!editable && !working(entry?.ai) && <button disabled={busy} onClick={() => void submit('reopen')}>转回草稿</button>}
             {entry && !working(entry.ai) && entry.state !== 'archived' && <button disabled={busy || dirty} onClick={() => void submit('archive')}>
@@ -271,6 +285,9 @@ export function AdminReadings() {
     const [page, setPage] = useState(1);
     const [version, setVersion] = useState(0);
     const [listing, setListing] = useState<List>();
+    const [plan, setPlan] = useState<Plan>();
+    const [planError, setPlanError] = useState(false);
+    const [refreshPlan, setRefreshPlan] = useState(0);
     const [costs, setCosts] = useState<ReadingReport>();
     const [costError, setCostError] = useState(false);
     const [config, setConfig] = useState<Automation>();
@@ -290,15 +307,24 @@ export function AdminReadings() {
             }).catch(e => {if (!signal.aborted) setError(message(e));});
         return () => controller.abort();
     }, [state, page, version]);
+    const refresh = () => setRefreshPlan(n => n + 1);
     const processing = !!(editor ? working(editor.ai) : listing?.items.some(row => working(row.ai)));
     useEffect(() => {
         const controller = new AbortController();
         const {signal} = controller;
+        api<Plan>(path + '/plan', {signal}).then(value => {
+            if (!signal.aborted) {setPlan(value); setPlanError(false);}
+        }).catch(() => {if (!signal.aborted) {setPlan(undefined); setPlanError(true);}});
         api<ReadingReport>(path + '/costs', {signal}).then(report => {
             if (!signal.aborted) {setCosts(report); setCostError(false);}
         }).catch(() => {if (!signal.aborted) setCostError(true);});
         return () => controller.abort();
-    }, [version, processing, editor?.id]);
+    }, [version, processing, editor?.id, editor?.revision, refreshPlan]);
+    useEffect(() => {
+        if (!plan) return;
+        const timer = setTimeout(() => setVersion(v => v + 1), plan.next_issue_ms + 500);
+        return () => clearTimeout(timer);
+    }, [plan]);
 
     useEffect(() => {
         if (busy || (editor !== undefined ? !working(editor?.ai) : !listing?.items.some(r => working(r.ai)))) return;
@@ -346,7 +372,10 @@ export function AdminReadings() {
         setPage(1); setState(row.state); setVersion(v => v + 1);
         if (row.state === 'draft') void open(row.id, !working(row.ai));
         else {
-            setEditor(undefined); setNotice(row.title + ' · ' + states[row.state]); window.scrollTo(0, 0);
+            setEditor(undefined);
+            const when = row.state === 'scheduled' && row.publish_at ? ' · ' + asDate(row.publish_at) : '';
+            setNotice(row.title + ' · ' + states[row.state] + when);
+            window.scrollTo(0, 0);
         }
     }
     return <div className="edition-admin admin-stack">
@@ -360,9 +389,12 @@ export function AdminReadings() {
         </div>
         {error && <p role="alert" className="error">{error}</p>}
         {notice && <p role="status">{notice}</p>}
+        {planError && <p role="alert" className="admin-subnote">排期读取失败。<button onClick={refresh}>重试</button></p>}
         {costError && <p role="alert" className="admin-subnote">费用读取失败，请刷新后重试。</p>}
-        {editor !== undefined ? <Editor config={config} charge={!costError && editor ? costs?.by_article[editor.id] : undefined} key={editor?.id + '-' + editor?.revision} entry={editor}
+        {editor !== undefined ? <Editor config={config} refresh={refresh}
+            suggestion={editor ? plan?.slots.find(s => s.candidate?.id === editor.id)?.time : undefined} charge={!costError && editor ? costs?.by_article[editor.id] : undefined} key={editor?.id + '-' + editor?.revision} entry={editor}
             close={() => {setEditor(undefined); setVersion(v => v + 1);}} done={done}/> : <>
+            {plan && <ReadingPlan plan={plan} busy={busy} open={id => void open(id)}/>}
             {config && <section className="admin-panel admin-pad edition-automation">
                 <div><h2>DeepSeek 自动加工 · {config.enabled ? '已开启' : '已关闭'}</h2>
                     <p className="admin-subnote">{!config.available ? '请在服务器配置 DeepSeek 官方接口' : config.paused ? '全站 AI 已暂停' :

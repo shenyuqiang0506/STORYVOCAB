@@ -9,13 +9,26 @@ import './reading-desk.css';
 
 const groups = {forget: '忘记', vague: '模糊', due: '待复练', wrong: '历史错词'};
 type Pick = {
+    issue?: {hour: string; repeat: boolean};
     id: string; provider: 'plos' | 'owid' | 'manual'; level: string; difficulty: string;
     title: string; date: string; publication: string; topic: string; focus: string;
     guide: string; preview: string[]; matches: string[]; storyId?: string; word_count: number;
     minutes: number; weak_total: number; unknown_percent: number; hits: Record<keyof typeof groups, string[]>;
     progress: number; favorite: boolean; hit_forms: Record<string, string>;
 };
-type ReadingList = {items: Pick[]};
+type ReadingList = {items: Pick[]; next_issue_ms: number};
+
+function useReadingList(key = '') {
+    const [period, setPeriod] = useState(0);
+    const result = useResource<ReadingList>('/reading', key + ':' + period);
+    const {value} = result;
+    useEffect(() => {
+        if (!value?.next_issue_ms) return;
+        const timer = setTimeout(() => setPeriod(n => n + 1), value.next_issue_ms + 500);
+        return () => clearTimeout(timer);
+    }, [value]);
+    return result;
+}
 const tabs = [
     ['selected', '全部精选'], ['plos', 'PLOS'], ['owid', 'Our World in Data'], ['manual', '其他刊物']
 ] as const;
@@ -62,7 +75,7 @@ function WordGroup({kind, words, forms}: {
 }
 
 export function DailyReading() {
-    const {value} = useResource<ReadingList>('/reading');
+    const {value} = useReadingList();
     const first = value?.items[0];
     if (!first) return null;
     return <a className="desk-panel daily-reading" href="/reading">
@@ -82,7 +95,7 @@ export function ReadingDesk({session}: {session: Session}) {
     const {version} = useGlobalJob();
     const {snapshot} = useTodaySnapshot(session.mode !== 'email', version);
     const refreshKey = (snapshot?.synced_at ?? '') + ':' + (session.goal_version ?? 0);
-    const {value, status} = useResource<ReadingList>('/reading', refreshKey);
+    const {value, status} = useReadingList(refreshKey);
     const [opening, setOpening] = useState('');
     const [saving, setSaving] = useState('');
     const [favorites, setFavorites] = useState<Record<string, boolean>>({});
@@ -144,7 +157,17 @@ export function ReadingDesk({session}: {session: Session}) {
         (tab === 'selected' || item.provider === tab) &&
         (shelf === 'all' || (shelf === 'saved' ? favorite(item) : shelfOf(item) === shelf)) &&
         filters.every(([key]) => !params.get(key) || item[key] === params.get(key)));
+    const issue = !params.size && items?.find(item => item.issue);
     return <>
+        {issue && issue.issue && <section className="reading-issue">
+            <div>
+                <span>{issue.issue.hour}:00 · {issue.issue.repeat ? '往期精选' : '本期新读'} · {issue.level}</span>
+                <strong>{issue.title}</strong>
+            </div>
+            <button className="button subtle" disabled={!!opening} onClick={() => void open(issue)}>
+                {issue.storyId ? '接着读' : '读这篇'} <Icon name="arrow" size={16}/>
+            </button>
+        </section>}
         <nav className="journal-tabs" aria-label="外刊来源">
             {available.map(([id, label]) => <a key={id} href={href('source', id)}
                 aria-current={tab === id ? 'page' : undefined}>{label}</a>)}

@@ -32,6 +32,7 @@ const auditLabels: Record<string, string> = {
     'reading.collect': '采集外刊',
     'reading.create': '导入外刊',
     'reading.save': '保存外刊',
+    'reading.schedule': '审核并智能排期',
     'reading.publish': '审核发布外刊',
     'reading.archive': '下架或归档外刊',
     'reading.reopen': '外刊转为草稿',

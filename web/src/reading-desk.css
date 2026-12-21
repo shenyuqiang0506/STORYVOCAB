@@ -88,3 +88,10 @@
     .sentence-analysis dl {grid-template-columns: minmax(0, 1fr); gap: .1rem}
     .sentence-analysis dd + dt {margin-top: .65rem}
 }
+
+.reading-issue {display: flex; align-items: center; flex-wrap: wrap; gap: .85rem; padding: 1rem 1.2rem;
+    background: #e8f0e6; border-radius: 12px; color: var(--green)}
+.reading-issue div {display: grid; gap: .35rem; flex: 1 1 13rem; min-width: 0; overflow-wrap: anywhere}
+.reading-issue span {font-size: .87rem; font-weight: 650}
+.reading-issue strong {font-size: 1.17rem; color: var(--ink); line-height: 1.45}
+.reading-issue .button {gap: .5rem; display: inline-flex; align-items: center}

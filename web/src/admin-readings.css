@@ -63,3 +63,31 @@
     .reading-cost-parts > div {grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline; gap: .45rem; padding: 0; font-size: .81rem}
     .reading-cost-parts small {min-width: 6.3rem; text-align: right}
 }
+
+.reading-plan .admin-flex-between {margin-bottom: .85rem}
+.plan-total {font-size: .9rem; color: var(--muted)}
+.plan-total b {margin-left: .8rem; color: #93511b}
+.plan-groups {display: grid; gap: .65rem; grid-template-columns: repeat(3,minmax(0,1fr))}
+.admin .plan-groups button {display: grid; grid-template-columns: minmax(0,1fr); justify-items: start;
+    padding: .9rem; gap: .65rem; white-space: normal; text-align: left}
+.admin .plan-groups button[aria-expanded=true] {border-color: #7fab93; background: #edf7f1}
+.plan-groups strong {font-size: 1rem; color: var(--green)}
+.plan-groups span, .plan-days time, .plan-days div {font-size: .84rem; color: var(--muted)}
+.plan-meter {width: 100%; display: grid; grid-template-columns: repeat(14,1fr); gap: 3px}
+.plan-meter i {height: 7px; border-radius: 2px; background: #e1e8e3}
+.plan-meter .booked {background: var(--green)}
+.plan-meter .proposed {background: #d49a46}
+.reading-plan p {margin-top: .65rem}
+.plan-days {margin-top: 1rem; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 1.5rem}
+.admin .plan-days > * {display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center;
+    gap: .8rem; padding: .8rem .3rem; border: 0; border-top: 1px solid var(--line); border-radius: 0;
+    text-align: left; font-size: .88rem; white-space: normal}
+.plan-days b {color: var(--green)}
+.plan-days time {font-variant-numeric: tabular-nums}
+.edition-suggestion {display: flex; flex-wrap: wrap; gap: .5rem 1rem; padding: .9rem;
+    border-radius: 10px; color: var(--green); background: #edf7f1}
+@media (max-width: 800px) {
+    .plan-groups, .plan-days {grid-template-columns: minmax(0,1fr)}
+    .admin .plan-groups button {padding: .8rem; gap: .45rem}
+    .admin .plan-days > * {gap: .5rem}
+}
