@@ -96,7 +96,7 @@ export function registerAdminReadings(app, db, requireAdmin) {
     const articles = db.collection('reading_articles');
     const sources = readingSources(db);
     app.get(base, requireAdmin, async (req, res) => {
-        const filters = {draft: {state: 'draft'}, published: liveFilter(), archived: {state: 'archived'},
+        const filters = {draft: {state: 'draft'}, reviewed: {state:'reviewed'}, published: liveFilter(), archived: {state: 'archived'},
             scheduled: {state: 'approved', publish_at: {$gt: new Date()}}};
         const state = req.query.state ?? 'draft';
         const page = Number(req.query.page ?? 1);
@@ -135,8 +135,7 @@ export function registerAdminReadings(app, db, requireAdmin) {
         await showPendingReadings(db, [row]);
         res.json({...row, state: stateOf(row)});
     });
-    app.post(base, requireAdmin, async (req, res) => {
-        const body = req.body ?? {};
+    async function change(body, batch = false) {
         const {action, revision} = body;
         const updated_at = new Date();
         let result;
@@ -161,7 +160,13 @@ export function registerAdminReadings(app, db, requireAdmin) {
                     if (!config.available || config.paused) throw badInput('DeepSeek 未配置或已暂停。');
                     changes = queueReading(row, config.model, action === 'analyze');
                 } else if (action === 'save' && row.state === 'draft') changes = draft(body, row);
-                else if (['publish','schedule'].includes(action) && row.state === 'draft') changes = await approve(db, row, body);
+                else if (action === 'review' && row.state === 'draft') {
+                    if (body.confirmed !== true || row.ai?.status === 'failed') throw badInput('请先核对加工结果、内容和使用许可。');
+                    validateEdition(row);
+                    changes = {state:'reviewed', publish_at:null};
+                } else if (['publish','schedule'].includes(action) && (row.state === 'reviewed' || (!batch && row.state === 'draft'))) {
+                    changes = await approve(db, row, body);
+                }
                 else if (action === 'archive' && row.state !== 'archived') changes = {state: 'archived', publish_at: null};
                 else if (action === 'reopen' && row.state !== 'draft') changes = {state: 'draft', publish_at: null};
                 else throw badInput('当前文章状态不支持此操作。');
@@ -177,6 +182,24 @@ export function registerAdminReadings(app, db, requireAdmin) {
             throw error;
         }
         await recordAdminAudit(db, 'reading.' + action, result.id, {revision: result.revision, publish_at: result.publish_at});
-        res.json(brief(result));
+        return brief(result);
+    }
+    app.post(base, requireAdmin, async (req, res) => res.json(await change(req.body ?? {})));
+    app.post(base + '/batch', requireAdmin, async (req,res) => {
+        const {items,action,confirmed} = req.body ?? {};
+        if (!['review','publish','schedule'].includes(action) || confirmed !== true ||
+            !Array.isArray(items) || !items.length || items.length > 15 ||
+            items.some(item => !item?.id || typeof item.id !== 'string' || !Number.isSafeInteger(item.revision)) ||
+            new Set(items.map(item => item.id)).size !== items.length) throw badInput('请确认本页选中的稿件。');
+        const done = [], failed = [];
+        for (const {id,revision,schedule} of items) {
+            try {
+                done.push(await change({id,revision,action,confirmed,schedule:action === 'schedule' ? schedule : undefined},true));
+            } catch (error) {
+                if (!(error instanceof HttpError) || error.status >= 500) throw error;
+                failed.push({id,message:error.message});
+            }
+        }
+        res.json({done,failed});
     });
 }

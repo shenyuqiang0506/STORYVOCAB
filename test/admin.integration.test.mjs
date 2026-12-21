@@ -364,6 +364,42 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         assert.ok(later.issue.repeat && later.id !== b.id);
     });
 
+    await t.test('batch review is private, reports invalid drafts and requires fresh approval for either publication mode', async () => {
+        const path = '/admin/readings';
+        const draft = {action:'create',title:'Stories',topic:'自然',focus:'细节',guide:'留意原因。',level:'六级',
+            vocabulary:[{word:'stories',meaning:'故事'},{word:'books',meaning:'书'}],
+            source:{publication:'词境',authors:['Test'],original_title:'Stories',date:'2026-01-01',license:'原创',copyright:'Test'}};
+        const create = async (name, guide=draft.guide) => {
+            const {id,revision} = await admin1.call(path,{body:{...draft,guide,en_paragraphs:[name+' reads stories from books.']}});
+            return {id,revision};
+        };
+        const [a,b,c] = await Promise.all([create('May'),create('Sam'),create('Lee','')]);
+        const batch = path + '/batch';
+        const review = {action:'review',confirmed:true,items:[a,b,c]};
+        await alice.call(batch,{body:review,status:401});
+        await admin1.call(batch,{body:{...review,confirmed:false},status:400});
+        const blocked = await admin1.call(batch,{body:{...review,action:'publish'}});
+        assert.equal(blocked.done.length,0);
+        const {done,failed} = await admin1.call(batch,{body:review});
+        assert.deepEqual(done.map(x=>x.state),['reviewed','reviewed']);
+        assert.equal(failed[0].id,c.id);
+        assert.equal((await admin1.call(path+'?state=reviewed')).items.length,2);
+        assert.ok(!(await alice.call('/reading')).items.some(x=>x.id===a.id));
+        const stale = await admin1.call(batch,{body:review});
+        assert.equal(stale.done.length,0);
+        const [first,second] = done;
+        const now = await admin1.call(batch,{body:{action:'publish',confirmed:true,items:[first]}});
+        assert.equal(now.done[0].state,'published');
+        const time = (await admin1.call(path+'/plan')).slots.find(s=>s.candidate?.id===b.id).time;
+        const later = await admin1.call(batch,{body:{action:'schedule',confirmed:true,items:[{...second,schedule:time}]}});
+        assert.equal(later.done[0].state,'scheduled');
+        const visible = (await alice.call('/reading')).items;
+        assert.ok(visible.some(x=>x.id===a.id) && !visible.some(x=>x.id===b.id));
+        for (const row of [now.done[0],later.done[0],c]) {
+            await admin1.call(path,{body:{action:'archive',id:row.id,revision:row.revision}});
+        }
+    });
+
     await t.test('automatic collection inserts one private draft per source and preserves editorial changes', async () => {
         const {collectBatch} = await import('../api/reading/pipeline.mjs');
         const item = {title: 'Plants', by: 'A Bell', date: '2026-03-12', url: 'https://ourworldindata.org/plants'};

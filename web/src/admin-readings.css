@@ -4,14 +4,17 @@
 .admin .edition-primary {background: var(--green); border-color: var(--green); color: white}
 .admin .edition-primary:hover:enabled {background: #124c3b; color: white}
 .edition-admin button:disabled {opacity: .55}
-.edition-states {display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .7rem}
-.edition-states button {justify-content: space-between; padding: .85rem 1.1rem; border-radius: 12px; color: var(--muted)}
+.edition-states {display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .7rem}
+.edition-states button {justify-content: space-between; padding: .75rem .65rem; border-radius: 12px; color: var(--muted)}
 .edition-states b {font-size: 1.4rem; color: var(--ink)}
 .edition-states [aria-pressed=true] {background: #e7f3ec; color: var(--green); border-color: #8cbca6}
 .edition-row {display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .35rem 1.4rem; padding: 1rem 0; border-top: 1px solid var(--line)}
 .edition-row strong {font-size: 1rem; line-height: 1.45}
 .edition-row > span {color: var(--muted); font-size: .82rem}
 .edition-row:last-child {padding-bottom: 0}
+.edition-batch {align-items: center; padding: .8rem; background: var(--canvas); margin: .6rem 0; border-radius: 10px}
+.edition-batch span {margin-right: auto; font-size: .88rem; color: var(--muted)}
+.edition-pick, .edition-batch input {width: 1rem; height: 1rem; accent-color: var(--green); margin-right: .6rem; vertical-align: middle}
 .edition-empty {text-align: center; padding: 2.6rem .5rem; color: var(--muted)}
 .edition-sources summary {font-weight: 600; color: var(--green); cursor: pointer}
 .edition-sources p, .edition-credit p {margin-top: .45rem; line-height: 1.55}

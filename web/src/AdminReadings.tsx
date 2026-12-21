@@ -7,7 +7,7 @@ import {readingFile, type Chapter} from './readingFile';
 import './admin-readings.css';
 
 const path = '/admin/readings';
-const states = {draft: '待审核', scheduled: '定时发布', published: '已发布', archived: '已下架'};
+const states = {draft: '待审核', reviewed: '已审核', scheduled: '定时发布', published: '已发布', archived: '已下架'};
 type State = keyof typeof states;
 type Automation = {available: boolean; model: string; enabled: boolean; paused: boolean};
 const progress = {queued:'等待加工', running:'加工中', ready:'已加工', failed:'加工失败'};
@@ -40,7 +40,7 @@ function Sources({catalog, busy, collect}: {
 }) {
     return <details className="admin-panel admin-pad edition-sources">
         <summary>采集记录与来源</summary>
-        <p className="muted">从最近的目录中依次提取尚未收录的正文，每个来源每次最多两篇。所有新稿都需要审核。</p>
+        <p className="muted">自动同步开启时约每 6 小时刷新目录。PLOS 和 Our World in Data 按缺口采集，每个来源每批最多两篇。杂志仅跟踪刊期，取得授权后可手动导入。新稿需审核后再发布。</p>
         {(Object.keys(labels) as Array<keyof Catalog>).map(key => {
             const {batch, date, checked, stale, items} = catalog[key];
             return <section key={key}>
@@ -284,6 +284,7 @@ export function AdminReadings() {
     const [state, setState] = useState<State>('draft');
     const [page, setPage] = useState(1);
     const [version, setVersion] = useState(0);
+    const [checked, setChecked] = useState<string[]>([]);
     const [listing, setListing] = useState<List>();
     const [plan, setPlan] = useState<Plan>();
     const [planError, setPlanError] = useState(false);
@@ -299,7 +300,7 @@ export function AdminReadings() {
     useEffect(() => {
         const controller = new AbortController();
         const {signal} = controller;
-        setError(''); setListing(undefined);
+        setError(''); setListing(undefined); setChecked([]);
         Promise.all([api<List>(path + '?state=' + state + '&page=' + page, {signal}),
             api<Catalog>(path + '/sources', {signal}), api<Automation>(path + '/automation', {signal})]).then(([list, info, ai]) => {
                 if (signal.aborted) return;
@@ -343,6 +344,27 @@ export function AdminReadings() {
         }, 3500);
         return () => {clearInterval(timer); controller.abort();};
     }, [busy, editor, listing, state, page]);
+    const selectable = state === 'draft' || state === 'reviewed';
+    const eligible = (listing?.items ?? []).filter(row => row.state === state && !working(row.ai) && row.ai?.status !== 'failed');
+    const token = (row:Entry) => row.id + ':' + row.revision;
+    const selected = eligible.filter(row => checked.includes(token(row)));
+    const proposal = (id:string) => plan?.slots.find(s => s.candidate?.id === id)?.time;
+    async function batch(action:'review'|'schedule'|'publish') {
+        const items = selected.map(({id,revision}) => ({id, revision, schedule:proposal(id)}));
+        const prompt = action === 'review' ? '已核对所选文章、练习、署名及展示许可，确认审核通过？通过后仍需发布。'
+            : action === 'publish' ? '立即向所有学习者发布以下文章？' : '确认按以下北京时间排期？没有建议时段的文章会保留在已审核列表。';
+        const detail = selected.map(row => (action === 'schedule' ? (proposal(row.id)?.replace('T',' ') ?? '无时段') + '　' : '') + row.title);
+        if (busy || !items.length || !confirm([prompt, ...detail].join('\n'))) return;
+        setBusy(true); setError(''); setNotice('');
+        try {
+            const result = await api<{done:Entry[];failed:{id:string;message:string}[]}>(path+'/batch',{body:{action,items,confirmed:true}});
+            const skipped = result.failed.map(f => selected.find(row=>row.id===f.id)?.title + '（' + f.message + '）');
+            setNotice(['成功 ' + result.done.length + ' 篇' + (action === 'review' && result.done.length ? ' · 请在「已审核」中发布' : ''),
+                ...skipped].join(' · '));
+            setPage(1); setVersion(v => v + 1);
+        } catch (e) {setError(message(e) + ' 请刷新列表核对结果。');}
+        finally {setBusy(false);}
+    }
     async function toggle(enabled: boolean) {
         if (enabled && !confirm('自动发送未编辑的 PLOS 和 Our World in Data 公开草稿给 DeepSeek 加工，会产生模型费用。确认开启？')) return;
         setBusy(true); setError('');
@@ -398,7 +420,7 @@ export function AdminReadings() {
             {config && <section className="admin-panel admin-pad edition-automation">
                 <div><h2>DeepSeek 自动加工 · {config.enabled ? '已开启' : '已关闭'}</h2>
                     <p className="admin-subnote">{!config.available ? '请在服务器配置 DeepSeek 官方接口' : config.paused ? '全站 AI 已暂停' :
-                        config.model + ' · 仅自动处理未编辑的公开采集稿，人工审核后发布。手动导入稿需逐篇确认。'}</p></div>
+                        config.model + ' · 仅自动处理未编辑的公开采集稿。手动导入稿需逐篇确认。'}</p></div>
                 <button disabled={busy || (!config.available && !config.enabled)} onClick={() => void toggle(!config.enabled)}>
                     {config.enabled ? '关闭自动加工' : '开启自动加工'}</button>
             </section>}
@@ -409,11 +431,27 @@ export function AdminReadings() {
                 </button>)}</div>
             <section className="admin-panel admin-pad">
                 <div className="admin-flex-between"><h2>{states[state]}文章</h2><span className="admin-subnote">北京时间</span></div>
+                {selectable && !!listing?.items.length && <div className="edition-actions edition-batch">
+                    <label className="admin-check"><input type="checkbox" disabled={busy || !eligible.length}
+                        checked={!!eligible.length && selected.length === eligible.length}
+                        onChange={e => setChecked(e.target.checked ? eligible.map(token) : [])}/>全选本页</label>
+                    <span>已选 {selected.length} 篇</span>
+                    {state === 'draft' ? <button disabled={busy || !selected.length} className="edition-primary"
+                        onClick={() => void batch('review')}>一键审核</button> : <>
+                        <button disabled={busy || !selected.some(row => proposal(row.id))} className="edition-primary"
+                            onClick={() => void batch('schedule')}>按推荐时段排期</button>
+                        <button disabled={busy || !selected.length} onClick={() => void batch('publish')}>立即发布</button>
+                    </>}
+                </div>}
                 {!listing && !error && <p>正在读取…</p>}
                 {listing?.items.length === 0 && <p className="edition-empty">{state === 'draft'
                     ? '暂无待审核文章。可导入文章，或在下方选择来源采集。' : '此处暂无文章。'}</p>}
                 {listing?.items.map(row => <article className="edition-row" key={row.id}>
-                    <div><strong>{row.title}</strong>
+                    <div><strong>{selectable && <input className="edition-pick" type="checkbox" aria-label={'选择' + row.title}
+                        disabled={busy || !eligible.includes(row)} checked={selected.includes(row)}
+                        onChange={e => setChecked(e.target.checked ? [...checked,token(row)] : checked.filter(k => k !== token(row)))}/>}{row.title}</strong>
+                        {state === 'reviewed' && <p className="admin-subnote">{proposal(row.id)
+                            ? '建议 ' + proposal(row.id)?.replace('T',' ') : '暂无推荐时段，可立即发布'}</p>}
                         <p className="admin-subnote">{[row.publication, row.level, row.word_count + ' 词', row.ai && progress[row.ai.status]].filter(Boolean).join(' · ')}
                             {!costError && costs?.by_article[row.id] && <ArticleCost charge={costs.by_article[row.id]}/>}</p>
                     </div>

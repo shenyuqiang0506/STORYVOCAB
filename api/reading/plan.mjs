@@ -20,7 +20,7 @@ export function nextIssueDelay(now) {
     return Math.min(...issues(now).map(issue => issue.first)) - now.getTime();
 }
 
-const reference = row => ({id:row.id, title:row.title, level:row.level});
+const reference = row => ({id:row.id, title:row.title, level:row.level, reviewed:row.state === 'reviewed'});
 
 // The next fourteen occurrences of each issue, including the remaining slots today.
 export async function readingPlan(db, ready, now = new Date()) {
@@ -33,9 +33,9 @@ export async function readingPlan(db, ready, now = new Date()) {
         {projection:{id:1,title:1,level:1,publish_at:1}}).toArray();
     const byTime = new Map(booked.map(row => [+row.publish_at,reference(row)]));
     slots.forEach((slot,i) => {slot.article = byTime.get(+times[i]);});
-    const drafts = articles.find({state:'draft',level:{$in:bands.flatMap(b => b.levels)},
+    const drafts = articles.find({state:{$in:['reviewed','draft']},level:{$in:bands.flatMap(b => b.levels)},
         'ai.status':{$nin:['queued','running','failed']}}, {projection:{words:0,quota_receipts:0}})
-        .sort({updated_at:1,_id:1});
+        .sort({state:-1,updated_at:1,_id:1});
     let missing = slots.length - byTime.size;
     for await (const row of drafts) {
         if (!missing) break;
