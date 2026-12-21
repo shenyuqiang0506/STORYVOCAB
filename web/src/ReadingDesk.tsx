@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import {api, message, type Session} from './api';
+import {ReadingHistory} from './ReadingHistory';
 import {Icon} from './Icons';
 import {navigate, useLocation} from './router';
 import {storyListChanged, useGlobalJob} from './useGenerationJob';
@@ -161,6 +162,8 @@ export function ReadingDesk({session}: {session: Session}) {
         (tab === 'selected' || item.provider === tab) &&
         (shelf === 'all' || (shelf === 'saved' ? favorite(item) : shelfOf(item) === shelf)) &&
         filters.every(([key]) => !params.get(key) || item[key] === params.get(key)));
+    const view = params.get('view');
+    const archive = view === 'mistakes' || view === 'history';
     const issue = !params.size && items?.find(item => item.issue);
     return <>
         {issue && issue.issue && <section className="reading-issue">
@@ -173,9 +176,12 @@ export function ReadingDesk({session}: {session: Session}) {
             </button>
         </section>}
         <nav className="journal-tabs" aria-label="外刊来源">
-            {available.map(([id, label]) => <a key={id} href={href('source', id)}
-                aria-current={tab === id ? 'page' : undefined}>{label}</a>)}
+            {available.map(([id, label]) => <a key={id} href={archive ? '/reading' + (id === 'selected' ? '' : '?source=' + id) : href('source', id)}
+                aria-current={!archive && tab === id ? 'page' : undefined}>{label}</a>)}
+            <a href="/reading?view=history" aria-current={view === 'history' ? 'page' : undefined}>阅读历史</a>
+            <a href="/reading?view=mistakes" aria-current={view === 'mistakes' ? 'page' : undefined}>外刊错题本</a>
         </nav>
+        {archive ? <ReadingHistory key={view} mistakes={view === 'mistakes'}/> : <>
         <section className="reading-filters" aria-label="筛选外刊">
             <div className="switches">{shelves.map(([id, label]) =>
                 <button key={id} aria-pressed={shelf === id} onClick={() => select('shelf', id)}>{label}</button>)}</div>
@@ -225,5 +231,6 @@ export function ReadingDesk({session}: {session: Session}) {
                 </footer>
             </article>)}
         </div>
+        </>}
     </>;
 }

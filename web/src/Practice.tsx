@@ -2,6 +2,7 @@ import {Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type Key
 import {ReaderBar, useReader} from './ReaderBar';
 import {sectionFor} from './navigation';
 import {useReadingProgress} from './useReadingProgress';
+import {ReadingReview} from './ReadingReview';
 import {ReadingQuiz} from './ReadingQuiz';
 import {Icon} from './Icons';
 import {closeSpelling, isTargetWord, normalizeWord, readingSentences, segmentText, type Sentence} from '../../shared/cloze.mjs';
@@ -141,7 +142,11 @@ function SentenceNotes({note}: {note: SentenceAnalysis}) {
 }
 
 export function Practice({id, session}: { id: string; session: Session }) {
-    const {back} = useLocation();
+    const {back, search} = useLocation();
+    const query = new URLSearchParams(search);
+    const sentence = Number(query.get('sentence'));
+    const retryWrong = query.get('retry') === 'wrong';
+    const [retry, setRetry] = useState(false);
     const section = back && sectionFor(back.split('?')[0]);
     const fromStudy = back?.startsWith('/study/today') || (back?.startsWith('/?') && back.includes('review='));
     const backHref = back && (section || fromStudy || back.startsWith('/history') || back.startsWith('/stories/'))
@@ -171,7 +176,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
     const attempt = useRef<string | null>(null);
     const submitting = useRef(false);
     const reading = useRef<HTMLDivElement>(null);
-    const reader = useReader(sessionOwner(session));
+    const reader = useReader(sessionOwner(session), Number.isInteger(sentence) && sentence > 0);
     const journal = mode === 'reading' && record?.source === 'import';
     const exam = journal && reader.options.mode === 'exam';
     const bilingual = journal && reader.options.mode === 'bilingual';
@@ -209,9 +214,12 @@ export function Practice({id, session}: { id: string; session: Session }) {
             if (draft) {
                 setAnswers(draft.answers);
                 attempt.current = draft.attempt;
-                setMode('cloze');
                 setRestored(true);
             }
+            if (retryWrong && record.story.questions?.length && record.comprehension) {
+                setRetry(record.comprehension.correct < record.story.questions.length);
+                setMode('quiz');
+            } else if (draft && !sentence) setMode('cloze');
             setRecord(record);
         }).catch(error => {
             if (!signal.aborted) setError(message(error));
@@ -223,7 +231,16 @@ export function Practice({id, session}: { id: string; session: Session }) {
         }).catch(() => {
         });
         return () => controller.abort();
-    }, [id, draftKey, session]);
+    }, [id, draftKey, session, retryWrong, sentence]);
+
+    useEffect(() => {
+        if (!journal || exam || !Number.isInteger(sentence) || sentence < 1) return;
+        const target = reading.current?.querySelectorAll('.reading-sentence')[sentence-1];
+        if (!target) return;
+        target.classList.add('located-line');
+        target.scrollIntoView({block:'center'});
+        return () => target.classList.remove('located-line');
+    }, [journal, exam, sentence, id]);
 
     async function translate(index: number) {
         if (translating.current.has(index)) return;
@@ -446,7 +463,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
                     </details>
                     {mode === 'reading' && <p>{story.guide}</p>}
                 </div>}
-                {quiz ? <ReadingQuiz key={id} record={record} draftKey={draftKey + ':comprehension'}
+                {quiz ? <ReadingQuiz key={id + String(retry)} retry={retry} onRetry={setRetry} record={record} draftKey={draftKey + ':comprehension'}
                     onScore={comprehension => setRecord(prev => prev?.id === id ? {...prev, comprehension} : prev)}/>
                     : <form onSubmit={check}>
                     {filling && restored && <p className="muted small" role="status">已恢复上次作答，可以继续填写。</p>}
@@ -521,6 +538,9 @@ export function Practice({id, session}: { id: string; session: Session }) {
                     </div>
                 </form>}
                 {error && <p className="error" role="alert">{error}</p>}
+                {record.source === 'import' && <ReadingReview key={draftKey} record={record} draftKey={draftKey + ':workout'}
+                    active={journal && !exam} complete={progress.complete}
+                    onScore={item => setPast(previous => mergePracticeHistory([item],previous))}/>}
                 {!focused && !exam && <StoryFeedback id={id}/>}
                 {lookup && !exam && <ChunkBoundary key={lookup.word} onDismiss={() => setLookup(null)}>
                     <Suspense fallback={null}>

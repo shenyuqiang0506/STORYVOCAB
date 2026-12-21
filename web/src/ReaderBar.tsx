@@ -3,7 +3,7 @@ import {readingSentences} from '../../shared/cloze.mjs';
 import type {MarkKind, StoryRecord} from './api';
 import './reader.css';
 
-const categories: Record<MarkKind,string> = {forget:'遗忘词', vague:'模糊词', due:'待复练', saved:'收藏词', exam:'考纲词'};
+export const categories: Record<MarkKind,string> = {forget:'遗忘词', vague:'模糊词', due:'待复练', saved:'收藏词', exam:'考纲词'};
 const kinds = Object.keys(categories) as MarkKind[];
 const modes = {study:'逐句精读', bilingual:'双语对照', exam:'纯英文考试'};
 type Settings = {mode:keyof typeof modes; size:number; line:number; enabled:MarkKind[]};
@@ -20,9 +20,13 @@ function restore(key:string): Settings {
     return initial;
 }
 
-export function useReader(owner:string) {
+export function useReader(owner:string, locateSentence=false) {
     const key = 'storyvocab:reader:' + owner;
-    const [options,setOptions] = useState(() => restore(key));
+    const [options,setOptions] = useState<Settings>(() => {
+        const saved = restore(key);
+        // A sentence link needs segmented text. Leave the saved exam preference alone.
+        return locateSentence && saved.mode === 'exam' ? {...saved,mode:'study'} : saved;
+    });
     const [focus,setFocus] = useState(false);
     function update(patch:Partial<Settings>) {
         const next = {...options,...patch};

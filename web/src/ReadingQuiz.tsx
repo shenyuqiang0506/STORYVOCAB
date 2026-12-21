@@ -21,14 +21,20 @@ function saveDraft(key: string, answers?: string[]) {
     }
 }
 
-export function ReadingQuiz({record, draftKey, onScore}: {
+export function ReadingQuiz({record, draftKey:baseKey, onScore, retry, onRetry}: {
+    retry:boolean;
+    onRetry:(value:boolean) => void;
     record: StoryRecord;
     draftKey: string;
     onScore: (score: ReadingScore) => void;
 }) {
     const {story} = record;
-    const questions = story.questions!;
-    const [draft, setDraft] = useState(() => readDraft(draftKey, questions.length));
+    const previous = record.comprehension;
+    const questions = story.questions!.map((question,i) => ({...question,number:i+1})).filter((_,i) =>
+        !retry || previous?.items[i].selected !== previous?.items[i].answer);
+    const draftKey = retry ? baseKey + ':retry:' + previous?.checked_at : baseKey;
+    const [draft, setDraft] = useState(() => readDraft(draftKey, questions.length) ??
+        (retry ? questions.map(() => '') : undefined));
     const score = draft ? undefined : record.comprehension;
     const answers = draft ?? questions.map((_, i) => score?.items[i]?.selected ?? '');
     const completed = answers.filter(Boolean).length;
@@ -51,10 +57,11 @@ export function ReadingQuiz({record, draftKey, onScore}: {
         setBusy(true);
         setError('');
         try {
-            const result = await api<ReadingScore>('/generations/' + record.id + '/comprehension', {body: {answers}});
+            const result = await api<ReadingScore>('/generations/' + record.id + '/comprehension', {body: {answers, retry:retry ? previous?.checked_at : undefined}});
             saveDraft(draftKey);
             setDraft(undefined);
             onScore(result);
+            onRetry(false);
             form.current?.scrollIntoView({block: 'start'});
         } catch (err) {
             setError(message(err));
@@ -81,15 +88,18 @@ export function ReadingQuiz({record, draftKey, onScore}: {
             <div className="quiz-progress">
                 <strong role="status">{score ? '答对 ' + score.correct + ' / ' + questions.length + ' 题'
                     : '已答 ' + completed + ' / ' + questions.length + ' 题'}</strong>
+                {retry && <button className="text-button" type="button" disabled={busy} onClick={() => onRetry(false)}>退出复练</button>}
+                {score && score.correct < questions.length && <button className="text-button" type="button"
+                    onClick={() => onRetry(true)}>只练错题</button>}
                 {score && <button className="text-button" type="button" onClick={() => {
                     setHighlight(0);
                     change(questions.map(() => ''));
                 }}>重新作答</button>}
             </div>
-            {questions.map(({stem, options}, i) => {
+            {questions.map(({stem, options, number}, i) => {
                 const grade = score?.items[i];
                 return <fieldset key={i} className="quiz-question">
-                    <legend lang="en">{i + 1}. {stem}</legend>
+                    <legend lang="en">{number}. {stem}</legend>
                     {options.map((option, j) => {
                         const letter = 'ABCD'[j];
                         const selected = answers[i] === letter;
