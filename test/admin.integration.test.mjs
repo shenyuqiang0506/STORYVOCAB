@@ -309,6 +309,61 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         t.mock.timers.setTime(now);
     });
 
+    await t.test('the Beijing reading plan covers 14 future issues per level without publishing its suggestions', async () => {
+        const path = '/admin/readings';
+        await alice.call(path + '/plan', {status:401});
+        const draft = {action:'create', title:'City trees', topic:'自然', focus:'细节', guide:'注意因果关系。',
+            level:'四级', en_paragraphs:['Trees give shade to the people in the park.'],
+            vocabulary:[{word:'shade',meaning:'树荫'},{word:'park',meaning:'公园'}],
+            source:{publication:'词境', authors:['Test'], original_title:'Trees', date:'2026-01-01', license:'原创', copyright:'Test'}};
+        const a = await admin1.call(path, {body:draft});
+        const plan = await admin1.call(path + '/plan');
+        assert.equal(plan.slots.length,42);
+        assert.equal(plan.slots.filter(s => s.candidate).length,1);
+        assert.equal(plan.slots.filter(s => s.article).length,0);
+        for (const hour of ['06','12','18']) {
+            const times = plan.slots.filter(s => s.time.endsWith('T' + hour + ':00'));
+            assert.equal(times.length,14);
+            const first = Date.parse(times[0].time + ':00+08:00');
+            assert.ok(first > Date.now() && first <= Date.now() + 86400000);
+            assert.equal(Date.parse(times.at(-1).time + ':00+08:00') - first, 13 * 86400000);
+        }
+        const morning = plan.slots.find(s => s.time.endsWith('T06:00'));
+        assert.equal(morning.candidate.id,a.id);
+        assert.equal((await alice.call('/reading')).items.some(i => i.id === a.id),false);
+        const book = {action:'schedule',id:a.id,revision:a.revision,schedule:morning.time};
+        await admin1.call(path,{body:book,status:400});
+        await admin1.call(path,{body:{...book,confirmed:true,schedule:plan.slots.find(s => s.time.endsWith('T12:00')).time},status:409});
+        const reserved = await admin1.call(path,{body:{...book,confirmed:true}});
+        assert.equal(reserved.state,'scheduled');
+        assert.equal(reserved.publish_at,new Date(morning.time + ':00+08:00').toISOString());
+        const b = await admin1.call(path,{body:{...draft,title:'More trees',en_paragraphs:['Trees give shade to people in a city park.']}});
+        const manual = {action:'publish',confirmed:true,id:b.id,revision:b.revision,schedule:morning.time};
+        await admin2.call(path,{body:manual,status:409});
+        const next = (await admin1.call(path + '/plan')).slots.filter(s => s.levels.includes('四级'));
+        assert.equal(next[0].article.id,a.id);
+        assert.equal(next[1].candidate.id,b.id);
+        await alice.call('/reading/' + a.id + '/open',{body:{},status:404});
+        await admin1.call(path,{body:{action:'archive',id:a.id,revision:reserved.revision}});
+        await admin1.call(path,{body:{...manual,action:'schedule',schedule:next[1].time},status:409});
+        const replacement = await admin1.call(path,{body:manual});
+        const now = Date.now();
+        try {
+            t.mock.timers.setTime(Date.parse(replacement.publish_at) - 1);
+            const before = (await alice.call('/reading')).items;
+            assert.ok(!before.some(i => i.id === b.id));
+            assert.equal(before.filter(i => i.issue?.repeat).length,1);
+            t.mock.timers.tick(1);
+            const due = (await alice.call('/reading')).items.filter(i => i.issue);
+            assert.equal(due.length,1);
+            assert.equal(due[0].id,b.id);
+            assert.deepEqual(due[0].issue,{hour:'06',repeat:false});
+        } finally { t.mock.timers.setTime(now); }
+        await admin1.call(path,{body:{action:'archive',id:b.id,revision:replacement.revision}});
+        const later = (await alice.call('/reading')).items.find(i => i.issue);
+        assert.ok(later.issue.repeat && later.id !== b.id);
+    });
+
     await t.test('automatic collection inserts one private draft per source and preserves editorial changes', async () => {
         const {collectBatch} = await import('../api/reading/pipeline.mjs');
         const item = {title: 'Plants', by: 'A Bell', date: '2026-03-12', url: 'https://ourworldindata.org/plants'};
@@ -333,6 +388,34 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         assert.equal(saved.source.license, 'https://creativecommons.org/licenses/by/4.0/');
         await alice.call(path + '/collect', {body: {provider:'owid'}, status:401});
         await admin1.call(path + '/collect', {body: {provider:'github'}, status:400});
+    });
+
+    await t.test('automatic collection pauses when the two-week supply is covered and resumes after a withdrawal', async () => {
+        const {collectBatch} = await import('../api/reading/pipeline.mjs');
+        const path = '/admin/readings';
+        const {slots} = await admin1.call(path + '/plan');
+        const rows = slots.map(({levels},i) => ({
+            _id:'supply-' + i,id:'supply-' + i, digest:'supply-' + i, title:'Parks ' + i, state:'draft',revision:1,
+            provider:'manual',level:levels.at(-1), topic:'自然', focus:'细节',guide:'找出原因。',
+            source:{publication:'词境', authors:['Test'], original_title:'Trees', date:'2026-01-01', license:'原创', copyright:'Test'},
+            en_paragraphs:['The trees in the park give shade.'],vocabulary:[{word:'trees',meaning:'树木'},{word:'park',meaning:'公园'}]
+        }));
+        const articles = db.collection('reading_articles');
+        await articles.insertMany(rows);
+        try {
+            const full = await admin1.call(path + '/plan');
+            assert.equal(new Set(full.slots.map(s => s.candidate.id)).size,42);
+            let calls = 0;
+            const collect = () => collectBatch(db,'owid',[{url:'https://ourworldindata.org/water',title:'Water'}],
+                async () => {calls++; return new Response('',{status:503});});
+            await collect();
+            assert.equal(calls,0);
+            await admin1.call(path,{body:{id:rows[0].id,revision:1,action:'archive'}});
+            await collect();
+            assert.equal(calls,1);
+        } finally {
+            await articles.deleteMany({_id:{$in:rows.map(r => r._id)}});
+        }
     });
 
     await t.test('a withdrawn built-in reading stays withdrawn after initialization', async () => {

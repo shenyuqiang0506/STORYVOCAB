@@ -1,18 +1,21 @@
 import {randomUUID} from 'node:crypto';
+import {inventory} from './inventory.mjs';
 import {indexedFields} from './library.mjs';
 import {collectArticle} from './collect.mjs';
 
 const pending = new WeakMap();
 
-export function collectBatch(db, provider, items, request = fetch) {
+export function collectBatch(db, provider, items, request = fetch, {manual = false} = {}) {
     if (!pending.has(db)) pending.set(db, new Map());
     const jobs = pending.get(db);
     if (!jobs.has(provider)) jobs.set(provider,
-        processBatch(db, provider, items, request).finally(() => jobs.delete(provider)));
+        processBatch(db, provider, items, request, manual).finally(() => jobs.delete(provider)));
     return jobs.get(provider);
 }
 
-async function processBatch(db, provider, items, request) {
+async function processBatch(db, provider, items, request, manual) {
+    const limit = manual ? 2 : Math.min(2, (await inventory(db)).collect);
+    if (!limit) return {date:new Date(), attempted:0, added:0, failures:[], paused:true};
     const articles = db.collection('reading_articles');
     const cache = db.collection('reading_sources');
     const previous = await cache.findOne({_id: provider});
@@ -21,7 +24,7 @@ async function processBatch(db, provider, items, request) {
     const last = url => failures.find(f => f.url === url)?.date?.getTime() ?? 0;
     const batch = {date: new Date(), attempted: 0, added: 0, failures};
     // Limit the amount of work on the shared server. Try unseen articles before retrying failed ones.
-    const queue = items.filter(i => !existing.has(i.url)).sort((a, b) => last(a.url) - last(b.url)).slice(0, 2);
+    const queue = items.filter(i => !existing.has(i.url)).sort((a, b) => last(a.url) - last(b.url)).slice(0, limit);
     for (const item of queue) {
         batch.attempted++;
         const index = failures.findIndex(f => f.url === item.url);

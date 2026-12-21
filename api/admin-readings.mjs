@@ -5,7 +5,7 @@ import {indexedFields, liveFilter, readingSources} from './reading/library.mjs';
 import {legacyCharge, queueReading, readingAutomation, setReadingAutomation, showPendingReadings} from './reading/worker.mjs';
 import {checkAnalyses, checkQuestions, sentencePairs} from './reading/processing.mjs';
 import {readingCostReport} from './reading/costs.mjs';
-import {importStory} from './stories.mjs';
+import {inventory, validateEdition} from './reading/inventory.mjs';
 
 const conflict = () => new HttpError(409, 'reading_changed', '文章已变更，请重新打开。');
 const missing = () => new HttpError(404, 'reading_not_found', '找不到这篇外刊。');
@@ -63,19 +63,15 @@ function draft(body, current) {
     return {...fields, ...indexed};
 }
 
-function approve(row, body) {
-    const {source} = row;
-    if (body.confirmed !== true || !source.license || !source.authors.length || !source.publication ||
-        !source.original_title || !source.date || !source.copyright) throw badInput('请核对署名、来源、日期和站内展示许可。');
-    if (!row.topic || !row.focus || !row.guide || row.vocabulary.some(v => !v.meaning)) {
-        throw badInput('请补充主题、导读、训练重点和词义。');
+const slotConflict = () => new HttpError(409, 'reading_slot_changed', '排期已变化或时段已占用，请刷新排期后重试。');
+
+async function approve(db, row, body) {
+    if (body.confirmed !== true) throw badInput('请先确认完成审核。');
+    validateEdition(row);
+    if (body.action === 'schedule') {
+        const {slots} = await inventory(db);
+        if (!slots.some(s => s.time === body.schedule && s.candidate?.id === row.id)) throw slotConflict();
     }
-    if (row.pairs || row.ai?.status === 'ready') {
-        if (!row.pairs || !['四级','六级','考研','雅思'].includes(row.level)) throw badInput('请核对分级与逐句译文。');
-        checkQuestions(row.questions, row.pairs.flat().length);
-        if (row.analyses) checkAnalyses(row.analyses, row.pairs.flat().length);
-    }
-    importStory(row);
     let publish_at = new Date();
     if (body.schedule) {
         const time = text(body.schedule, 16, '北京时间');
@@ -84,6 +80,13 @@ function approve(row, body) {
             throw badInput('请选择未来的北京时间。');
         }
         publish_at = new Date(ms);
+    }
+    // Existing manual bookings may predate the unique issue index.
+    if (body.schedule && /T(06|12|18):00$/.test(body.schedule.trim())) {
+        if (await db.collection('reading_articles').findOne({state:'approved',publish_at},{projection:{_id:1}})) {
+            throw slotConflict();
+        }
+        return {state:'approved', publish_at, issue_at:publish_at};
     }
     return {state: 'approved', publish_at};
 }
@@ -109,6 +112,9 @@ export function registerAdminReadings(app, db, requireAdmin) {
         await showPendingReadings(db, rows);
         res.json({items: rows.map(brief), counts: Object.fromEntries(counts)});
     });
+    app.get(base + '/plan', requireAdmin, async (_req, res) => {
+        res.json(await inventory(db));
+    });
     app.get(base + '/costs', requireAdmin, async (_req, res) => res.json(await readingCostReport(db)));
     app.get(base + '/automation', requireAdmin, async (_req,res) => res.json(await readingAutomation(db)));
     app.post(base + '/automation', requireAdmin, async (req,res) =>
@@ -119,7 +125,7 @@ export function registerAdminReadings(app, db, requireAdmin) {
         if (!['plos', 'owid'].includes(provider)) throw badInput('请选择可采集正文的来源。');
         const {collectBatch} = await import('./reading/pipeline.mjs');
         const {items} = (await sources.catalog())[provider];
-        const batch = await collectBatch(db, provider, items);
+        const batch = await collectBatch(db, provider, items, fetch, {manual:true});
         await recordAdminAudit(db, 'reading.collect', provider, {added: batch.added});
         res.json(batch);
     });
@@ -155,16 +161,18 @@ export function registerAdminReadings(app, db, requireAdmin) {
                     if (!config.available || config.paused) throw badInput('DeepSeek 未配置或已暂停。');
                     changes = queueReading(row, config.model, action === 'analyze');
                 } else if (action === 'save' && row.state === 'draft') changes = draft(body, row);
-                else if (action === 'publish' && row.state === 'draft') changes = approve(row, body);
+                else if (['publish','schedule'].includes(action) && row.state === 'draft') changes = await approve(db, row, body);
                 else if (action === 'archive' && row.state !== 'archived') changes = {state: 'archived', publish_at: null};
                 else if (action === 'reopen' && row.state !== 'draft') changes = {state: 'draft', publish_at: null};
                 else throw badInput('当前文章状态不支持此操作。');
+                if (changes.publish_at === null) changes.issue_at = null;
                 if (changes.ai === null && legacyCharge(row)) changes.legacy_charge = legacyCharge(row);
                 result = await articles.findOneAndUpdate(filter, {$set: {...changes, updated_at}, $inc: {revision: 1}},
                     {returnDocument: 'after'});
                 if (!result) throw conflict();
             }
         } catch (error) {
+            if (error.code === 11000 && error.keyPattern?.issue_at) throw slotConflict();
             if (error.code === 11000) throw new HttpError(409, 'duplicate_reading', '该出处或相同正文已收录。');
             throw error;
         }

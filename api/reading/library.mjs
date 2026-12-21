@@ -79,6 +79,7 @@ export async function initializeReadings(db) {
     await articles.createIndex({quota_receipts: 1}, {sparse: true});
     await articles.createIndex({digest: 1}, {unique: true});
     await articles.createIndex({'source.url': 1}, {unique: true, partialFilterExpression: {'source.url': {$gt: ''}}});
+    await articles.createIndex({issue_at:1}, {unique:true, partialFilterExpression:{issue_at:{$type:'date'}}});
     await articles.createIndex({state: 1, publish_at: -1});
     const now = new Date();
     await articles.bulkWrite(selected.map(article => ({updateOne: {
@@ -88,7 +89,7 @@ export async function initializeReadings(db) {
     }})));
 }
 
-export const liveFilter = () => ({state: 'approved', publish_at: {$lte: new Date()}});
+export const liveFilter = (now = new Date()) => ({state: 'approved', publish_at: {$lte: now}});
 const builtins = selected.map(article => ({...article, ...indexedFields(article)}));
 
 const examWords = buildWordIndex(read('../../shared/exam-words.json').groups).byWord;

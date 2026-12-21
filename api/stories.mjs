@@ -1,4 +1,5 @@
 import {lists, validTopics} from '../shared/study-plan.mjs';
+import {featureIssue, nextIssueDelay} from './reading/plan.mjs';
 import {picks, readingMaterial, liveFilter} from './reading/library.mjs';
 import {studyDate} from './study.mjs';
 import {ObjectId} from 'mongodb';
@@ -539,7 +540,7 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
     });
 
     const articles = db.collection('reading_articles');
-    async function readingList(session, current) {
+    async function readingList(session, current, now = new Date()) {
         const {user_id, history_version, study_goal} = session;
         const [snapshot, history, reviews, user, library] = await Promise.all([
             session.mode !== 'email' && db.collection('study_snapshots').findOne(
@@ -548,17 +549,20 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
                 {projection: {reading_id: 1, reading_progress: 1, reading_at: 1, created_at: 1}}).toArray(),
             userReviews(db, user_id),
             !current && users.findOne({_id: user_id}, {projection: {reading_favorites: 1}}),
-            current ? [current] : articles.find(liveFilter(), {projection: {
+            current ? [current] : articles.find(liveFilter(now), {projection: {
                 en_paragraphs: 0, zh_paragraphs: 0, digest: 0, pairs: 0, questions: 0, analyses: 0, quota_receipts: 0, legacy_charge: 0
             }}).sort({publish_at: -1, _id: 1}).toArray()
         ]);
         const favorites = new Set(user?.reading_favorites);
-        return picks(snapshot?.items, study_goal?.topics, history, studyDate(), library,
+        const items = picks(snapshot?.items, study_goal?.topics, history, studyDate(now), library,
             {exam: study_goal?.exam, mastery: reviews.mastery}).map(item => ({...item, favorite: favorites.has(item.id)}));
+        if (!current) featureIssue(items, library, now);
+        return items;
     }
 
     app.get('/api/reading', authorize, async (req, res) => {
-        res.json({items: await readingList(req.session)});
+        const now = new Date();
+        res.json({items: await readingList(req.session, undefined, now), next_issue_ms:nextIssueDelay(now)});
     });
     app.post('/api/reading/:id/favorite', authorize, async (req, res) => {
         const {user_id, history_version} = req.session;
