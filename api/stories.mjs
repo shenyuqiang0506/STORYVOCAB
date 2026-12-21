@@ -1,6 +1,6 @@
 import {lists, validTopics} from '../shared/study-plan.mjs';
 import {featureIssue, nextIssueDelay} from './reading/plan.mjs';
-import {picks, readingMaterial, liveFilter} from './reading/library.mjs';
+import {picks, readingMaterial, liveFilter, readingMarks, indexedFields} from './reading/library.mjs';
 import {studyDate} from './study.mjs';
 import {ObjectId} from 'mongodb';
 import {
@@ -540,11 +540,17 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
     });
 
     const articles = db.collection('reading_articles');
-    async function readingList(session, current, now = new Date()) {
+    function todayWords({user_id, history_version, mode}, now) {
+        return mode !== 'email' && db.collection('study_snapshots').findOne(
+            {user_id, history_version, study_date:studyDate(now), source:mode}, {projection:{items:1}});
+    }
+    function privateOwner({user_id,history_version}) {
+        return {user_id,history_version,source:'import',reading_id:{$exists:false}};
+    }
+    async function readingList(session, current, now = new Date(), includePrivate = false) {
         const {user_id, history_version, study_goal} = session;
         const [snapshot, history, reviews, user, library] = await Promise.all([
-            session.mode !== 'email' && db.collection('study_snapshots').findOne(
-                {user_id, history_version, study_date: studyDate(), source: session.mode}, {projection: {items: 1}}),
+            todayWords(session, now),
             stories.find({user_id, history_version, reading_id: {$type: 'string'}},
                 {projection: {reading_id: 1, reading_progress: 1, reading_at: 1, created_at: 1}}).toArray(),
             userReviews(db, user_id),
@@ -557,19 +563,37 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
         const items = picks(snapshot?.items, study_goal?.topics, history, studyDate(now), library,
             {exam: study_goal?.exam, mastery: reviews.mastery}).map(item => ({...item, favorite: favorites.has(item.id)}));
         if (!current) featureIssue(items, library, now);
+        if (includePrivate) {
+            const cursor = stories.find(privateOwner(session), {projection:{'story.title':1,'story.paragraphs.en':1,
+                'story.vocabulary.word':1,created_at:1,reading_at:1,reading_progress:1}}).sort({created_at:-1});
+            const personal = [], positions = [];
+            for await (const row of cursor) {
+                const id = 'private-' + row._id;
+                personal.push({id,provider:'private',title:row.story.title,topic:'个人导入',focus:'仅自己可见',
+                    source:{publication:'我的导入',date:studyDate(row.created_at)},vocabulary:row.story.vocabulary,
+                    ...indexedFields({en_paragraphs:row.story.paragraphs.map(p => p.en)})});
+                positions.push({_id:row._id,reading_id:id,reading_at:row.reading_at,created_at:row.created_at,
+                    reading_progress:row.reading_progress});
+            }
+            for (const item of picks(snapshot?.items, [], positions, studyDate(now), personal,
+                {exam:study_goal?.exam,mastery:reviews.mastery})) items.push({...item,favorite:favorites.has(item.id)});
+        }
         return items;
     }
 
     app.get('/api/reading', authorize, async (req, res) => {
         const now = new Date();
-        res.json({items: await readingList(req.session, undefined, now), next_issue_ms:nextIssueDelay(now)});
+        res.json({items: await readingList(req.session, undefined, now, req.query.private === '1'), next_issue_ms:nextIssueDelay(now)});
     });
     app.post('/api/reading/:id/favorite', authorize, async (req, res) => {
         const {user_id, history_version} = req.session;
         const {id} = req.params;
         const favorite = req.body?.favorite;
         if (typeof favorite !== 'boolean') throw badInput('请选择收藏或取消收藏。');
-        if (!await articles.findOne({_id: id, ...liveFilter()}, {projection: {_id: 1}})) {
+        const found = id.startsWith('private-')
+            ? await stories.findOne({...privateOwner(req.session), _id:storyId(id.slice(8))},{projection:{_id:1}})
+            : await articles.findOne({_id: id, ...liveFilter()}, {projection: {_id: 1}});
+        if (!found) {
             throw new HttpError(404, 'reading_not_found', '找不到这篇外刊。');
         }
         const saved = await users.updateOne({
@@ -894,7 +918,28 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
 
     app.get('/api/generations/:id', authorize, async (req, res) => {
         const {_id, story, source, created_at, comprehension, reading_position, reading_progress} = await ownStory(db, req.session.user_id, req.params.id);
-        res.json({id: _id, story, source, created_at, comprehension, reading_position, reading_progress});
+        let reading_marks;
+        if (source === 'import') {
+            const [snapshot, reviews, user] = await Promise.all([todayWords(req.session,new Date()),
+                userReviews(db,req.session.user_id),users.findOne({_id:req.session.user_id},{projection:{reading_words:1}})]);
+            reading_marks = readingMarks(story, snapshot?.items ?? [], reviews.mastery, user?.reading_words, req.session.study_goal?.exam);
+        }
+        res.json({id: _id, story, source, created_at, comprehension, reading_position, reading_progress, reading_marks});
+    });
+
+    app.post('/api/generations/:id/word', authorize, async (req,res) => {
+        const {user_id,history_version} = req.session;
+        const {story,source} = await ownStory(db,user_id,req.params.id);
+        const {word,favorite} = req.body ?? {};
+        if (source !== 'import' || typeof favorite !== 'boolean' || typeof word !== 'string' || word.length > 60 ||
+            !isTargetWord(word) || !indexedFields({en_paragraphs:story.paragraphs.map(p=>p.en)}).words.includes(normalizeWord(word))) {
+            throw badInput('请选择正文中的单词。');
+        }
+        const saved = await users.updateOne({_id:user_id,disabled_at:null,
+            history_version:history_version || {$in:[0,null]}},
+            {[favorite ? '$addToSet' : '$pull']:{reading_words:normalizeWord(word)}});
+        if (!saved.matchedCount) throw new HttpError(409,'history_cleared','学习数据已变更，请刷新后再试。');
+        res.json({favorite});
     });
 
     app.post('/api/generations/:id/reading-progress', authorize, async (req, res) => {
@@ -902,7 +947,7 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
         const position = req.body?.position;
         if (!Number.isInteger(position) || position < 0 || position > 10000) throw badInput('阅读位置无效。');
         const saved = await stories.updateOne({
-            _id: storyId(req.params.id), user_id, history_version, reading_id: {$type: 'string'}
+            _id: storyId(req.params.id), user_id, history_version, source:'import'
         }, {
             $set: {reading_position: position, reading_at: new Date()},
             $max: {reading_progress: position}

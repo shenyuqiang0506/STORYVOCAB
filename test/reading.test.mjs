@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {atom, issues, plosResults, readFeed} from '../api/reading/feeds.mjs';
-import {picks, readingMaterial, readingSources} from '../api/reading/library.mjs';
+import {picks, readingMarks, readingMaterial, readingSources} from '../api/reading/library.mjs';
 import {importStory} from '../api/stories.mjs';
 
 test('OWID uses text and first-party alternate links only, skips jobs and deduplicates', () => {
@@ -134,6 +134,16 @@ test('the article collector checks identity, licence and byline, and never rende
     let called = false;
     await assert.rejects(collectArticle('owid', {...owid, url: 'https://ourworldindata.org.evil.test/'}, () => {called = true;}));
     assert.equal(called, false);
+});
+
+test('reader highlights match original forms and retain overlapping due, saved and exam categories', () => {
+    const story = {paragraphs:[{en:'Art helps readers remember stories.'}]};
+    const words = [{spelling:'art',first_response:'FORGET'},{spelling:'story',first_response:'VAGUE'}];
+    const marks = readingMarks(story,words,[{word:'art',is_due:true}],['art'],'英语四级');
+    assert.deepEqual(marks.art,['forget','due','saved','exam']);
+    assert.ok(marks.stories.includes('vague'));
+    assert.ok(!marks.story);
+    assert.ok(!readingMarks(story,[],[],[]).art.includes('saved'));
 });
 
 test('reading recommendations group inflections, retain full coverage and adapt to review history and goals', () => {

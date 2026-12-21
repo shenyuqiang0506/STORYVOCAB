@@ -127,6 +127,27 @@ function readingProfile(items, mastery) {
     return profile;
 }
 
+// Keep the exact surface form for saved words, and resolve other categories like the article cards.
+export function readingMarks(story, items, mastery, saved, exam) {
+    const {words} = indexedFields({en_paragraphs:story.paragraphs.map(p => p.en)});
+    const profile = readingProfile(items, mastery);
+    const due = new Set(mastery.filter(m => m.is_due).map(m => normalizeWord(m.word)));
+    const bookmarks = new Set(saved);
+    const goal = goalList(exam);
+    const marks = Object.create(null);
+    for (const word of words) {
+        const labels = [];
+        const kind = profile.get(headword(word, profile));
+        if (kind === 'forget' || kind === 'vague') labels.push(kind);
+        if (kind === 'due' || due.has(headword(word,due))) labels.push('due');
+        if (bookmarks.has(word)) labels.push('saved');
+        const tags = examWords.get(headword(word, examWords));
+        if (tags && (!goal || tags.includes(goal.id))) labels.push('exam');
+        if (labels.length) marks[word] = labels;
+    }
+    return marks;
+}
+
 export function picks(items = [], topics = [], existing = [], today = studyDate(), articles = builtins,
     {exam, mastery = []} = {}) {
     const profile = readingProfile(items, mastery);

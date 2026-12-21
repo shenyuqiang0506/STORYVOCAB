@@ -277,6 +277,26 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
     t.mock.timers.enable({apis: ['Date'], now: Date.now() + step});
     await admin2.call('/admin/login', {body: {code: codeFor(challenge.setup.secret)}});
 
+    await t.test('private library, reading marks and word bookmarks belong to the reader', async () => {
+        const path = '/generations/' + imported.id;
+        const mine = (await alice.call('/reading?private=1')).items.find(i=>i.provider==='private');
+        assert.equal(mine.storyId,imported.id);
+        assert.ok(!(await bob.call('/reading?private=1')).items.some(i=>i.id===mine.id));
+        await bob.call('/reading/'+mine.id+'/favorite',{body:{favorite:true},status:404});
+        await alice.call('/reading/'+mine.id+'/favorite',{body:{favorite:true}});
+        await alice.call(path+'/reading-progress',{body:{position:2500}});
+        const updated = (await alice.call('/reading?private=1')).items.find(i=>i.id===mine.id);
+        assert.ok(updated.favorite && updated.progress===2500);
+        const save = {word:'Art',favorite:true};
+        await bob.call(path+'/word',{body:save,status:404});
+        await alice.call(path+'/word',{body:{...save,word:'unknown'},status:400});
+        await alice.call(path+'/word',{body:save});
+        const marks = (await alice.call(path)).reading_marks;
+        assert.ok(marks.art.includes('saved') && marks.art.includes('exam'));
+        await alice.call(path+'/word',{body:{...save,favorite:false}});
+        assert.ok(!(await alice.call(path)).reading_marks.art.includes('saved'));
+    });
+
     await t.test('only approved in-site readings go live at the scheduled China time, and withdrawal blocks direct opens', async () => {
         const path = '/admin/readings';
         const draft = {action: 'create', title: '绿色城市', topic: '自然', focus: '理解细节', guide: '作者如何解决问题？',

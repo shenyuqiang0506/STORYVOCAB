@@ -41,7 +41,8 @@ export type SentenceAnalysis = {id: number; core: string; structure: string; phr
 export type ReadingQuestion = {stem: string; options: string[]};
 export type ReadingGrade = {answer: string; evidence: number; explanation: string};
 export type ReadingScore = {correct: number; items: Array<ReadingGrade & {selected: string}>; checked_at: string};
-export type StoryRecord = { reading_position?: number; reading_progress?: number; comprehension?: ReadingScore; id: string; source: 'ai' | 'import'; created_at: string; story: Story & {attribution?: Attribution; guide?: string; level?: string; questions?: ReadingQuestion[]; analyses?: SentenceAnalysis[]} };
+export type MarkKind = 'forget' | 'vague' | 'due' | 'saved' | 'exam';
+export type StoryRecord = { reading_marks?: Record<string,MarkKind[]>; reading_position?: number; reading_progress?: number; comprehension?: ReadingScore; id: string; source: 'ai' | 'import'; created_at: string; story: Story & {attribution?: Attribution; guide?: string; level?: string; questions?: ReadingQuestion[]; analyses?: SentenceAnalysis[]} };
 export type Practice = Score & { attempt_id: string; checked_at: string };
 export type History = {
     page: number;

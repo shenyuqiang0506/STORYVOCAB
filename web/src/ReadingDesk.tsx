@@ -10,7 +10,7 @@ import './reading-desk.css';
 const groups = {forget: '忘记', vague: '模糊', due: '待复练', wrong: '历史错词'};
 type Pick = {
     issue?: {hour: string; repeat: boolean};
-    id: string; provider: 'plos' | 'owid' | 'manual'; level: string; difficulty: string;
+    id: string; provider: 'plos' | 'owid' | 'manual' | 'private'; level: string; difficulty: string;
     title: string; date: string; publication: string; topic: string; focus: string;
     guide: string; preview: string[]; matches: string[]; storyId?: string; word_count: number;
     minutes: number; weak_total: number; unknown_percent: number; hits: Record<keyof typeof groups, string[]>;
@@ -18,9 +18,9 @@ type Pick = {
 };
 type ReadingList = {items: Pick[]; next_issue_ms: number};
 
-function useReadingList(key = '') {
+function useReadingList(key = '', includePrivate = false) {
     const [period, setPeriod] = useState(0);
-    const result = useResource<ReadingList>('/reading', key + ':' + period);
+    const result = useResource<ReadingList>(includePrivate ? '/reading?private=1' : '/reading', key + ':' + period);
     const {value} = result;
     useEffect(() => {
         if (!value?.next_issue_ms) return;
@@ -30,10 +30,10 @@ function useReadingList(key = '') {
     return result;
 }
 const tabs = [
-    ['selected', '全部精选'], ['plos', 'PLOS'], ['owid', 'Our World in Data'], ['manual', '其他刊物']
+    ['selected', '全部精选'], ['plos', 'PLOS'], ['owid', 'Our World in Data'], ['manual', '其他刊物'], ['private','我的导入']
 ] as const;
 const shelves = [['all', '全部'], ['unread', '未读'], ['reading', '在读'], ['read', '已读'], ['saved', '收藏']] as const;
-const shelfOf = (item: Pick) => !item.storyId ? 'unread' : item.progress === 10000 ? 'read' : 'reading';
+const shelfOf = (item: Pick) => !item.storyId || (item.provider === 'private' && !item.progress) ? 'unread' : item.progress === 10000 ? 'read' : 'reading';
 
 function Metrics({item}: {item: Pick}) {
     return <small className="edition-stats">
@@ -95,7 +95,7 @@ export function ReadingDesk({session}: {session: Session}) {
     const {version} = useGlobalJob();
     const {snapshot} = useTodaySnapshot(session.mode !== 'email', version);
     const refreshKey = (snapshot?.synced_at ?? '') + ':' + (session.goal_version ?? 0);
-    const {value, status} = useReadingList(refreshKey);
+    const {value, status} = useReadingList(refreshKey, true);
     const [opening, setOpening] = useState('');
     const [saving, setSaving] = useState('');
     const [favorites, setFavorites] = useState<Record<string, boolean>>({});
@@ -107,6 +107,10 @@ export function ReadingDesk({session}: {session: Session}) {
     }, []);
 
     async function open(item: Pick) {
+        if (item.provider === 'private' && item.storyId) {
+            navigate('/stories/' + item.storyId);
+            return;
+        }
         setOpening(item.id);
         setError('');
         try {
@@ -216,7 +220,7 @@ export function ReadingDesk({session}: {session: Session}) {
                     </div>
                     <button type="button" disabled={!!opening} onClick={() => void open(item)}
                         className={i ? 'button subtle' : 'button primary'}>
-                        {opening === item.id ? '打开中…' : item.storyId ? '继续精读' : '开始精读'} <Icon name="arrow" size={16}/>
+                        {opening === item.id ? '打开中…' : shelfOf(item) === 'unread' ? '开始精读' : '继续精读'} <Icon name="arrow" size={16}/>
                     </button>
                 </footer>
             </article>)}

@@ -3,8 +3,8 @@ import {api, type StoryRecord} from './api';
 
 // Store the current location separately from the furthest point reached.
 // Leaving the reading tab flushes any pending scroll, even on a page reload.
-export function useReadingProgress(record: StoryRecord | null, reading: RefObject<HTMLDivElement | null>, enabled: boolean) {
-    const id = record?.story.attribution ? record.id : undefined;
+export function useReadingProgress(record: StoryRecord | null, reading: RefObject<HTMLDivElement | null>, enabled: boolean, layout = '') {
+    const id = record?.source === 'import' ? record.id : undefined;
     const position = useRef(0);
     const [complete, setComplete] = useState(false);
     const [failed, setFailed] = useState(false);
@@ -66,7 +66,7 @@ export function useReadingProgress(record: StoryRecord | null, reading: RefObjec
             document.removeEventListener('visibilitychange', hide);
             flush();
         };
-    }, [id, enabled, reading]);
+    }, [id, enabled, reading, layout]);
 
     function jump(n: number) {
         const node = reading.current;
