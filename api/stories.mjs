@@ -1,3 +1,4 @@
+import {gradeReading, readingHistory} from './reading/history.mjs';
 import {lists, validTopics} from '../shared/study-plan.mjs';
 import {featureIssue, nextIssueDelay} from './reading/plan.mjs';
 import {picks, readingMaterial, liveFilter, readingMarks, indexedFields} from './reading/library.mjs';
@@ -10,6 +11,7 @@ import {
     lemmaCandidates,
     maxTargetWords,
     normalizeWord,
+    readingTokens, readingBlanks,
     readingSentences,
     scoreAnswers,
     segmentText,
@@ -417,15 +419,17 @@ export function extractStorySentencesForWord(doc, rawWord, extraHeadwords = []) 
     if (index === -1) {
         index = story.vocabulary.findIndex(entry => candidateSet.has(normalizeWord(entry.word)));
     }
-    if (index === -1) return [];
-
-    const entry = story.vocabulary[index];
+    const extra = index === -1 && doc.practice_words?.find(word => normalizeWord(word) === norm);
+    if (index === -1 && !extra) return [];
+    const vocabulary = extra ? [{word:extra}] : story.vocabulary;
+    if (extra) index = 0;
+    const entry = vocabulary[index];
     const groupId = index + 1;
     const paragraphs = doc.source === 'ai' ? story.paragraphs.map(plainModelParagraph) : story.paragraphs;
     const matches = [];
     for (const paragraph of paragraphs) {
         for (const line of readingSentences(paragraph)) {
-            const segments = segmentText(line.en, story.vocabulary);
+            const segments = segmentText(line.en, vocabulary);
             const hit = segments.find(seg => seg.group_id === groupId);
             if (!hit) continue;
             matches.push({
@@ -452,8 +456,8 @@ export async function wordContexts(db, userId, rawWord, dictHeadword = null) {
     const extra = dictHeadword ? [dictHeadword] : [];
     const variants = inputWordVariants([rawWord, norm, ...lemmaCandidates(norm), ...extra]);
     const docs = await db.collection('generations').find(
-        {user_id: userId, input_words: {$in: variants}},
-        {projection: {source: 1, created_at: 1, story: 1}}
+        {user_id: userId, $or:[{input_words: {$in: variants}}, {practice_words: {$in: variants}}]},
+        {projection: {source: 1, created_at: 1, story: 1, practice_words: 1}}
     ).sort({created_at: -1, _id: -1}).limit(25).toArray();
 
     const items = [];
@@ -654,8 +658,8 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
         const variants = inputWordVariants(candidates.map(item => item.word));
         const [docs, recentSnapshots] = await Promise.all([
             stories.find(
-                {user_id, input_words: {$in: variants}},
-                {projection: {source: 1, created_at: 1, story: 1}}
+                {user_id, $or:[{input_words: {$in: variants}}, {practice_words: {$in: variants}}]},
+                {projection: {source: 1, created_at: 1, story: 1, practice_words: 1}}
             ).sort({created_at: -1, _id: -1}).limit(60).toArray(),
             db.collection('study_snapshots').find(
                 {user_id},
@@ -957,18 +961,12 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
     });
 
     app.post('/api/generations/:id/comprehension', authorize, async (req, res) => {
-        const {user_id, history_version} = req.session;
-        const {_id, comprehension_key: key} = await storedStory(db, user_id, req.params.id);
-        if (!key?.length) throw new HttpError(404, 'questions_missing', '该篇文章暂无阅读理解题。');
-        const answers = req.body?.answers;
-        if (!Array.isArray(answers) || answers.length !== key.length || !answers.every(a => ['A','B','C','D'].includes(a))) {
-            throw badInput('请完成所有阅读理解题。');
-        }
-        const items = key.map((q, i) => ({...q, selected: answers[i]}));
-        const comprehension = {items, correct:items.filter(q => q.selected === q.answer).length, checked_at:new Date()};
-        const saved = await stories.updateOne({_id, user_id, history_version}, {$set:{comprehension}});
-        if (!saved.matchedCount) throw new HttpError(404, 'story_not_found', '找不到这篇外刊。');
-        res.json(comprehension);
+        const doc = await storedStory(db, req.session.user_id, req.params.id);
+        res.json(await gradeReading(stories, doc, req.session, req.body));
+    });
+
+    app.post('/api/reading/history', authorize, async (req,res) => {
+        res.json(await readingHistory(stories, req.session, req.body));
     });
 
     app.post('/api/generations/:id/paragraphs/:index/translate', authorize, async (req, res) => {
@@ -1059,40 +1057,52 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
         const {_id, story} = await ownStory(db, user_id, req.params.id);
         const saved = await attempts.findOne({
             _id: attemptKey(user_id, _id, req.params.attempt), user_id, generation_id: _id
-        }, {projection: {answer_items: 1}});
+        }, {projection: {answer_items: 1, words: 1}});
         if (!saved) throw new HttpError(404, 'practice_not_found', '找不到这次练习记录。');
         const words = saved.answer_items.filter(item => !item.correct)
-            .map(item => story.vocabulary[item.group_id - 1].word);
+            .map(item => saved.words?.[item.group_id - 1] ?? story.vocabulary[item.group_id - 1].word);
         res.json({words});
     });
 
     app.post('/api/generations/:id/practice', authorize, async (req, res) => {
         const {user_id, history_version} = req.session;
-        const {_id: generation_id, story} = await ownStory(db, user_id, req.params.id);
-        const {attempt_id, answers} = req.body ?? {};
+        const {_id: generation_id, story, source} = await ownStory(db, user_id, req.params.id);
+        const {attempt_id, answers, positions} = req.body ?? {};
+        let blanks;
+        if (positions !== undefined) {
+            blanks = source === 'import' && readingBlanks(readingTokens(story), positions);
+            if (!blanks) throw badInput('请选择原文中 1–30 个不同的词，按出现顺序作答。');
+        }
+        // Custom blanks test the surface form, but review the original headword.
+        const vocabulary = blanks?.map(({text}) => ({word:text})) ?? story.vocabulary;
         if (typeof attempt_id !== 'string' || !/^[a-z0-9-]{8,80}$/i.test(attempt_id) || !answers || typeof answers !== 'object' || Array.isArray(answers)) {
             throw badInput('练习编号或答案无效。');
         }
         for (const [key, answer] of Object.entries(answers)) {
-            if (!/^[1-9]\d*$/.test(key) || Number(key) > story.vocabulary.length || typeof answer !== 'string' || answer.length > 120) {
+            if (!/^[1-9]\d*$/.test(key) || Number(key) > vocabulary.length || typeof answer !== 'string' || answer.length > 120) {
                 throw badInput('答案包含未知空格或超出长度限制。');
             }
         }
-        const score = scoreAnswers(story.vocabulary, answers);
-        const words = story.vocabulary.map(({word}) => word);
-        const answer_hash = hash(JSON.stringify(score.answer_items.map(item => item.answer)));
+        const score = scoreAnswers(vocabulary, answers);
+        const words = (blanks ?? vocabulary).map(({word}) => word);
+        const values = score.answer_items.map(item => item.answer);
+        const answer_hash = hash(JSON.stringify(blanks ? [positions, values] : values));
         const _id = attemptKey(user_id, generation_id, attempt_id);
-        const record = {user_id, history_version, generation_id, attempt_id, words, answer_hash, ...score, checked_at: new Date()};
+        const record = {user_id, history_version, generation_id, attempt_id, words, ...(blanks && {positions}), answer_hash, ...score, checked_at: new Date()};
         const saved = await attempts.findOneAndUpdate({_id}, {$setOnInsert: record}, {
             upsert: true,
             returnDocument: 'after'
         });
-        if (!await stories.findOne({_id: generation_id, user_id}, {projection: {_id: 1}})) {
+        if (saved.answer_hash !== answer_hash) throw new HttpError(409, 'attempt_conflict', '该练习编号已用于另一组答案。');
+        const owner = {_id:generation_id, user_id, history_version};
+        const exists = blanks
+            ? (await stories.updateOne(owner, {$addToSet:{practice_words:{$each:words}}})).matchedCount
+            : await stories.findOne(owner, {projection:{_id:1}});
+        if (!exists) {
             await attempts.deleteOne({_id});
             throw new HttpError(404, 'story_not_found', '找不到这篇短文。');
         }
         await keepHistoryWrite(db, user_id, history_version, 'practice_sessions', _id);
-        if (saved.answer_hash !== answer_hash) throw new HttpError(409, 'attempt_conflict', '该练习编号已用于另一组答案。');
         invalidateUserReviews(db, user_id);
         res.json({...score, attempt_id, checked_at: saved.checked_at});
     });

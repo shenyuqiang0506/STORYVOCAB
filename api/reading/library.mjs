@@ -148,6 +148,11 @@ export function readingMarks(story, items, mastery, saved, exam) {
     return marks;
 }
 
+export function readingDifficulty(words) {
+    const density = words.filter(word => word.length >= 8).length / Math.max(1, words.length);
+    return density < 0.25 ? '基础' : density < 0.38 ? '进阶' : '挑战';
+}
+
 export function picks(items = [], topics = [], existing = [], today = studyDate(), articles = builtins,
     {exam, mastery = []} = {}) {
     const profile = readingProfile(items, mastery);
@@ -160,9 +165,8 @@ export function picks(items = [], topics = [], existing = [], today = studyDate(
         const hits = {forget: [], vague: [], due: [], wrong: []};
         const seen = new Set();
         const hit_forms = Object.create(null);
-        let long = 0, unfamiliar = 0;
+        let unfamiliar = 0;
         for (const word of words) {
-            if (word.length >= 8) long++;
             const key = headword(word, profile);
             if (seen.has(key)) continue;
             seen.add(key);
@@ -176,8 +180,7 @@ export function picks(items = [], topics = [], existing = [], today = studyDate(
                 unfamiliar++;
             }
         }
-        const density = long / Math.max(1, words.length);
-        const difficulty = density < 0.25 ? '基础' : density < 0.38 ? '进阶' : '挑战';
+        const difficulty = readingDifficulty(words);
         const estimatedLevel = {基础:'四级', 进阶:'六级', 挑战:'考研'}[difficulty];
         const level = article.level || estimatedLevel;
         const matches = Object.values(hits).flat();

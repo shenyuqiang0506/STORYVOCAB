@@ -24,3 +24,8 @@ export function wordCoverage(paragraphs: Paragraph[], vocabulary: Vocabulary[]):
 export function missingWords(paragraphs: Paragraph[], vocabulary: Vocabulary[]): string[];
 
 export function scoreAnswers(vocabulary: Vocabulary[], answers: Record<number, string>): Score;
+
+export type ReadingToken = {text:string; position?:undefined; word?:undefined} | ReadingBlank;
+export type ReadingBlank = {text:string; position:number; word:string};
+export function readingTokens(story:Story): ReadingToken[][];
+export function readingBlanks(tokens:ReadingToken[][], positions:number[]): ReadingBlank[] | null;

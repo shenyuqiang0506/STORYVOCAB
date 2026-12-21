@@ -2,7 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {atom, issues, plosResults, readFeed} from '../api/reading/feeds.mjs';
 import {picks, readingMarks, readingMaterial, readingSources} from '../api/reading/library.mjs';
+import {readingTokens, readingBlanks} from '../shared/cloze.mjs';
 import {importStory} from '../api/stories.mjs';
+
+test('reading blanks preserve original punctuation and reject duplicate headwords across paragraphs', () => {
+    const story = {vocabulary:[{word:'try',forms:['tried']}],paragraphs:[
+        {en:'They tried. 42 times!'}, {en:'Try again, don’t stop.'}
+    ]};
+    const tokens = readingTokens(story);
+    assert.deepEqual(tokens.map(p => p.map(t => t.text).join('')),story.paragraphs.map(p => p.en));
+    assert.deepEqual(readingBlanks(tokens,[2,6]).map(t => [t.text,t.word]),[['tried','try'],['don’t',"don't"]]);
+    for (const invalid of [[2,4],[6,1],[2,2],['1'],[9],null]) assert.equal(readingBlanks(tokens,invalid),null);
+});
 
 test('OWID uses text and first-party alternate links only, skips jobs and deduplicates', () => {
     const item = (title, href) => '<entry><title><![CDATA[' + title + ']]></title><link href="' + href +

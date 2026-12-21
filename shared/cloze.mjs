@@ -226,3 +226,23 @@ export function scoreAnswers(vocabulary, answers) {
     const total_count = answer_items.length;
     return {answer_items, correct_count, total_count, ratio: correct_count / total_count};
 }
+
+// One-based positions count selectable English tokens only, across paragraph boundaries.
+export function readingTokens(story) {
+    let position = 0;
+    return story.paragraphs.map(({en}) => segmentText(en, story.vocabulary, {includeWords:true}).map(({text,group_id}) => {
+        if (!isTargetWord(text) || text.length > 60) return {text};
+        const entry = group_id && story.vocabulary[group_id - 1];
+        return {text, position: ++position, word:entry ? entry.word : normalizeWord(text)};
+    }));
+}
+
+export function readingBlanks(tokens, positions) {
+    if (!Array.isArray(positions) || !positions.length || positions.length > maxTargetWords ||
+        !positions.every(n => Number.isSafeInteger(n) && n > 0)) return null;
+    const selected = new Set(positions);
+    const blanks = tokens.flat().filter(t => selected.has(t.position));
+    if (blanks.length !== positions.length || new Set(blanks.map(t => normalizeWord(t.word))).size !== blanks.length ||
+        blanks.some((t, i) => t.position !== positions[i])) return null;
+    return blanks;
+}

@@ -906,6 +906,27 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         assert.equal(score.items[1].evidence,1);
         assert.equal((await bob.call(record)).comprehension.correct,2);
 
+        const history = (user, body) => user.call('/reading/history',{body});
+        const filters = {q:'Frogs', level:'四级', mistakes:true};
+        const notebook = (await history(bob,filters)).items;
+        assert.equal(notebook.length,1);
+        assert.equal(notebook[0].sentence,2);
+        assert.equal(notebook[0].id,opened.id);
+        assert.equal(notebook[0].errors[0].number,2);
+        assert.equal(notebook[0].errors[0].selected,'D');
+        assert.equal(notebook[0].errors[0].answer,'B');
+        assert.equal(notebook[0].errors[0].quote,'Rain filled the pond.');
+        assert.equal((await history(alice,filters)).items.length,0);
+        assert.equal((await history(bob,{...filters,date:'2001-01-01'})).items.length,0);
+        assert.equal((await history(bob,{...filters,q:'词境',date:notebook[0].date})).items.length,1);
+        const retry = {retry:score.checked_at,answers:['B']};
+        await bob.call(record + '/comprehension',{body:{...retry,answers:['A','B']},status:400});
+        const corrected = await bob.call(record + '/comprehension',{body:retry});
+        assert.equal(corrected.correct,3);
+        assert.deepEqual(corrected.items.map(q => q.selected),['A','B','C']);
+        await bob.call(record + '/comprehension',{body:retry,status:409});
+        assert.equal((await history(bob,filters)).items[0].errors[0].resolved,true);
+
         // A V2 article already has reviewed translations and questions. Only request syntax.
         const old = {...edited, _id:'legacy-article', id:'legacy-article', digest:'legacy-article',
             ai:{status:'ready',model:'deepseek-flash',started:new Date('2026-12-18T03:00:00Z'),
@@ -939,6 +960,35 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         assert.equal(bill.by_article[old.id].output,2020);
         assert.equal(bill.by_article[id].amount,null);
         await admin1.call(path,{body:{...supplement,revision:enriched.revision},status:400});
+    });
+
+    await t.test('reading blanks are bound to actual occurrences and use the existing review ledger', async () => {
+        const article = await alice.call('/stories/import', {status:201,body:{title:'Custom garden',
+            en_paragraphs:['Gardens need rain. Gardens grow.'], vocabulary:[{word:'garden'},{word:'rain'}]}});
+        const path = '/generations/' + article.id + '/practice';
+        const body = {attempt_id:'custom-reading-6', positions:[2,4], answers:{1:'miss',2:'gardens'}};
+        await bob.call(path,{body,status:404});
+        for (const positions of [[],[1,4],[0,1],[1,99],[2,2],[2.1,3]]) {
+            await alice.call(path,{body:{...body,positions},status:400});
+        }
+        const result = await alice.call(path,{body});
+        assert.equal(result.correct_count,1);
+        assert.deepEqual(await alice.call(path,{body}),result);
+        await alice.call(path,{body:{...body,positions:[2,3]},status:409});
+        const baseForm = await alice.call(path,{body:{attempt_id:'custom-form-6',positions:[4],answers:{1:'garden'}}});
+        assert.equal(baseForm.correct_count,0);
+        assert.deepEqual((await alice.call(path + '/' + body.attempt_id + '/mistakes')).words,['need']);
+        const session = await db.collection('practice_sessions').findOne({attempt_id:body.attempt_id});
+        const review = (await alice.call('/reviews')).mastery.find(row => row.key === 'need');
+        assert.equal(review.wrong_count,1);
+        assert.ok(review.due);
+        const flash = (await alice.call('/reviews/flash?limit=10')).items.find(card => card.word === 'need');
+        assert.equal(flash.story_id, article.id);
+        const history = () => alice.call('/reading/history',{body:{q:'Custom garden',difficulty:'基础'}});
+        assert.equal((await history()).items[0].id,article.id);
+        await alice.call('/generations/' + article.id + '/delete',{body:{}});
+        assert.equal((await history()).items.length,0);
+        assert.deepEqual(session.words,['need','garden']);
     });
 
     const actions = new Set();
