@@ -12,7 +12,17 @@ export function isDialogBackdropClick({target, currentTarget, clientX, clientY}:
     return clientX < bounds.left || clientX >= bounds.right || clientY < bounds.top || clientY >= bounds.bottom;
 }
 
-export function Dictionary({word, context, close}: { word: string; context?: string; close: () => void }) {
+export function Dictionary({word, context, close, bookmark, favorite}: {
+    word:string; context?:string; close:()=>void; bookmark?:(word:string,favorite:boolean)=>Promise<void>; favorite?:boolean
+}) {
+    const [saving,setSaving] = useState(false);
+    const [error,setError] = useState('');
+    async function save() {
+        setSaving(true); setError('');
+        try {await bookmark?.(word,!favorite);}
+        catch (e) {setError(message(e));}
+        finally {setSaving(false);}
+    }
     const dialog = useRef<HTMLDialogElement>(null);
     const pressedBackdrop = useRef(false);
     const [result, setResult] = useState<Result | null>(() => getCachedDictionary(word));
@@ -67,6 +77,9 @@ export function Dictionary({word, context, close}: { word: string; context?: str
                 <button className="button subtle">关闭</button>
             </form>
         </div>
+        {bookmark && <button className="text-button" disabled={saving} aria-pressed={favorite}
+            onClick={()=>void save()}>{favorite ? '取消收藏单词' : '收藏单词'}</button>}
+        {error && <p role="alert" className="error">{error}</p>}
         {mastery && <p className="muted small">
             累计答对 {mastery.correct_count} 次 · 答错 {mastery.wrong_count} 次（正确率 {Math.round(mastery.accuracy * 100)}%）
             {mastery.due && ` · ${mastery.is_due ? '今日待复练' : `下次复练 ${mastery.due}`}`}

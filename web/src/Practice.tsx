@@ -1,9 +1,10 @@
 import {Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent} from 'react';
+import {ReaderBar, useReader} from './ReaderBar';
 import {sectionFor} from './navigation';
 import {useReadingProgress} from './useReadingProgress';
 import {ReadingQuiz} from './ReadingQuiz';
 import {Icon} from './Icons';
-import {closeSpelling, isTargetWord, readingSentences, segmentText, type Sentence} from '../../shared/cloze.mjs';
+import {closeSpelling, isTargetWord, normalizeWord, readingSentences, segmentText, type Sentence} from '../../shared/cloze.mjs';
 import {renderEnglish} from './english';
 import {
     api,
@@ -170,7 +171,13 @@ export function Practice({id, session}: { id: string; session: Session }) {
     const attempt = useRef<string | null>(null);
     const submitting = useRef(false);
     const reading = useRef<HTMLDivElement>(null);
-    const progress = useReadingProgress(record, reading, mode === 'reading');
+    const reader = useReader(sessionOwner(session));
+    const journal = mode === 'reading' && record?.source === 'import';
+    const exam = journal && reader.options.mode === 'exam';
+    const bilingual = journal && reader.options.mode === 'bilingual';
+    const focused = journal && reader.focus;
+    const progress = useReadingProgress(record, reading, mode === 'reading', journal
+        ? [reader.options.mode, reader.options.size, reader.options.line, focused].join('/') : '');
     const paragraphs = useMemo(() => {
         if (!record) return [];
         const {story} = record;
@@ -180,7 +187,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
         return story.paragraphs.map(paragraph => ({
             segments: segment(paragraph.en),
             // Reviewed notes use the server's sentence numbers, independent of browser segmentation.
-            lines: (notes.size && paragraph.sentences?.length ? paragraph.sentences : readingSentences(paragraph))
+            lines: (paragraph.sentences?.length ? paragraph.sentences : readingSentences(paragraph))
                 .map(({en, zh}) => ({segments: segment(en), zh, note: notes.get(++number)}))
         }));
     }, [record]);
@@ -344,6 +351,17 @@ export function Practice({id, session}: { id: string; session: Session }) {
     const quiz = mode === 'quiz' && !!story.questions?.length;
     const filling = mode === 'cloze' && !reveal;
 
+    function marks(word:string) {
+        const labels = record?.reading_marks?.[normalizeWord(word)];
+        return Array.isArray(labels) ? labels : [];
+    }
+    async function bookmark(word:string, favorite:boolean) {
+        await api('/generations/' + id + '/word',{body:{word,favorite}});
+        const labels = marks(word).filter(k=>k!=='saved');
+        setRecord(prev => prev?.id === id ? {...prev,reading_marks:{...prev.reading_marks,
+            [normalizeWord(word)]:favorite ? [...labels.filter(k=>k!=='exam'),'saved',...labels.filter(k=>k==='exam')] : labels}} : prev);
+    }
+
     function onReadingClick(event: MouseEvent<HTMLDivElement>) {
         const target = event.target;
         if (!(target instanceof Element)) return;
@@ -383,6 +401,12 @@ export function Practice({id, session}: { id: string; session: Session }) {
                 </span>;
             }
             if (!isTargetWord(text) || text.length > 60) return null;
+            if (journal && (hideHighlights || !reader.options.enabled.length)) return null;
+            if (journal) {
+                const category = marks(text).find(k => reader.options.enabled.includes(k));
+                if (category) return <button type="button" className="word-lookup" data-category={category}
+                    data-word={text} data-group={group} aria-label={'查询 ' + text}>{text}</button>;
+            }
             if (group === undefined) {
                 return <span className="word-lookup" data-word={text}>{text}</span>;
             }
@@ -396,13 +420,13 @@ export function Practice({id, session}: { id: string; session: Session }) {
     }
 
     return <>
-        <div className={quiz ? 'practice-layout quiz-layout' : 'practice-layout'}>
+        <div className={quiz ? 'practice-layout quiz-layout' : focused ? 'practice-layout reader-focus' : 'practice-layout'}>
             <section className="surface reading" aria-label="短文练习">
                 <header className="reading-header">
                     <div className="reading-heading">
                         <a data-route-back className="reading-back" href={backHref} aria-label={backLabel}><Icon name="back" size={25}/></a>
                         <div>
-                            <h1>{story.title}</h1>
+                            <h1>{exam ? story.attribution?.original_title || 'Reading test' : story.title}</h1>
                             <p className="muted small">{story.level && story.level + ' · '}{story.vocabulary.length} 个目标词 · {paragraphs.length} 段</p>
                         </div>
                     </div>
@@ -410,7 +434,8 @@ export function Practice({id, session}: { id: string; session: Session }) {
                         <button type="button" key={key} aria-pressed={mode === key}
                                 onClick={() => setMode(key)}>{label}</button>)}</div>
                 </header>
-                {story.attribution && <div className="reading-credit small">
+                {journal && <ReaderBar reader={reader} record={record} hidden={hideHighlights} toggle={()=>setHideHighlights(v=>!v)}/>}
+                {story.attribution && !exam && <div className="reading-credit small">
                     <details>
                         <summary>{story.attribution.publication} · {story.attribution.date} · 来源与许可</summary>
                         <p lang="en"><cite>{story.attribution.original_title}</cite></p>
@@ -432,6 +457,8 @@ export function Practice({id, session}: { id: string; session: Session }) {
                         <p className="muted small">同一编号只需填一次，可填目标词原形或文中对应的词形。</p>}
                     <div key={mode} ref={reading} className="reading-text" role="region" aria-label="短文正文"
                          data-plain={mode === 'reading' && hideHighlights ? 'true' : undefined}
+                         style={journal ? {'--reader-size':reader.options.size ? reader.options.size+'px' : undefined,
+                             '--reader-line':reader.options.line} as React.CSSProperties : undefined}
                          tabIndex={0} onClick={onReadingClick}>
                         {paragraphs.map(({segments, lines}, index) => {
                             const paragraph = story.paragraphs[index];
@@ -445,16 +472,18 @@ export function Practice({id, session}: { id: string; session: Session }) {
                             ));
                             return <section key={index} className="reading-paragraph">
                                 <h2 className="paragraph-number" aria-label={`第 ${index + 1} 段`}>P{index + 1}</h2>
-                                {mode === 'reading' ? <>
+                                {exam ? <p className="english" lang="en">{paragraph.en}</p> : mode === 'reading' ? <>
                                     {lines.map((line, sentenceIndex) => <div className="reading-sentence"
                                                                              key={sentenceIndex}>
                                         <p className="english" lang="en">{renderWords(line.segments)}</p>
+                                        {bilingual && line.zh && <p className="translation">{line.zh}</p>}
                                         {!hideHighlights && line.note && <SentenceNotes note={line.note}/>}
-                                        {(Boolean(line.zh) || aiAvailable) &&
+                                        {!(bilingual && line.zh) && (Boolean(line.zh) || aiAvailable) &&
                                             <Translation text={line.zh} error={translationErrors[index]}
                                                          load={() => void translate(index)}/>}
                                     </div>)}
-                                    {showOriginalParagraphZh &&
+                                    {bilingual && hasMissingSentenceZh && paragraph.zh ? <p className="translation">{paragraph.zh}</p>
+                                        : showOriginalParagraphZh &&
                                         <details className="translation-details">
                                             <summary>查看原有段落译文</summary>
                                             <p className="translation">{paragraph.zh}</p>
@@ -462,7 +491,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
                                 </> : <p className="english" lang="en">{renderWords(segments)}</p>}
                             </section>;
                         })}
-                        {mode === 'reading' && story.extra_zh && story.extra_zh.length > 0 &&
+                        {!exam && mode === 'reading' && story.extra_zh && story.extra_zh.length > 0 &&
                             <details className="translation-details">
                                 <summary>其余译文</summary>
                                 {story.extra_zh.map((paragraph, index) => <p className="translation"
@@ -472,13 +501,13 @@ export function Practice({id, session}: { id: string; session: Session }) {
                     <div className="button-row">
                         {filling && <button className="button primary" type="submit"
                                             disabled={busy}>{busy ? '检查中…' : '检查答案'}</button>}
-                        <button className="button subtle" type="button" aria-pressed={hints}
-                                onClick={() => setHints(!hints)}>{hints ? '隐藏提示' : '显示提示'}</button>
-                        {mode === 'reading' && <button className="button subtle" type="button" aria-pressed={hideHighlights}
+                        {!exam && !focused && <button className="button subtle" type="button" aria-pressed={hints}
+                                onClick={() => setHints(!hints)}>{hints ? '隐藏提示' : '显示提示'}</button>}
+                        {mode === 'reading' && !journal && <button className="button subtle" type="button" aria-pressed={hideHighlights}
                                                        onClick={() => setHideHighlights(v => !v)}>
                             {hideHighlights ? '显示高亮' : '隐藏高亮'}
                         </button>}
-                        {mode === 'reading' && story.attribution && <>
+                        {journal && <>
                             <button className="text-button" type="button" onClick={() => progress.jump(progress.complete ? 0 : 10000)}>
                                 {progress.complete ? '已读 · 回到开头' : '标记已读'}
                             </button>
@@ -492,14 +521,16 @@ export function Practice({id, session}: { id: string; session: Session }) {
                     </div>
                 </form>}
                 {error && <p className="error" role="alert">{error}</p>}
-                <StoryFeedback id={id}/>
-                {lookup && <ChunkBoundary key={lookup.word} onDismiss={() => setLookup(null)}>
+                {!focused && !exam && <StoryFeedback id={id}/>}
+                {lookup && !exam && <ChunkBoundary key={lookup.word} onDismiss={() => setLookup(null)}>
                     <Suspense fallback={null}>
                         <Dictionary key={lookup.word} word={lookup.word} context={lookup.meaning}
+                                    favorite={marks(lookup.word).includes('saved')}
+                                    bookmark={journal ? bookmark : undefined}
                                     close={() => setLookup(null)}/>
                     </Suspense>
                 </ChunkBoundary>}
-                {!quiz && score && <div className="notice score-actions">
+                {!quiz && !exam && !focused && score && <div className="notice score-actions">
                     <strong role="status">答对 {score.correct_count} / {score.total_count} 题
                         · {Math.round(score.ratio * 100)}%</strong>
                     {score.correct_count < score.total_count && <div className="button-row">
@@ -512,7 +543,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
                     </div>}
                 </div>}
             </section>
-            {!quiz && <aside className="practice-tools">
+            {!quiz && !exam && !focused && <aside className="practice-tools">
                 <section className="surface">
                     <h2>词义提示</h2>
                     {hints ? <ol className="notes">{story.vocabulary.map(({word, meaning}) => <li
