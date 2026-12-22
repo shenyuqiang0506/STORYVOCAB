@@ -55,7 +55,7 @@ export function registerAccountData(app, db, authorize) {
         const userId = emailAccount(req);
         if (req.body?.confirmed !== true) throw badInput('请确认清空学习数据。');
         const user = await users.findOneAndUpdate({_id: userId}, {
-            $inc: {history_version: 1}, $unset: {reading_favorites: '', reading_words: ''}
+            $inc: {history_version: 1}, $unset: {reading_favorites: '', reading_words: '', reading_origins: ''}
         }, {returnDocument: 'after'});
         abortUserGenerations(db, userId);
         const oldHistory = {user_id: userId, $or: [

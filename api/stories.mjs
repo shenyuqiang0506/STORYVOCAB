@@ -1,3 +1,4 @@
+import {bookmarkWord, removeWord, vocabulary, drillCard, selectedWords} from './wordbook.mjs';
 import {gradeReading, readingHistory} from './reading/history.mjs';
 import {lists, validTopics} from '../shared/study-plan.mjs';
 import {featureIssue, nextIssueDelay} from './reading/plan.mjs';
@@ -709,6 +710,19 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
         });
     });
 
+    app.post('/api/vocabulary/flash', authorize, async (req,res) => {
+        const words = selectedWords(req.body?.words);
+        const {items:rows} = await vocabulary(db,req.session,plainModelParagraph,words);
+        const items = rows.map(row => {
+            if (!row.contexts.length) throw badInput('该词暂无可用原句，请重新选词。');
+            const source = row.contexts[Math.floor(Math.random()*row.contexts.length)];
+            const card = drillCard(row,source);
+            const choices = pickDistractors(card.surface,3,{exclude:[row.word,row.headword],candidatePool:words});
+            return {...card,options:shuffleChoices([card.surface,...choices])};
+        });
+        res.json({items,due_count:items.filter(i=>i.is_due).length,total_available:items.length});
+    });
+
     app.post('/api/reviews/flash', authorize, async (req, res) => {
         const {user_id, history_version} = req.session;
         const {attempt_id, items} = req.body ?? {};
@@ -733,7 +747,17 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
             }
         }
 
-        const referencedStories = storyIds.length
+        let selected;
+        if (req.body.wordbook === true) {
+            const words = selectedWords(items.map(item => item.word));
+            const book = await vocabulary(db,req.session,plainModelParagraph,words);
+            selected = book.items.map((row,i) => {
+                const source = row.contexts.find(c => c.story_id === items[i].story_id && c.sentence === items[i].sentence);
+                if (!source) throw badInput('原句已变更，请重新开始练习。');
+                return source;
+            });
+        }
+        const referencedStories = !selected && storyIds.length
             ? await stories.find({_id: {$in: storyIds}, user_id}, {projection: {'story.vocabulary': 1}}).toArray()
             : [];
         const vocabByStory = new Map(referencedStories.map(doc => [String(doc._id), doc.story?.vocabulary ?? []]));
@@ -745,9 +769,10 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
             const norm = normalizeWord(item.word);
             const storyVocab = typeof item.story_id === 'string' ? vocabByStory.get(item.story_id) : null;
             const matchedEntry = storyVocab?.find(v => normalizeWord(v.word) === norm) ?? {word: item.word.trim()};
-            const singleScore = scoreAnswers([matchedEntry], {1: item.answer});
+            const expected = selected ? {word:selected[idx].surface} : matchedEntry;
+            const singleScore = scoreAnswers([expected], {1: item.answer});
             const correct = singleScore.correct_count === 1;
-            const near = !correct && closeSpelling(item.answer, matchedEntry);
+            const near = !correct && closeSpelling(item.answer, expected);
             words.push(matchedEntry.word);
             answer_items.push({group_id: idx + 1, answer: item.answer, correct});
             details.push({
@@ -763,7 +788,9 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
         const correct_count = answer_items.filter(item => item.correct).length;
         const total_count = answer_items.length;
         const ratio = correct_count / total_count;
-        const answer_hash = hash(JSON.stringify(items.map(item => [normalizeWord(item.word), item.answer])));
+        const answer_hash = hash(JSON.stringify(items.map(item => selected
+            ? [normalizeWord(item.word), item.answer, item.story_id, item.sentence]
+            : [normalizeWord(item.word), item.answer])));
         const _id = attemptKey(user_id, 'flash', attempt_id);
         const record = {
             kind: 'flash',
@@ -785,6 +812,12 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
         await keepHistoryWrite(db, user_id, history_version, 'practice_sessions', _id);
         if (saved.answer_hash !== answer_hash) {
             throw new HttpError(409, 'attempt_conflict', '该闪练编号已用于另一组答案。');
+        }
+        if (selected) {
+            await stories.bulkWrite(items.map((item,i) => ({updateOne:{
+                filter:{_id:new ObjectId(item.story_id),user_id,history_version},
+                update:{$addToSet:{practice_words:words[i]}}
+            }})));
         }
         invalidateUserReviews(db, user_id);
         const reviews = await userReviews(db, user_id);
@@ -922,28 +955,34 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
 
     app.get('/api/generations/:id', authorize, async (req, res) => {
         const {_id, story, source, created_at, comprehension, reading_position, reading_progress} = await ownStory(db, req.session.user_id, req.params.id);
+        const [user, snapshot, reviews] = await Promise.all([
+            users.findOne({_id:req.session.user_id},{projection:{reading_words:1,reading_origins:1}}),
+            source === 'import' && todayWords(req.session,new Date()),
+            source === 'import' && userReviews(db,req.session.user_id)
+        ]);
+        const saved_sentences = user?.reading_origins?.filter(item => item.story_id === String(_id));
         let reading_marks;
         if (source === 'import') {
-            const [snapshot, reviews, user] = await Promise.all([todayWords(req.session,new Date()),
-                userReviews(db,req.session.user_id),users.findOne({_id:req.session.user_id},{projection:{reading_words:1}})]);
             reading_marks = readingMarks(story, snapshot?.items ?? [], reviews.mastery, user?.reading_words, req.session.study_goal?.exam);
+        } else if (user?.reading_words?.length) {
+            const saved = new Set(user.reading_words);
+            const {words} = indexedFields({en_paragraphs:story.paragraphs.map(p => p.en)});
+            reading_marks = Object.fromEntries(words.filter(word => saved.has(word)).map(word => [word,['saved']]));
         }
-        res.json({id: _id, story, source, created_at, comprehension, reading_position, reading_progress, reading_marks});
+        res.json({id: _id, story, source, created_at, comprehension, reading_position, reading_progress, reading_marks, saved_sentences});
+    });
+
+    app.get('/api/vocabulary', authorize, async (req,res) => {
+        res.json(await vocabulary(db,req.session,plainModelParagraph));
+    });
+
+    app.post('/api/vocabulary/remove', authorize, async (req,res) => {
+        res.json(await removeWord(db,req.session,req.body?.word));
     });
 
     app.post('/api/generations/:id/word', authorize, async (req,res) => {
-        const {user_id,history_version} = req.session;
-        const {story,source} = await ownStory(db,user_id,req.params.id);
-        const {word,favorite} = req.body ?? {};
-        if (source !== 'import' || typeof favorite !== 'boolean' || typeof word !== 'string' || word.length > 60 ||
-            !isTargetWord(word) || !indexedFields({en_paragraphs:story.paragraphs.map(p=>p.en)}).words.includes(normalizeWord(word))) {
-            throw badInput('请选择正文中的单词。');
-        }
-        const saved = await users.updateOne({_id:user_id,disabled_at:null,
-            history_version:history_version || {$in:[0,null]}},
-            {[favorite ? '$addToSet' : '$pull']:{reading_words:normalizeWord(word)}});
-        if (!saved.matchedCount) throw new HttpError(409,'history_cleared','学习数据已变更，请刷新后再试。');
-        res.json({favorite});
+        const doc = await ownStory(db,req.session.user_id,req.params.id);
+        res.json(await bookmarkWord(db,req.session,doc,req.body));
     });
 
     app.post('/api/generations/:id/reading-progress', authorize, async (req, res) => {
@@ -1030,6 +1069,7 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
         const {user_id} = req.session;
         await stories.deleteOne({_id: generation_id, user_id});
         await attempts.deleteMany({generation_id, user_id});
+        await users.updateOne({_id:user_id},{$pull:{reading_origins:{story_id:String(generation_id)}}});
         await db.collection('story_feedback').deleteMany({generation_id, user_id});
         invalidateUserReviews(db, user_id);
         res.json({ok: true});

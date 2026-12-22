@@ -897,6 +897,13 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         assert.equal(story.level,'四级');
         assert.equal(story.analyses[0].tip,'先译主干，再补充地点。');
         assert.deepEqual(Object.keys(story.questions[0]).sort(),['options','stem']);
+        await bob.call(record + '/word',{body:{word:'Frogs',sentence:2,favorite:true}});
+        const frog = (await bob.call('/vocabulary')).items.find(row => row.word === 'frogs');
+        assert.equal(frog.contexts[0].source,'reading');
+        assert.equal(frog.contexts[0].zh,'青蛙回来了。');
+        assert.equal(frog.contexts[0].publication,'词境');
+        assert.ok((await bob.call(record)).reading_marks.frogs.includes('saved'));
+        await bob.call('/vocabulary/remove',{body:{word:'frogs'}});
         const answers = ['A','D','C'];
         await alice.call(record + '/comprehension',{body:{answers},status:404});
         await bob.call(record + '/comprehension',{body:{answers:['A']},status:400});
@@ -989,6 +996,92 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         await alice.call('/generations/' + article.id + '/delete',{body:{}});
         assert.equal((await history()).items.length,0);
         assert.deepEqual(session.words,['need','garden']);
+    });
+
+    await t.test('wordbook keeps chosen sentences without mixing readers or duplicating saved spellings', async () => {
+        const article = await alice.call('/stories/import', {status:201,body:{title:'At the river',
+            en_paragraphs:['The bank was steep.','We climbed the bank.'],zh_paragraphs:['河岸很陡。','我们爬上了河岸。'],
+            vocabulary:[{word:'bank', meaning:'河岸'},{word:'steep'}]}});
+        const path = '/generations/' + article.id;
+        const save = {word:'BANK',favorite:true,sentence:2};
+        await bob.call(path + '/word',{body:save,status:404});
+        await alice.call(path + '/word',{body:{...save,sentence:3},status:400});
+        await alice.call(path + '/word',{body:{...save,word:'steep'},status:400});
+        await alice.call(path + '/word',{body:save});
+        await alice.call(path + '/word',{body:{...save,word:'bank'}});
+        await alice.call(path + '/word',{body:{...save,sentence:1}});
+        await alice.call(path + '/word',{body:{word:'climbed',favorite:true}});
+        const book = async user => (await user.call('/vocabulary')).items;
+        const entries = (await book(alice)).filter(row => row.word === 'bank');
+        assert.equal(entries.length,1);
+        assert.equal(entries[0].saved,true);
+        assert.ok(entries[0].phonetic);
+        assert.equal(entries[0].contexts.length,2);
+        const selected = entries[0].contexts.find(c => c.sentence===2);
+        assert.equal(selected.en,'We climbed the bank.');
+        assert.equal(selected.zh,'我们爬上了河岸。');
+        assert.equal(selected.meaning,'河岸');
+        assert.equal(selected.story_id,article.id);
+        assert.equal(selected.title,'At the river');
+        assert.equal(selected.source,'import');
+        assert.ok(!(await book(bob)).some(row => row.word === 'bank'));
+        assert.ok((await book(alice)).some(row => row.word === 'climbed' && row.contexts[0].sentence === 2));
+        await alice.call(path + '/word',{body:{word:'bank',favorite:false}});
+        assert.ok(!(await book(alice)).some(row => row.word === 'bank'));
+        await alice.call(path + '/delete',{body:{}});
+        assert.deepEqual((await book(alice)).find(row => row.word === 'climbed').contexts,[]);
+        await alice.call('/vocabulary/remove',{body:{word:'climbed'}});
+        assert.ok(!(await book(alice)).some(row => row.word === 'climbed'));
+    });
+
+    await t.test('selected vocabulary drills use the saved source and grade actual word forms once', async () => {
+        const article = await alice.call('/stories/import',{status:201,body:{title:'Picnic',
+            en_paragraphs:['The basket holds apples. We shared apples.'],vocabulary:[{word:'basket'},{word:'apple'}]}});
+        const path = '/generations/' + article.id;
+        await alice.call(path + '/practice',{body:{attempt_id:'picnic-001',answers:{1:'basket',2:'apple'}}});
+        await alice.call(path + '/word',{body:{word:'shared',sentence:2,favorite:true}});
+        const book = await alice.call('/vocabulary');
+        const apple = book.items.find(row => row.word === 'apple');
+        assert.equal(apple.saved,false);
+        assert.deepEqual(apple.sources,['import']);
+        assert.equal(apple.mastery.correct_count,1);
+        const pin = {word:'apple',favorite:true,sentence:1,target:true};
+        await alice.call(path+'/word',{body:pin});
+        const saved = (await alice.call('/vocabulary')).items.filter(row=>row.word.startsWith('apple'));
+        assert.equal(saved.length,1);
+        assert.equal(saved[0].saved,true);
+        assert.equal(saved[0].contexts[0].surface,'apples');
+        assert.ok(saved[0].contexts[0].pinned);
+        await alice.call(path+'/word',{body:{...pin,word:'banana'},status:400});
+        const start = '/vocabulary/flash';
+        const words = ['shared','apple'];
+        for (const invalid of [[],['apple','APPLE'],['notmine'],['shared','notmine']]) {
+            await alice.call(start,{body:{words:invalid},status:400});
+        }
+        await bob.call(start,{body:{words},status:400});
+        const {items} = await alice.call(start,{body:{words}});
+        assert.deepEqual(items.map(i=>i.word),words);
+        assert.equal(items[0].sentence,2);
+        assert.equal(items[1].surface,'apples');
+        for (const card of items) {
+            assert.equal(card.story_id,article.id);
+            assert.ok(card.segments.some(p=>p.hit));
+            assert.equal(card.options.length,4);
+            assert.ok(card.options.includes(card.surface));
+        }
+        const body = {attempt_id:'book-picnic-01',wordbook:true,
+            items:items.map(({word,story_id,sentence},i)=>({word,story_id,sentence,answer:i?'apple':'shared'}))};
+        await bob.call('/reviews/flash',{body,status:400});
+        await alice.call('/reviews/flash',{body:{...body,items:[{...body.items[0],sentence:1}]},status:400});
+        const result = await alice.call('/reviews/flash',{body});
+        assert.deepEqual(result.items.map(x=>x.correct),[true,false]);
+        assert.equal((await alice.call('/reviews/flash',{body})).reviews.mastery.find(row=>row.key==='apple').wrong_count,1);
+        const updated = (await alice.call('/vocabulary')).items;
+        assert.equal(updated.find(row=>row.word==='shared').mastery.correct_count,1);
+        assert.ok(updated.find(row=>row.word==='apple').mastery.due);
+        await alice.call('/vocabulary/remove',{body:{word:'shared'}});
+        assert.equal((await alice.call('/vocabulary')).items.find(row=>row.word==='shared').saved,false);
+        await alice.call(path + '/delete',{body:{}});
     });
 
     const actions = new Set();
