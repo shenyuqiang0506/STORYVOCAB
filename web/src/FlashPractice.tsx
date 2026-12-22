@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState, type FormEvent, type KeyboardEvent} from 'react';
 import {Icon} from './Icons';
-import {normalizeWord} from '../../shared/cloze.mjs';
+import {normalizeWord, segmentText} from '../../shared/cloze.mjs';
 import {renderEnglish} from './english';
 import {
     api,
@@ -16,12 +16,14 @@ import {
 
 type FlashMode = 'choice' | 'spell';
 
-export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose}: {
+export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose, words}: {
+    words?:string[];
     onReviewsUpdated: (reviews: Reviews) => void;
     onPickWords?: (words: string[]) => void;
     onLookup: (word: string, meaning?: string) => void;
     onClose: () => void;
 }) {
+    const title = words ? '原句练习' : '错词闪练';
     const [mode, setMode] = useState<FlashMode>('choice');
     const [round, setRound] = useState<FlashRound | null>(null);
     const [loading, setLoading] = useState(true);
@@ -37,12 +39,14 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose}
     useEffect(() => {
         const controller = new AbortController();
         setLoading(true);
+        setRound(null);
         setError('');
         setResult(null);
         setAnswers({});
         setActiveIndex(0);
         attemptId.current = null;
-        void api<FlashRound>('/reviews/flash?limit=8', {signal: controller.signal})
+        const endpoint = words ? '/vocabulary/flash' : '/reviews/flash?limit=8';
+        void api<FlashRound>(endpoint, {signal: controller.signal, body:words ? {words} : undefined})
             .then(data => {
                 if (!controller.signal.aborted) setRound(data);
             })
@@ -53,11 +57,12 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose}
                 if (!controller.signal.aborted) setLoading(false);
             });
         return () => controller.abort();
-    }, [reloadTick]);
+    }, [reloadTick, words]);
 
     const items = round?.items ?? [];
 
     function setAnswer(index: number, value: string, autoAdvance = false) {
+        attemptId.current = null;
         setAnswers(prev => {
             const next = {...prev, [index]: value};
             if (autoAdvance && index < items.length - 1) {
@@ -78,9 +83,11 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose}
             const payload = await api<FlashResult>('/reviews/flash', {
                 body: {
                     attempt_id: attemptId.current,
+                    wordbook:words ? true : undefined,
                     items: items.map((card, idx) => ({
                         word: card.word,
                         story_id: card.story_id,
+                        sentence: card.sentence,
                         answer: answers[idx] ?? '',
                     })),
                 }
@@ -121,8 +128,14 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose}
     function renderCardSentence(card: FlashCard, index: number) {
         const answer = answers[index] ?? '';
         const graded = result?.items[index];
+        // A second selected word may occur in this sentence. Restore the full text after grading.
+        const parts = !words || result ? card.segments : card.segments.map(part => {
+            if (part.hit) return part;
+            const masked = segmentText(part.text,items.map(item => ({word:item.surface})));
+            return {text:masked.map(t => t.group_id ? '〔' + t.group_id + '〕' : t.text).join(''),hit:false};
+        });
         return <p className="english flash-sentence" lang="en">
-            {renderEnglish(card.segments, seg => {
+            {renderEnglish(parts, seg => {
                 if (!seg.hit) return null;
                 if (result && graded) {
                     return <span className="blank-pair">
@@ -149,7 +162,7 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose}
                               style={blankWidth ? {width: blankWidth} : undefined}
                               aria-label={`闪练第 ${index + 1} 题`}
                               placeholder={`拼写 ${index + 1}`}
-                              autoComplete="off" spellCheck={false} maxLength={120}
+                              autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off" maxLength={120}
                               disabled={submitting}
                               value={answer}
                               onFocus={() => setActiveIndex(index)}
@@ -161,11 +174,11 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose}
 
     const currentCard = items[activeIndex];
 
-    return <section ref={containerRef} className="surface flash-panel" aria-label="错词闪练">
+    return <section ref={containerRef} className="surface flash-panel" aria-label={title}>
         <div className="section-head">
             <div>
                 <p className="eyebrow">FLASH DRILL</p>
-                <h2>错词闪练</h2>
+                <h2>{title}</h2>
             </div>
             {!result && items.length > 0 && <div className="switches" role="group" aria-label="闪练模式">
                 <button type="button" aria-pressed={mode === 'choice'} disabled={submitting}
@@ -175,10 +188,10 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose}
                         onClick={() => setMode('spell')}>单句拼写
                 </button>
             </div>}
-            <button type="button" className="button subtle" onClick={onClose}>收起</button>
+            <button type="button" className="button subtle" disabled={submitting} onClick={onClose}>{words ? '返回词库' : '收起'}</button>
         </div>
 
-        {loading && <p className="empty" role="status">正在从历史短文中抽取错词单句…</p>}
+        {loading && <p className="empty" role="status">正在准备练习原句…</p>}
         {error && <p className="error" role="alert">{error}</p>}
         {!loading && !error && items.length === 0 &&
             <p className="empty">当前没有待复练或曾答错的词，完成短文练习后再来快刷吧。</p>}
@@ -206,9 +219,9 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose}
                     <div className="button-row">
                         <span className="mastery-badge" data-level={currentCard.level}>
                             <i className="mastery-dot" aria-hidden="true"/>
-                            {masteryLabels[currentCard.level]}
+                            {currentCard.level ? masteryLabels[currentCard.level] : '未练习'}
                         </span>
-                        <span className="muted small">{currentCard.is_due ? '今日到期复练' : '历史错词巩固'}</span>
+                        <span className="muted small">{currentCard.is_due ? '今日到期复练' : words ? '按原文词形作答' : '历史错词巩固'}</span>
                     </div>
                     <span className="muted small">出自《{currentCard.story_title}》</span>
                 </div>
@@ -238,13 +251,14 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose}
                     </button>
                 </div>
             </div> : <div className="flash-list">
+                {words && <p className="muted small">请按原文词形填空，按回车跳到下一空。</p>}
                 {items.map((card, idx) => <div key={`${card.word}-${idx}`} className="flash-card">
                     <div className="context-meta">
                         <div className="button-row">
                             <strong>#{idx + 1}</strong>
                             <span className="mastery-badge" data-level={card.level}>
                                 <i className="mastery-dot" aria-hidden="true"/>
-                                {masteryLabels[card.level]}
+                                {card.level ? masteryLabels[card.level] : '未练习'}
                             </span>
                         </div>
                         <span className="muted small">出自《{card.story_title}》</span>
@@ -278,7 +292,7 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose}
                     </button>
                     {wrongWords.length > 0 && onPickWords &&
                         <button type="button" className="button subtle" onClick={() => onPickWords(wrongWords)}>
-                            选入本轮 {wrongWords.length} 个错词
+                            {words ? '只练错词（' + wrongWords.length + '）' : '选入本轮 ' + wrongWords.length + ' 个错词'}
                         </button>}
                 </div>
             </div>
@@ -302,7 +316,7 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose}
                                     {masteryLabels[updated.level]}
                                 </span>}
                             </div>
-                            <a className="small" href={`/stories/${card.story_id}`}>{card.story_title} <Icon name="open" size={14}/></a>
+                            <a className="small" href={`/stories/${card.story_id}` + (card.sentence ? '?sentence=' + card.sentence : '')}>{card.story_title} <Icon name="open" size={14}/></a>
                         </div>
                         {renderCardSentence(card, idx)}
                         {card.zh && <p className="context-zh muted small">{card.zh}</p>}

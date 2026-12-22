@@ -1,16 +1,15 @@
-import {Suspense, useEffect, useState} from 'react';
+import {useEffect, useState} from 'react';
 import {
     beijingDay, feedback, formatTime, masteryLabels, masteryLevels,
-    type History, type MasteryLevel, type Reviews, type Session, type Statistics
+    type History, type Reviews, type Session, type Statistics
 } from './api';
 import {Icon} from './Icons';
-import {ChunkBoundary, lazyWithRetry} from './lazy';
-import {useLocation} from './router';
+import {Vocabulary} from './Vocabulary';
 import type {sections} from './navigation';
 import {sessionOwner} from './storage';
 import {currentGoal, StudyGoal, type GoalUpdate} from './StudyGoal';
 import {goalList, listProgress, lists, recommendWords, type ListId} from '../../shared/study-plan.mjs';
-import {ExamTags, ListPicker, ListStatus, useExamWords} from './ExamWords';
+import {ListStatus, useExamWords} from './ExamWords';
 import type {Snapshot} from './api';
 import {ReadingDesk, DailyReading} from './ReadingDesk';
 import {useResource} from './useResource';
@@ -18,7 +17,6 @@ import {UpdateNotice} from './Updates';
 import {useGlobalJob, useResumeTodayJob} from './useGenerationJob';
 import {useTodaySnapshot} from './useTodaySnapshot';
 
-const Dictionary = lazyWithRetry(() => import('./Dictionary').then(mod => ({default: mod.Dictionary})));
 const dayLabel = new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric', weekday: 'long'
 });
@@ -155,42 +153,6 @@ function Today({session, today, onGoalSave}: {
     </>;
 }
 
-function Vocabulary() {
-    const index = useExamWords();
-    const [list, setList] = useState<ListId | ''>('');
-    const {value, status} = useResource<Reviews>('/reviews');
-    const [word, setWord] = useState('');
-    const [query, setQuery] = useState('');
-    const tier = new URLSearchParams(useLocation().search).get('level') as MasteryLevel;
-    const level = masteryLevels.includes(tier) ? tier : null;
-    const search = query.trim().toLowerCase();
-    const items = value?.mastery.filter(item => (!level || item.level === level) &&
-        (!list || index?.byWord.get(item.key)?.includes(list)) && item.word.toLowerCase().includes(search));
-    return <section className="desk-panel">
-        <div className="desk-head"><h2>已练词汇</h2><a href="/study/today">选词练习 <Icon name="arrow" size={16}/></a></div>
-        {status}
-        {value && <>
-            <div className="vocab-filter">
-                <a href="/vocabulary" aria-current={!level ? 'page' : undefined}>全部 {value.mastery_counts.total}</a>
-                {masteryLevels.map(key => <a key={key} href={'/vocabulary?level=' + key}
-                    aria-current={level === key ? 'page' : undefined}>{masteryLabels[key]} {value.mastery_counts[key]}</a>)}
-                <input type="search" aria-label="搜索已练词汇" placeholder="搜索已练词汇" value={query}
-                       onChange={e => setQuery(e.target.value)}/>
-            </div>
-            {index ? <div className="vocab-lists"><ListPicker all value={list} onChange={setList}/>
-                <small>{items?.length ?? 0} 词</small></div> : <ListStatus/>}
-            <div className="word-tray">{items?.length ? items.map(item => <button className="word-chip"
-                key={item.key} onClick={() => setWord(item.word)}>
-                <i className="mastery-dot" data-level={item.level}/>{item.word}<ExamTags word={item.word}/>
-            </button>) : <p className="muted">{value.mastery_counts.total ?
-                '没有匹配的单词。' : '完成第一次挖空练习后，就可以在这里查看单词和历史原句。'}</p>}</div>
-        </>}
-        {word && <ChunkBoundary key={word} onDismiss={() => setWord('')}>
-            <Suspense fallback={null}><Dictionary word={word} close={() => setWord('')}/></Suspense>
-        </ChunkBoundary>}
-    </section>;
-}
-
 function Report() {
     const {value, status} = useResource<Statistics>('/stats/forget?days=30');
     return <section className="desk-panel">
@@ -231,6 +193,7 @@ export function Platform({section, session, onGoalSave}: {
     return <div className="study-desk">
         {path === '/' ? <Today key={today} session={session} today={today} onGoalSave={onGoalSave}/> : <>
             <header className="desk-intro"><Icon name={icon} size={30}/><h1>{title}</h1>
+                {path === '/vocabulary' && <a className="button subtle import-reading" href="/study/today">选词练习 <Icon name="arrow" size={16}/></a>}
                 {path === '/reading' && <a className="button subtle import-reading" href="/study/today?start=import">
                     <Icon name="plus" size={16}/>导入文章</a>}
             </header>

@@ -157,7 +157,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
             ? '返回上一篇短文'
             : '返回练习历史';
     const aiAvailable = session.generation.mode === 'compatible';
-    const [lookup, setLookup] = useState<{ word: string; meaning?: string } | null>(null);
+    const [lookup, setLookup] = useState<{ word: string; meaning?: string; sentence?:number } | null>(null);
     const [record, setRecord] = useState<StoryRecord | null>(null);
     const [past, setPast] = useState<Result[]>([]);
     const [mode, setMode] = useState<Mode>('reading');
@@ -193,7 +193,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
             segments: segment(paragraph.en),
             // Reviewed notes use the server's sentence numbers, independent of browser segmentation.
             lines: (paragraph.sentences?.length ? paragraph.sentences : readingSentences(paragraph))
-                .map(({en, zh}) => ({segments: segment(en), zh, note: notes.get(++number)}))
+                .map(({en, zh}) => ({segments: segment(en), zh, number:++number, note: notes.get(number)}))
         }));
     }, [record]);
 
@@ -234,13 +234,13 @@ export function Practice({id, session}: { id: string; session: Session }) {
     }, [id, draftKey, session, retryWrong, sentence]);
 
     useEffect(() => {
-        if (!journal || exam || !Number.isInteger(sentence) || sentence < 1) return;
+        if (!record || mode !== 'reading' || exam || !Number.isInteger(sentence) || sentence < 1) return;
         const target = reading.current?.querySelectorAll('.reading-sentence')[sentence-1];
         if (!target) return;
         target.classList.add('located-line');
         target.scrollIntoView({block:'center'});
         return () => target.classList.remove('located-line');
-    }, [journal, exam, sentence, id]);
+    }, [record?.id, mode, exam, sentence, id]);
 
     async function translate(index: number) {
         if (translating.current.has(index)) return;
@@ -372,11 +372,20 @@ export function Practice({id, session}: { id: string; session: Session }) {
         const labels = record?.reading_marks?.[normalizeWord(word)];
         return Array.isArray(labels) ? labels : [];
     }
+    const savedSentence = lookup && record.saved_sentences?.find(item =>
+        (item.surface ?? item.word) === normalizeWord(lookup.word) && item.sentence === lookup.sentence);
     async function bookmark(word:string, favorite:boolean) {
-        await api('/generations/' + id + '/word',{body:{word,favorite}});
-        const labels = marks(word).filter(k=>k!=='saved');
-        setRecord(prev => prev?.id === id ? {...prev,reading_marks:{...prev.reading_marks,
-            [normalizeWord(word)]:favorite ? [...labels.filter(k=>k!=='exam'),'saved',...labels.filter(k=>k==='exam')] : labels}} : prev);
+        const key = savedSentence?.word ?? normalizeWord(word);
+        const saved = await api<{sentence:number}>('/generations/' + id + '/word',
+            {body:{word:key,favorite,sentence:lookup?.sentence,target:!!savedSentence?.surface}});
+        const labels = marks(key).filter(k=>k!=='saved');
+        setRecord(prev => {
+            if (!prev || prev.id !== id) return prev;
+            const origins = (prev.saved_sentences ?? []).filter(item => item.word !== key || (favorite && item.sentence !== saved.sentence));
+            if (favorite) origins.push({word:key,sentence:saved.sentence});
+            return {...prev,saved_sentences:origins,reading_marks:{...prev.reading_marks,
+                [key]:favorite ? [...labels.filter(k=>k!=='exam'),'saved',...labels.filter(k=>k==='exam')] : labels}};
+        });
     }
 
     function onReadingClick(event: MouseEvent<HTMLDivElement>) {
@@ -392,6 +401,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
         const group = rawGroup ? Number(rawGroup) : undefined;
         setLookup({
             word,
+            sentence:Number(el.closest<HTMLElement>('[data-sentence]')?.dataset.sentence) || undefined,
             meaning: group === undefined ? undefined : story.vocabulary[group - 1]?.meaning
         });
     }
@@ -490,7 +500,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
                             return <section key={index} className="reading-paragraph">
                                 <h2 className="paragraph-number" aria-label={`第 ${index + 1} 段`}>P{index + 1}</h2>
                                 {exam ? <p className="english" lang="en">{paragraph.en}</p> : mode === 'reading' ? <>
-                                    {lines.map((line, sentenceIndex) => <div className="reading-sentence"
+                                    {lines.map((line, sentenceIndex) => <div className="reading-sentence" data-sentence={line.number}
                                                                              key={sentenceIndex}>
                                         <p className="english" lang="en">{renderWords(line.segments)}</p>
                                         {bilingual && line.zh && <p className="translation">{line.zh}</p>}
@@ -545,8 +555,9 @@ export function Practice({id, session}: { id: string; session: Session }) {
                 {lookup && !exam && <ChunkBoundary key={lookup.word} onDismiss={() => setLookup(null)}>
                     <Suspense fallback={null}>
                         <Dictionary key={lookup.word} word={lookup.word} context={lookup.meaning}
-                                    favorite={marks(lookup.word).includes('saved')}
-                                    bookmark={journal ? bookmark : undefined}
+                                    favorite={!!savedSentence || marks(lookup.word).includes('saved')}
+                                    savedSentence={!!savedSentence}
+                                    bookmark={mode === 'reading' && lookup.sentence ? bookmark : undefined}
                                     close={() => setLookup(null)}/>
                     </Suspense>
                 </ChunkBoundary>}

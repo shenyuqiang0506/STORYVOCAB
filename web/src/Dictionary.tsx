@@ -12,14 +12,14 @@ export function isDialogBackdropClick({target, currentTarget, clientX, clientY}:
     return clientX < bounds.left || clientX >= bounds.right || clientY < bounds.top || clientY >= bounds.bottom;
 }
 
-export function Dictionary({word, context, close, bookmark, favorite}: {
-    word:string; context?:string; close:()=>void; bookmark?:(word:string,favorite:boolean)=>Promise<void>; favorite?:boolean
+export function Dictionary({word, context, close, bookmark, favorite, savedSentence}: {
+    word:string; context?:string; close:()=>void; bookmark?:(word:string,favorite:boolean)=>Promise<void>; favorite?:boolean; savedSentence?:boolean
 }) {
     const [saving,setSaving] = useState(false);
     const [error,setError] = useState('');
-    async function save() {
+    async function save(next:boolean) {
         setSaving(true); setError('');
-        try {await bookmark?.(word,!favorite);}
+        try {await bookmark?.(word,next);}
         catch (e) {setError(message(e));}
         finally {setSaving(false);}
     }
@@ -77,8 +77,15 @@ export function Dictionary({word, context, close, bookmark, favorite}: {
                 <button className="button subtle">关闭</button>
             </form>
         </div>
-        {bookmark && <button className="text-button" disabled={saving} aria-pressed={favorite}
-            onClick={()=>void save()}>{favorite ? '取消收藏单词' : '收藏单词'}</button>}
+        {bookmark && <div className="button-row">
+            {favorite && (savedSentence ? <span className="small muted" role="status">原句已收藏</span> :
+                <button className="button subtle" disabled={saving} onClick={()=>void save(true)}>收藏此句</button>)}
+            <button className="text-button" disabled={saving} aria-pressed={favorite}
+                onClick={() => {
+                    if (!favorite || window.confirm('取消收藏将从生词本移除该词和它的全部收藏原句，练习记录会保留。')) void save(!favorite);
+                }}>{favorite ? '取消收藏单词' : '收藏单词'}</button>
+            {favorite && <a className="small" href="/vocabulary?shelf=saved">查看生词本</a>}
+        </div>}
         {error && <p role="alert" className="error">{error}</p>}
         {mastery && <p className="muted small">
             累计答对 {mastery.correct_count} 次 · 答错 {mastery.wrong_count} 次（正确率 {Math.round(mastery.accuracy * 100)}%）
