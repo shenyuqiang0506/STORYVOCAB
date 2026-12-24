@@ -16,6 +16,7 @@ import {useResource} from './useResource';
 import {UpdateNotice} from './Updates';
 import {useGlobalJob, useResumeTodayJob} from './useGenerationJob';
 import {useTodaySnapshot} from './useTodaySnapshot';
+import {MaimemoProgress} from './MaimemoProgress';
 
 const dayLabel = new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric', weekday: 'long'
@@ -120,7 +121,7 @@ function Today({session, today, onGoalSave}: {
     const list = goalList(currentGoal(session)?.exam);
     useResumeTodayJob(owner, today);
     const connected = session.mode !== 'email';
-    const {snapshot, loading, syncing, studyError, refresh} = useTodaySnapshot(connected, version);
+    const {snapshot, loading, syncing, studyError, refresh, refreshVersion} = useTodaySnapshot(connected, version);
     const items = snapshot?.items ?? [];
     const forget = items.filter(item => item.first_response === 'FORGET').length;
     const vague = items.filter(item => item.first_response === 'VAGUE').length;
@@ -136,10 +137,13 @@ function Today({session, today, onGoalSave}: {
                     : !snapshot && (loading || syncing) ? <p role="status">正在同步今日词汇…</p>
                     : items.length ? <p>{session.mode === 'fixture' ? '模拟反馈' : '墨墨已同步'} <b>{items.length}</b> 词
                         <span>忘记 <b>{forget}</b></span><span>模糊 <b>{vague}</b></span></p>
-                    : !studyError && <p>今天还没有同步到词汇，可以手动选词或导入短文。</p>}
-                {snapshot?.possibly_incomplete && <small>今日反馈可能不完整。</small>}
-                {studyError && <p role="alert">暂时无法同步今日词汇。 <button type="button" className="text-button"
-                    disabled={syncing} onClick={refresh}>重试</button></p>}
+                    : !studyError && <p>今日暂无词汇。去选词页看看近期难词，或手动添加。</p>}
+                {studyError && <p role="alert">{studyError} <a href="/account">管理连接</a></p>}
+                {connected && <>
+                    <MaimemoProgress key={refreshVersion} snapshot={snapshot}/>
+                    <button type="button" className="text-button small" disabled={loading || syncing} onClick={refresh}>
+                        {syncing ? '同步中…' : '刷新墨墨数据'}</button>
+                </>}
             </div>
             <div className="button-row">
                 <a href="/study/today" className="button primary">选词练习 <Icon name="arrow" size={18}/></a>
@@ -197,7 +201,7 @@ export function Platform({section, session, onGoalSave}: {
                 {path === '/reading' && <a className="button subtle import-reading" href="/study/today?start=import">
                     <Icon name="plus" size={16}/>导入文章</a>}
             </header>
-            {path === '/vocabulary' ? <Vocabulary/> : path === '/report' ? <Report/> :
+            {path === '/vocabulary' ? <Vocabulary mode={session.mode}/> : path === '/report' ? <Report/> :
                 path === '/reading' ? <ReadingDesk key={today} session={session}/> : <>
                 <section className="desk-panel module-intro">
                     {path === '/exams' ? <>

@@ -1,7 +1,8 @@
 import {Suspense, useState} from 'react';
-import {normalizeWord, segmentText} from '../../shared/cloze.mjs';
+import {isTargetWord, normalizeWord, segmentText} from '../../shared/cloze.mjs';
 import {lists, type ListId} from '../../shared/study-plan.mjs';
-import {api, masteryLabels, masteryLevels, message, type MasteryItem} from './api';
+import {api, masteryLabels, masteryLevels, message, type MasteryItem, type Session} from './api';
+import {MaimemoWrite} from './MaimemoWrite';
 import {ExamTags, ListStatus, useExamWords} from './ExamWords';
 import {FlashPractice} from './FlashPractice';
 import {Icon} from './Icons';
@@ -40,7 +41,7 @@ function Examples({contexts}:{contexts:Origin[]}) {
     </details>;
 }
 
-export function Vocabulary() {
+export function Vocabulary({mode}:{mode:Session['mode']}) {
     const index = useExamWords();
     const params = new URLSearchParams(useLocation().search);
     const [refresh,setRefresh] = useState(0);
@@ -71,7 +72,9 @@ export function Vocabulary() {
         (!list || index?.byWord.get(row.headword)?.includes(list) || index?.byWord.get(row.word)?.includes(list)) &&
         (!needle || row.word.includes(needle) || row.headword.includes(needle) || row.meaning?.includes(needle) ||
             row.contexts.some(c => c.meaning?.includes(needle) || c.title.toLowerCase().includes(needle))));
-    const available = matches.filter(row => row.contexts.length && !selected.includes(row.word));
+    const connected = mode==='token' || mode==='oidc';
+    const available = matches.filter(row => (connected || row.contexts.length) && !selected.includes(row.word));
+    const practice = selected.filter(word=>rows.some(row=>row.word===word && row.contexts.length));
     function filter(key:string, val:string) {
         if (val && val !== 'all') params.set(key,val);
         else params.delete(key);
@@ -133,6 +136,8 @@ export function Vocabulary() {
         {error && <p className="error" role="alert">{error}</p>}
         <div className="book-tools small">
             <span>{matches.length} 词 · 每轮最多选 {roundSize} 词</span>
+            {needle.length <= 60 && isTargetWord(needle) && <button type="button" className="text-button"
+                onClick={() => setLookup(needle)}>查词 <b lang="en">{needle}</b></button>}
             {!!(params.size || search) && <button className="text-button" onClick={() => {
                 setSearch(''); setLimit(pageSize); navigate('/vocabulary',{replace:true,scroll:false});
             }}>清空筛选</button>}
@@ -151,7 +156,7 @@ export function Vocabulary() {
             const meaning = contexts[0]?.meaning || row.meaning;
             return <article className="book-row" key={word} data-chosen={chosen}>
                 <input type="checkbox" aria-label={'选择 ' + word} checked={chosen}
-                    disabled={!contexts.length || (!chosen && selected.length>=roundSize)} onChange={() => toggle(word)}/>
+                    disabled={(!connected && !contexts.length) || (!chosen && selected.length>=roundSize)} onChange={() => toggle(word)}/>
                 <div className="book-entry">
                     <div className="book-term">
                         <button lang="en" onClick={() => setLookup(word)}>{word}</button>
@@ -183,9 +188,10 @@ export function Vocabulary() {
         {!!selected.length && <div className="book-selection">
             <span className="small">{selected.join(' · ')}</span>
             <button className="text-button" onClick={() => setSelected([])}>清空</button>
-            <button className="button primary" disabled={!!busy} onClick={() => {
-                setRound(selected); window.scrollTo(0,0);
-            }}>开始练习（{selected.length}）</button>
+            <MaimemoWrite mode={mode} words={selected} disabled={!!busy}/>
+            <button className="button primary" disabled={!!busy || !practice.length} onClick={() => {
+                setRound(practice); window.scrollTo(0,0);
+            }}>{practice.length===selected.length ? '开始练习' : '练有原句的词'}（{practice.length}）</button>
         </div>}
         {dictionary}
     </section>;

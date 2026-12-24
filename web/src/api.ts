@@ -94,6 +94,7 @@ export type WordContextItem = {
     zh: string | null;
 };
 export type DictionaryPayload = {
+    maimemo?: boolean;
     entry: { word: string; phonetic: string; meaning: string } | null;
     contexts?: { distinct_meanings: string[]; items: WordContextItem[] };
     mastery?: MasteryItem | null;
@@ -304,6 +305,7 @@ let cacheVersion = 0;
 const dictionaryCache = new Map<string, DictionaryPayload>();
 let cachedSnapshot: Snapshot | null = null;
 let lastAutoSyncAt = 0;
+let refreshAfterWrite = false;
 const AUTO_SYNC_COOLDOWN_MS = 90_000;
 
 function dictionaryKey(word: string) {
@@ -340,10 +342,20 @@ export function getCachedSnapshot(): Snapshot | null {
 
 export function setCachedSnapshot(snapshot: Snapshot | null, markSynced = false) {
     cachedSnapshot = snapshot;
-    if (markSynced) lastAutoSyncAt = Date.now();
+    if (markSynced) {
+        refreshAfterWrite = false;
+        lastAutoSyncAt = Date.now();
+    }
+}
+
+export function invalidateMaimemoSnapshot() {
+    cachedSnapshot = null;
+    bootCache.delete('/study/today');
+    refreshAfterWrite = true;
 }
 
 export function shouldAutoSyncSnapshot(snapshot: Snapshot | null): boolean {
+    if (refreshAfterWrite) return true;
     const now = Date.now();
     if (now - lastAutoSyncAt < AUTO_SYNC_COOLDOWN_MS) return false;
     if (snapshot?.synced_at) {
@@ -367,6 +379,7 @@ export function invalidateStoryData() {
 export function clearClientCaches() {
     invalidateStoryData();
     lastAutoSyncAt = 0;
+    refreshAfterWrite = false;
 }
 
 export const feedback: Record<string, string> = {

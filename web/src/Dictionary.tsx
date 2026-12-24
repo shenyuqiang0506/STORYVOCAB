@@ -1,10 +1,72 @@
 import {useEffect, useRef, useState, type MouseEvent} from 'react';
 import {ExamTags} from './ExamWords';
 import {Icon} from './Icons';
-import {fetchDictionary, formatTime, getCachedDictionary, masteryLabels, message, type DictionaryPayload} from './api';
+import {api, feedback, fetchDictionary, formatTime, getCachedDictionary, masteryLabels, message, type DictionaryPayload} from './api';
+import {isTargetWord, normalizeWord} from '../../shared/cloze.mjs';
 import {useLocation} from './router';
 
 type Result = DictionaryPayload | { error: string };
+
+type StudyHistory = {
+    source: string;
+    records: Array<{
+        spelling: string; study_count: number; add_date: string; first_study_date: string | null;
+        last_study_date: string | null; next_study_date: string | null; last_response: string | null;
+    }>;
+    feedback: Array<{spelling: string; study_date: string; first_response: string}>;
+};
+
+const responseLabel = (name: string) => Object.hasOwn(feedback, name) ? feedback[name] : '未知反馈';
+
+function MaimemoHistory({word, headword}: {word: string; headword?: string}) {
+    const [history, setHistory] = useState<StudyHistory>();
+    const [error, setError] = useState('');
+    const [loading, setLoading] = useState(false);
+    const pending = useRef<AbortController | null>(null);
+    useEffect(() => () => pending.current?.abort(), []);
+    const spellings = [...new Set([word, headword ?? word].map(normalizeWord))]
+        .filter(value => value.length <= 60 && isTargetWord(value));
+    if (!spellings.length) return null;
+    async function load() {
+        const controller = new AbortController();
+        pending.current = controller;
+        setLoading(true);
+        setError('');
+        try {
+            const data = await api<StudyHistory>('/study/records', {body: {spellings}, signal: controller.signal});
+            if (!controller.signal.aborted) setHistory(data);
+        } catch (err) {
+            if (!controller.signal.aborted) setError(message(err));
+        } finally {
+            if (!controller.signal.aborted) setLoading(false);
+        }
+    }
+    return <section className="memo-history small">
+        {!history && <button type="button" className="text-button" disabled={loading} onClick={() => void load()}>
+            {loading ? '正在查询…' : error ? '重试查询' : '查看墨墨学习记录'} · {spellings.join(' / ')}</button>}
+        {error && <p role="alert">{error} <a href="/account">管理连接</a></p>}
+        {history && <>
+            <strong>{history.source === 'fixture' ? '模拟墨墨学习记录' : '墨墨学习记录'}</strong>
+            {history.records.map((record, i) => <div className="memo-record" key={i}>
+                <b lang="en">{record.spelling}</b> · 学习 {record.study_count} 次（每天最多计 1 次）
+                <dl>
+                    <div><dt>加入墨墨</dt><dd>{record.add_date}</dd></div>
+                    <div><dt>首次学习</dt><dd>{record.first_study_date ?? '暂无记录'}</dd></div>
+                    <div><dt>上次学习</dt><dd>{record.last_study_date ?? (record.study_count ? '日期未知' : '暂无记录')}
+                        {record.last_response && ' · ' + responseLabel(record.last_response)}</dd></div>
+                    <div><dt>下次学习</dt><dd>{record.next_study_date ?? '暂无安排'}</dd></div>
+                </dl>
+            </div>)}
+            {!history.records.length && <p className="muted">墨墨未返回 {spellings.join(' / ')} 的学习记录。</p>}
+            {!!history.feedback.length && <details>
+                <summary>词境已同步的每日首次反馈 · 近 30 天</summary>
+                {history.feedback.map((item, i) => <div key={i}>
+                    <time>{item.study_date}</time> · <b lang="en">{item.spelling}</b> · {responseLabel(item.first_response)}
+                </div>)}
+            </details>}
+        </>}
+    </section>;
+}
 
 export function isDialogBackdropClick({target, currentTarget, clientX, clientY}: MouseEvent<HTMLDialogElement>) {
     if (target !== currentTarget) return false;
@@ -102,6 +164,7 @@ export function Dictionary({word, context, close, bookmark, favorite, savedSente
                     <p className="muted small">ECDICT 英汉词典</p>
                 </> : <p className="muted" role="status">内置词典暂未收录这个词。</p>}
 
+                {result.maimemo && <MaimemoHistory key={word} word={word} headword={result.entry?.word}/>}
                 {contexts && contexts.items.length > 0 && <section className="word-contexts" aria-label="一词多境历史例句">
                     <div className="section-head small">
                         <strong>一词多境 · {storyCount} 篇历史短文</strong>

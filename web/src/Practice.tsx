@@ -158,7 +158,19 @@ export function Practice({id, session}: { id: string; session: Session }) {
             : '返回练习历史';
     const aiAvailable = session.generation.mode === 'compatible';
     const [lookup, setLookup] = useState<{ word: string; meaning?: string; sentence?:number } | null>(null);
-    const [record, setRecord] = useState<StoryRecord | null>(null);
+    const [stored, setRecord] = useState<StoryRecord | null>(null);
+    const record = useMemo(() => {
+        if (!stored?.saved_sentences?.length) return stored;
+        const reading_marks = {...stored.reading_marks};
+        for (const item of stored.saved_sentences) {
+            const key = item.surface ?? item.word;
+            const labels = Object.hasOwn(reading_marks,key) ? reading_marks[key] : [];
+            if (!labels.includes('saved')) reading_marks[key] = [
+                ...labels.filter(k => k !== 'exam'),'saved',...labels.filter(k => k === 'exam')
+            ];
+        }
+        return {...stored,reading_marks};
+    },[stored]);
     const [past, setPast] = useState<Result[]>([]);
     const [mode, setMode] = useState<Mode>('reading');
     const draftKey = `storyvocab:practice:${sessionOwner(session)}:${id}`;
@@ -374,15 +386,24 @@ export function Practice({id, session}: { id: string; session: Session }) {
     }
     const savedSentence = lookup && record.saved_sentences?.find(item =>
         (item.surface ?? item.word) === normalizeWord(lookup.word) && item.sentence === lookup.sentence);
+    function savedWords(origins:NonNullable<StoryRecord['saved_sentences']>) {
+        setRecord(prev => {
+            if (!prev || prev.id !== id) return prev;
+            const sentences = new Map((prev.saved_sentences ?? []).map(item => [item.word + ':' + item.sentence,item]));
+            for (const item of origins) sentences.set(item.word + ':' + item.sentence,item);
+            return {...prev,saved_sentences:[...sentences.values()]};
+        });
+    }
     async function bookmark(word:string, favorite:boolean) {
-        const key = savedSentence?.word ?? normalizeWord(word);
+        const origin = savedSentence || record?.saved_sentences?.find(item => item.surface === normalizeWord(word));
+        const key = origin?.word ?? normalizeWord(word);
         const saved = await api<{sentence:number}>('/generations/' + id + '/word',
-            {body:{word:key,favorite,sentence:lookup?.sentence,target:!!savedSentence?.surface}});
+            {body:{word:key,favorite,sentence:lookup?.sentence,target:!!origin?.surface}});
         const labels = marks(key).filter(k=>k!=='saved');
         setRecord(prev => {
             if (!prev || prev.id !== id) return prev;
             const origins = (prev.saved_sentences ?? []).filter(item => item.word !== key || (favorite && item.sentence !== saved.sentence));
-            if (favorite) origins.push({word:key,sentence:saved.sentence});
+            if (favorite) origins.push({word:key,sentence:saved.sentence,...(origin?.surface && {surface:origin.surface})});
             return {...prev,saved_sentences:origins,reading_marks:{...prev.reading_marks,
                 [key]:favorite ? [...labels.filter(k=>k!=='exam'),'saved',...labels.filter(k=>k==='exam')] : labels}};
         });
@@ -549,7 +570,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
                 </form>}
                 {error && <p className="error" role="alert">{error}</p>}
                 {record.source === 'import' && <ReadingReview key={draftKey} record={record} draftKey={draftKey + ':workout'}
-                    active={journal && !exam} complete={progress.complete}
+                    active={journal && !exam} complete={progress.complete} mode={session.mode} onSaved={savedWords}
                     onScore={item => setPast(previous => mergePracticeHistory([item],previous))}/>}
                 {!focused && !exam && <StoryFeedback id={id}/>}
                 {lookup && !exam && <ChunkBoundary key={lookup.word} onDismiss={() => setLookup(null)}>

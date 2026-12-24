@@ -3,12 +3,14 @@ import {
     maxTargetWords, normalizeWord, readingBlanks, readingTokens,
     type ReadingBlank, type ReadingToken
 } from '../../shared/cloze.mjs';
-import {api, invalidateReviewsAndContexts, message, type MarkKind, type Practice, type StoryRecord} from './api';
+import {api, invalidateReviewsAndContexts, message, type MarkKind, type Practice, type Session, type StoryRecord} from './api';
+import {ReadingWords, type WordList} from './ReadingWords';
 import {categories} from './ReaderBar';
 import './reading-review.css';
 
 type Round = {positions:number[]; hint:boolean; answers:Record<number,string>; attempt_id:string};
-type Props = {record:StoryRecord; draftKey:string; active:boolean; complete:boolean; onScore:(score:Practice)=>void};
+type Props = {record:StoryRecord; draftKey:string; active:boolean; complete:boolean; onScore:(score:Practice)=>void;
+    mode:Session['mode']; onSaved:(origins:NonNullable<StoryRecord['saved_sentences']>)=>void};
 const kinds = Object.keys(categories) as MarkKind[];
 
 function restoreRound(key:string, tokens:ReadingToken[][]):Round | undefined {
@@ -61,10 +63,12 @@ function distinct(tokens:ReadingBlank[]) {
     });
 }
 
-export function ReadingReview({record,draftKey,active,complete,onScore}:Props) {
+export function ReadingReview({record,draftKey,active,complete,onScore,mode,onSaved}:Props) {
     const {story,reading_marks:marks={},comprehension} = record;
     const tokens = useMemo(() => readingTokens(story),[story]);
     const words = useMemo(() => tokens.flat().filter((t):t is ReadingBlank => !!t.position),[tokens]);
+    const unique = useMemo(() => distinct(words),[words]);
+    const [wordList,setWordList] = useState<WordList>(() => ({selected:new Set()}));
     const pools = useMemo(() => {
         const groups:Record<string,ReadingBlank[]> = {};
         for (const k of kinds) groups[k] = distinct(words.filter(t => marks[normalizeWord(t.text)]?.includes?.(k)));
@@ -77,7 +81,7 @@ export function ReadingReview({record,draftKey,active,complete,onScore}:Props) {
     const added = pools.saved.filter(t => !stats.saved.includes(t.word));
     const dialog = useRef<HTMLDialogElement>(null);
     const passage = useRef<HTMLDivElement>(null);
-    const [panel,setPanel] = useState<'report'|'choose'|'round'>();
+    const [panel,setPanel] = useState<'report'|'words'|'choose'|'round'>();
     const [round,setRound] = useState(() => restoreRound(draftKey,tokens));
     useLayoutEffect(() => {
         if (panel !== 'round') return;
@@ -111,6 +115,15 @@ export function ReadingReview({record,draftKey,active,complete,onScore}:Props) {
             if (value) sessionStorage.setItem(draftKey,JSON.stringify(value));
             else sessionStorage.removeItem(draftKey);
         } catch { /* Keep the in-memory round. */ }
+    }
+    async function collect(values:string[]) {
+        setPending(true);
+        try {
+            const {origins} = await api<{origins:NonNullable<StoryRecord['saved_sentences']>}>(
+                '/generations/' + record.id + '/words',{body:{words:values}});
+            invalidateReviewsAndContexts();
+            onSaved(origins);
+        } finally {setPending(false);}
     }
     function choose(keys:string[],count:number) {
         setFilters(keys);
@@ -159,6 +172,7 @@ export function ReadingReview({record,draftKey,active,complete,onScore}:Props) {
     return <>
         <div className="button-row review-links">
             <button className="button subtle" type="button" onClick={() => open('report')}>{complete ? '阅读报告' : '阅读进度'}</button>
+            {complete && <button className="button subtle" type="button" onClick={() => open('words')}>读后词汇</button>}
             <button className="button primary" type="button" onClick={() => open(current ? 'round' : 'choose')}>
                 {current ? '继续挖空练习' : '自定义挖空'}</button>
             {complete && <span className="small muted">已读完 · {words.length} 词{review.length ? ' · 建议复习 ' + review.length + ' 词' : ''}</span>}
@@ -166,7 +180,8 @@ export function ReadingReview({record,draftKey,active,complete,onScore}:Props) {
         <dialog ref={dialog} className="reading-review" aria-labelledby="review-title"
             onCancel={e => {if (pending) e.preventDefault();}} onClose={() => setPanel(undefined)}>
             <header>
-                <h2 id="review-title">{panel === 'report' ? complete ? '阅读报告' : '阅读进度' : choosing ? '选择挖空词' : '原文挖空'}</h2>
+                <h2 id="review-title">{panel === 'report' ? complete ? '阅读报告' : '阅读进度' :
+                    panel === 'words' ? '读后词汇' : choosing ? '选择挖空词' : '原文挖空'}</h2>
                 <button className="text-button" type="button" disabled={pending} onClick={() => dialog.current?.close()}>关闭</button>
             </header>
             {panel === 'report' && <div className="reading-report">
@@ -180,6 +195,10 @@ export function ReadingReview({record,draftKey,active,complete,onScore}:Props) {
                     {!!story.questions?.length && <div><dt>阅读理解</dt><dd>{comprehension ?
                         comprehension.correct + ' / ' + comprehension.items.length + ' · ' + Math.round(100*comprehension.correct/comprehension.items.length) + '%' : '未作答'}</dd></div>}
                 </dl>
+                <button type="button" className="report-word-link" onClick={() => open('words')}>
+                    <strong>读后词汇 · {unique.length} 词</strong>
+                    <span>查看墨墨学习状态、反复出错词，批量收藏或练习</span>
+                </button>
                 {review.length > 0 && <><strong>建议复习</strong>
                     <p lang="en">{review.slice(0,maxTargetWords).map(t=>t.text).join(' · ')}</p></>}
                 <div className="button-row">
@@ -188,6 +207,12 @@ export function ReadingReview({record,draftKey,active,complete,onScore}:Props) {
                     {!current && <button className="button subtle" onClick={() => open('choose')}>自己选词</button>}
                 </div>
             </div>}
+            {panel === 'words' && <ReadingWords mode={mode} tokens={unique} record={record}
+                list={wordList} change={setWordList} saving={pending} save={collect} back={() => open('report')}
+                practice={picked => {
+                    if (current && !window.confirm('开始新一轮会替换未交卷的挖空答案，继续吗？')) return;
+                    start(picked);
+                }}/>}
             {(choosing || panel === 'round') && <>
                 {choosing ? <div className="review-settings">
                     <div className="reader-kinds">{['target',...kinds].map(k =>

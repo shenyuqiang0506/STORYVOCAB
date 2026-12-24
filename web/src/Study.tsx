@@ -6,6 +6,8 @@ import {Icon} from './Icons';
 import {ChunkBoundary, lazyWithRetry} from './lazy';
 import {navigate, useLocation} from './router';
 import {useTodaySnapshot} from './useTodaySnapshot';
+import {MaimemoProgress} from './MaimemoProgress';
+import {useResource} from './useResource';
 import {UpdateNotice} from './Updates';
 import {
     inferVocabularyForms,
@@ -46,6 +48,33 @@ const filters = [
 const splitParagraphs = (value: string) => value.trim() ? value.trim().split(/\r?\n\s*\r?\n/) : [];
 const reviewOrder = new Map([['FORGET', 0], ['VAGUE', 1]]);
 const selectable = (word: string) => word.length <= 60 && isTargetWord(word);
+
+type DifficultWord = {spelling: string; study_date: string; first_response: 'FORGET' | 'VAGUE'};
+
+function RecentDifficult({selected, busy, toggle, add}: {
+    selected: Set<string>; busy: boolean; toggle: (word: string) => void; add: (words: string[]) => void
+}) {
+    const {value, status} = useResource<{items: DifficultWord[]}>('/study/recent-difficult');
+    const [limit, setLimit] = useState(12);
+    if (status) return status;
+    if (!value?.items.length) return null;
+    const batch = value.items.filter(item => !selected.has(item.spelling)).slice(0, Math.min(10, maxTargetWords - selected.size));
+    return <section className="exam-pick">
+        <div className="section-head"><strong>此前 7 天的难词</strong>
+            {!!batch.length && <button type="button" className="text-button" disabled={busy}
+                onClick={() => add(batch.map(item => item.spelling))}>选入前 {batch.length} 词</button>}
+        </div>
+        <p className="muted small">以下为历史首次反馈，已排除近 7 天练过的词。</p>
+        <div className="memo-choices">{value.items.slice(0, limit).map(({spelling, study_date, first_response}) =>
+            <button type="button" key={spelling} aria-pressed={selected.has(spelling)} onClick={() => toggle(spelling)}
+                disabled={busy || (!selected.has(spelling) && selected.size >= maxTargetWords)}>
+                <strong lang="en">{spelling}</strong>
+                <small><time dateTime={study_date}>{study_date.slice(5)}</time> · {feedback[first_response]}</small>
+            </button>)}</div>
+        {limit < value.items.length && <button className="text-button" type="button" onClick={() => setLimit(limit + 24)}>
+            查看更多（共 {value.items.length} 词）</button>}
+    </section>;
+}
 
 function importMatches(en: string, items: StudyItem[], recent: Set<string>) {
     if (!en.trim() || !items.length) return [];
@@ -315,7 +344,7 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
     const [statsError, setStatsError] = useState('');
     const job = useGenerationJob(owner, `storyvocab:job:${owner}:${review?.key ?? ''}`, draftKey, setError);
     const busy = importing || job.busy;
-    const {snapshot, loading, syncing, studyError, refresh} = useTodaySnapshot(connected, job.version);
+    const {snapshot, loading, syncing, studyError, refresh, refreshVersion} = useTodaySnapshot(connected, job.version);
     const active = useRef(false);
     useEffect(() => {
         active.current = true;
@@ -640,8 +669,9 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                     href="/account">管理墨墨连接</a></>}</p>}
                 {connected && <>
                     <p className="muted small">{snapshot?.study_date ?? '北京时间'}{snapshot?.synced_at && ` · 上次同步 ${formatTime(snapshot.synced_at)}`}</p>
-                    {snapshot?.possibly_incomplete &&
-                        <p className="notice">本次同步已达上限，部分今日词汇可能未显示。</p>}
+                    <MaimemoProgress key={refreshVersion} snapshot={snapshot}/>
+                    {!loading && !syncing && !items.some(item => item.first_response) && (snapshot?.synced_at || !studyError) &&
+                        <RecentDifficult key={refreshVersion} selected={selected} busy={busy} toggle={toggleWord} add={addWords}/>}
                     <div className="switches" aria-label="反馈筛选">
                         {filters.map(([key, label]) => <button key={key} type="button" aria-pressed={key === filter}
                                                                onClick={() => {

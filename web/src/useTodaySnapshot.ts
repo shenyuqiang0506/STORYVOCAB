@@ -47,7 +47,7 @@ export function useTodaySnapshot(connected: boolean, version: number) {
         return () => controller.abort();
     }, [connected, version, retry]);
 
-    return {snapshot, loading, syncing, studyError, refresh: () => {
+    return {snapshot, loading, syncing, studyError, refreshVersion: retry, refresh: () => {
         manual.current = true;
         setRetry(n => n + 1);
     }};
