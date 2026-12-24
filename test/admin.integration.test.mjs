@@ -998,6 +998,32 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         assert.deepEqual(session.words,['need','garden']);
     });
 
+    await t.test('reading word batches save first sentences atomically, by owner and canonical word', async () => {
+        const article = await alice.call('/stories/import',{status:201,body:{title:'Birdsong',
+            en_paragraphs:['Sparrows sing. More sparrows gather.'],vocabulary:[{word:'sparrow'},{word:'sing'}]}});
+        const path = '/generations/' + article.id;
+        const body = {words:['Sparrow','gather','SPARROW']};
+        await bob.call(path+'/words',{body,status:404});
+        for (const words of [[],['sparrow','outside'],['sparrows'],[null],Array(1001).fill('sing')]) {
+            await alice.call(path+'/words',{body:{words},status:400});
+        }
+        assert.deepEqual((await alice.call(path)).saved_sentences ?? [],[]);
+        const saved = await alice.call(path+'/words',{body});
+        assert.deepEqual(saved.origins,[
+            {word:'sparrow',story_id:article.id,sentence:1,surface:'sparrows'},
+            {word:'gather',story_id:article.id,sentence:2}
+        ]);
+        await alice.call(path+'/words',{body});
+        assert.deepEqual((await alice.call(path)).saved_sentences,saved.origins);
+        const row = (await alice.call('/vocabulary')).items.find(item=>item.word==='sparrow');
+        assert.equal(row.contexts.length,1);
+        assert.equal(row.contexts[0].en,'Sparrows sing.');
+        assert.equal(row.contexts[0].surface,'Sparrows');
+        assert.ok(!(await bob.call('/vocabulary')).items.some(item=>item.word==='sparrow'));
+        await alice.call(path+'/delete',{body:{}});
+        for (const word of ['sparrow','gather']) await alice.call('/vocabulary/remove',{body:{word}});
+    });
+
     await t.test('wordbook keeps chosen sentences without mixing readers or duplicating saved spellings', async () => {
         const article = await alice.call('/stories/import', {status:201,body:{title:'At the river',
             en_paragraphs:['The bank was steep.','We climbed the bank.'],zh_paragraphs:['河岸很陡。','我们爬上了河岸。'],

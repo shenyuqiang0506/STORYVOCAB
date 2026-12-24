@@ -1,4 +1,4 @@
-import {bookmarkWord, removeWord, vocabulary, drillCard, selectedWords} from './wordbook.mjs';
+import {bookmarkWord, bookmarkReadingWords, removeWord, vocabulary, drillCard, selectedWords} from './wordbook.mjs';
 import {gradeReading, readingHistory} from './reading/history.mjs';
 import {lists, validTopics} from '../shared/study-plan.mjs';
 import {featureIssue, nextIssueDelay} from './reading/plan.mjs';
@@ -983,6 +983,11 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
     app.post('/api/generations/:id/word', authorize, async (req,res) => {
         const doc = await ownStory(db,req.session.user_id,req.params.id);
         res.json(await bookmarkWord(db,req.session,doc,req.body));
+    });
+
+    app.post('/api/generations/:id/words', authorize, async (req,res) => {
+        const doc = await ownStory(db,req.session.user_id,req.params.id);
+        res.json(await bookmarkReadingWords(db,req.session,doc,req.body?.words));
     });
 
     app.post('/api/generations/:id/reading-progress', authorize, async (req, res) => {

@@ -83,7 +83,7 @@ export function registerAuth(app, db, origin) {
     const sessionTag = id => hash('client-session:' + id);
     function checkSessionTag(req, id) {
         const expected = req.get('X-StoryVocab-Session');
-        if ((expected !== undefined || req.path.toLowerCase().startsWith('/api/account/')) && expected !== sessionTag(id)) {
+        if ((expected !== undefined || /^\/api\/(account|study\/writes)\//i.test(req.path)) && expected !== sessionTag(id)) {
             throw new HttpError(409, 'session_changed', '登录状态已变更，请刷新页面后重试。');
         }
     }

@@ -56,6 +56,33 @@ export async function bookmarkWord(db, session, doc, body) {
     return {favorite, sentence:index};
 }
 
+// Resolve the first sentence on the server using the same word groups as readingTokens.
+export async function bookmarkReadingWords(db, session, doc, words) {
+    if (doc.source !== 'import' || (doc.history_version ?? 0) !== session.history_version) {
+        throw new HttpError(404, 'story_not_found', '找不到这篇阅读文章。');
+    }
+    if (!Array.isArray(words) || !words.length || words.length > 1000) throw badInput('每次可收藏 1–1000 个词。');
+    const pending = new Set(words.map(spelling));
+    const origins = [];
+    const {vocabulary} = doc.story;
+    for (const [index, line] of lines(doc.story).entries()) {
+        for (const {text, group_id} of segmentText(line.en, vocabulary, {includeWords:true})) {
+            if (!isTargetWord(text) || text.length > 60) continue;
+            const surface = normalizeWord(text);
+            const word = group_id ? normalizeWord(vocabulary[group_id - 1].word) : surface;
+            if (!pending.delete(word)) continue;
+            origins.push({word, story_id:String(doc._id), sentence:index + 1, ...(surface !== word && {surface})});
+        }
+        if (!pending.size) break;
+    }
+    if (pending.size) throw badInput('请从本篇文章中选词。');
+    const result = await db.collection('users').updateOne(owner(session), {$addToSet:{
+        reading_words: {$each: origins.map(item => item.word)}, reading_origins: {$each: origins}
+    }});
+    if (!result.matchedCount) throw new HttpError(409,'history_cleared','学习数据已变更，请刷新后再试。');
+    return {origins};
+}
+
 export async function removeWord(db, session, word) {
     await updateWord(db,session,spelling(word),null);
     return {favorite:false};

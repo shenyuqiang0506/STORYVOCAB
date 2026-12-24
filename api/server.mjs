@@ -7,11 +7,12 @@ import {getStoredToken, registerAuth} from './auth.mjs';
 import {connectDatabase, createIndexes} from './database.mjs';
 import {findWord} from './dictionary.mjs';
 import {HttpError, badInput, isServerFault} from './errors.mjs';
-import {configureMaimemo} from './maimemo.mjs';
+import {configureMaimemo, readWordStatuses} from './maimemo.mjs';
+import {registerMaimemoWrites} from './maimemo-write.mjs';
 import {recoverDailyQuotas} from './quotas.mjs';
 import {findMasteryForWord, userReviews} from './reviews.mjs';
 import {registerStories, wordContexts} from './stories.mjs';
-import {createStudyService} from './study.mjs';
+import {createStudyService, dailyProgress} from './study.mjs';
 
 const {client, db} = await connectDatabase();
 await createIndexes(db);
@@ -59,6 +60,7 @@ const authorize = registerAuth(app, db, origin);
 registerAccountData(app, db, authorize);
 registerAdmin(app, db, origin);
 registerStories(app, db, authorize);
+registerMaimemoWrites(app, db, authorize, studyToken);
 
 app.get('/api/dictionary', authorize, async (req, res) => {
     const rawWord = req.query.word;
@@ -68,7 +70,29 @@ app.get('/api/dictionary', authorize, async (req, res) => {
         userReviews(db, req.session.user_id),
     ]);
     const mastery = findMasteryForWord(reviews, entry?.word ?? rawWord) ?? findMasteryForWord(reviews, rawWord);
-    res.json({entry, contexts, mastery});
+    res.json({entry, contexts, mastery, maimemo: req.session.mode !== 'email'});
+});
+
+async function studyToken({mode, user_id}) {
+    if (mode === 'fixture') return undefined;
+    if (mode !== 'token' && mode !== 'oidc') throw new HttpError(401, 'maimemo_required', '请先连接墨墨。');
+    return getStoredToken(db, user_id);
+}
+
+app.get('/api/study/progress', authorize, async (req, res) => {
+    res.json(await dailyProgress(await studyToken(req.session), req.session.mode));
+});
+
+app.post('/api/study/records', authorize, async (req, res) => {
+    res.json(await study.records(req.session, await studyToken(req.session), req.body?.spellings));
+});
+
+app.post('/api/study/word-status', authorize, async (req, res) => {
+    res.json(await readWordStatuses(await studyToken(req.session), req.session.mode, req.body?.spellings));
+});
+
+app.get('/api/study/recent-difficult', authorize, async (req, res) => {
+    res.json(await study.recentDifficult(req.session, await studyToken(req.session)));
 });
 
 app.get('/api/study/today', authorize, async (req, res) => {
@@ -77,7 +101,7 @@ app.get('/api/study/today', authorize, async (req, res) => {
 
 app.post('/api/study/sync', authorize, async (req, res) => {
     const {user_id, mode, history_version} = req.session;
-    const token = mode === 'token' || mode === 'oidc' ? await getStoredToken(db, user_id) : undefined;
+    const token = await studyToken(req.session);
     await study.sync(user_id, mode, token, history_version);
     res.json(await study.today(user_id, mode));
 });
