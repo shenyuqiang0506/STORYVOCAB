@@ -1072,7 +1072,13 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
     app.post('/api/generations/:id/delete', authorize, async (req, res) => {
         const generation_id = storyId(req.params.id);
         const {user_id} = req.session;
-        await stories.deleteOne({_id: generation_id, user_id});
+        const deleted = await stories.deleteOne({_id: generation_id, user_id});
+        if (deleted.deletedCount) {
+            await db.collection('cet_training').deleteOne({_id:generation_id,user_id});
+            for (const name of ['paper_attempts','paper_drills']) {
+                await db.collection(name).deleteMany({paper_id:generation_id,user_id});
+            }
+        }
         await attempts.deleteMany({generation_id, user_id});
         await users.updateOne({_id:user_id},{$pull:{reading_origins:{story_id:String(generation_id)}}});
         await db.collection('story_feedback').deleteMany({generation_id, user_id});

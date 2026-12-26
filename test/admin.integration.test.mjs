@@ -804,6 +804,105 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         await send({id,action:'delete',revision:7,confirmed:true});
     });
 
+    await t.test('CET drills use the same private, timed submissions with section-specific validation', async timerTest=>{
+        const now = Date.now();
+        timerTest.after(()=>t.mock.timers.setTime(now));
+        const {items} = await alice.call('/cet');
+        assert.deepEqual(items.map(x=>[x.exam,x.kind]),[['cet4','bank'],['cet4','longMatch'],['cet6','bank'],['cet6','longMatch']]);
+        assert.doesNotMatch(JSON.stringify(items),/answers|keys|solutions|sheet/);
+        for (const [idx,valid,invalid,number,key] of [
+            [0,{26:'O',27:'M'},[{26:'A',27:'A'},{26:'P'}],26,'B'],
+            [3,{36:'H',42:'L',45:'H',37:'A'},[{36:'Z'}],37,'C']
+        ]) {
+            const base = '/papers/'+items[idx]._id;
+            await alice.call(base+'?revision=2',{status:404});
+            const detail = await alice.call(base);
+            assert.doesNotMatch(JSON.stringify(detail),/"(?:answers?|keys|solutions|explanation|evidence)":/);
+            assert.equal(detail.sections[0].questions.length,10);
+            const start = {minutes:1,previous:0,revision:1};
+            const attempt = await alice.call(base+'/attempts',{body:start});
+            const url = base+'/attempts/'+attempt.id;
+            const save = {action:'save',section:0,version:0,revision:1};
+            for (const responses of invalid) await alice.call(url,{body:{...save,responses},status:400});
+            await alice.call(url,{body:{...save,responses:valid}});
+            assert.deepEqual((await alice.call(base)).attempt.responses,valid);
+            assert.equal((await bob.call(base)).attempt,null);
+            t.mock.timers.tick(60001);
+            const {attempt:result} = await alice.call(base);
+            assert.equal(result.reason,'timeout');
+            assert.equal(result.score.wrong,1);
+            assert.equal(result.score.correct,Object.keys(valid).length-1);
+            assert.ok(result.solutions[number].explanation);
+            const group = (await alice.call('/paper-mistakes')).items.find(i=>i._id===items[idx]._id);
+            assert.deepEqual(group.questions.map(q=>q.number),[number]);
+            const drill = await alice.call(base+'/drills',{body:{...start,minutes:0,numbers:[number]}});
+            const sheet = await alice.call(base+'?drill=1');
+            assert.equal(sheet.sections[0].questions.length,1);
+            assert.deepEqual(sheet.sections[0].choices,detail.sections[0].choices);
+            assert.doesNotMatch(JSON.stringify(sheet),/keys|solutions|explanation/);
+            const graded = await alice.call(base+'/drills/'+drill.id,{body:{...save,action:'submit',responses:{[number]:key}}});
+            assert.equal(graded.score.correct,1);
+            assert.deepEqual(Object.keys(graded.solutions),[String(number)]);
+            assert.ok((await alice.call('/paper-mistakes')).items.find(i=>i._id===group._id).questions[0].resolved);
+        }
+    });
+
+    await t.test('a published CET paper grades both sections and withdrawal closes the drill entry', async ()=>{
+        await alice.call('/admin/cet-example',{status:401});
+        const sample = await admin1.call('/admin/cet-example');
+        const send = body=>admin1.call('/admin/papers',{body});
+        const {id} = await send({action:'create',exam:'cet4',title:'CET',year:2026,...sample});
+        await send({id,action:'review',revision:1});
+        await send({id,action:'publish',revision:2,sections:[0,1],confirmed:true,rights_note:'original',share_explanations:true});
+        const path = '/papers/'+id;
+        const detail = await alice.call(path);
+        assert.deepEqual(detail.sections.map(s=>s.kind),['bank','longMatch']);
+        assert.doesNotMatch(JSON.stringify(detail),/"(?:answers?|keys|solutions|explanation|evidence)":/);
+        const attempt = await alice.call(path+'/attempts',{body:{minutes:0,previous:0,revision:3}});
+        const result = await alice.call(path+'/attempts/'+attempt.id,{body:{version:0,revision:3,section:1,
+            action:'submit',responses:{26:'B',27:'I',41:'I',44:'I'}}});
+        assert.deepEqual([result.score.correct,result.score.wrong,result.score.blank],[3,1,16]);
+        assert.ok(result.solutions[27].explanation && result.solutions[41].evidence);
+        await send({id,action:'unpublish',revision:3,confirmed:true,reason:'retired'});
+        await alice.call(path+'/drills',{body:{revision:3,minutes:0,previous:0,numbers:[27]},status:404});
+        assert.ok(!(await alice.call('/paper-mistakes')).items.some(p=>p._id===id));
+        await send({id,action:'reopen',revision:4});
+        await send({id,action:'delete',revision:5,confirmed:true});
+    });
+
+    await t.test('personal word banks preserve real inflections and are stable, private and deleted with the story',async ()=>{
+        const words = 'garden grow near river children watch small bird tall tree'.split(' ');
+        const {id} = await alice.call('/stories/import',{status:201,body:{title:'Garden visit',
+            en_paragraphs:['Gardens grow near the river. The children watch small birds in tall trees.'],
+            vocabulary:words.map(word=>({word}))}});
+        const path = '/generations/'+id;
+        await bob.call(path+'/cet',{body:{},status:404});
+        const item = await alice.call(path+'/cet',{body:{}});
+        const base = '/papers/'+item._id;
+        await bob.call(base,{status:404});
+        await bob.call(base+'/attempts',{body:{minutes:0,previous:0,revision:1},status:404});
+        const detail = await alice.call(base);
+        assert.doesNotMatch(JSON.stringify(detail),/user_id|keys|solutions|explanation/);
+        const {passage,choices} = detail.sections[0];
+        assert.match(passage,/^【26】 【27】 【28】 the 【29】/);
+        assert.equal(new Set(Object.values(choices)).size,15);
+        const key = Object.keys(choices).find(k=>choices[k]==='Gardens');
+        assert.ok(key && Object.values(choices).includes('trees'));
+        await alice.call(path+'/cet',{body:{}});
+        assert.deepEqual((await alice.call(base)).sections,detail.sections);
+        const attempt = await alice.call(base+'/attempts',{body:{minutes:0,previous:0,revision:1}});
+        const wrong = Object.keys(choices).find(k=>choices[k]==='trees');
+        const result = await alice.call(base+'/attempts/'+attempt.id,{body:{action:'submit',revision:1,
+            section:0,version:0,responses:{26:key,27:wrong}}});
+        assert.equal(result.score.correct,1);
+        assert.match(result.solutions[26].explanation,/Gardens/);
+        assert.match(result.solutions[27].options[wrong],/trees/);
+        assert.ok((await alice.call('/paper-mistakes')).items.some(p=>p._id===item._id));
+        assert.ok(!(await bob.call('/paper-mistakes')).items.some(p=>p._id===item._id));
+        await alice.call(path+'/delete',{body:{}});
+        await alice.call(base,{status:404});
+    });
+
     await t.test('paper originals are private, validated, versioned and removed with the draft', async () => {
         const path = '/admin/papers';
         const image = {number: 21, filename: 'original.png',

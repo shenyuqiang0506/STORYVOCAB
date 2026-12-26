@@ -1,4 +1,5 @@
 import {mistakeBook, selectMistakes, reviewMistake, subset} from './paper-mistakes.mjs';
+import {answerNote, cetPaper} from './cet-training.mjs';
 import {parsePaper} from '../shared/exam-paper.mjs';
 import {ObjectId} from 'mongodb';
 import {keepHistoryWrite} from './account-data.mjs';
@@ -13,6 +14,7 @@ function scope({user_id, history_version}, paper) {
 
 // Snapshot only the objective keys of published questions. Never copy imported notes or translations.
 function objectiveKeys(paper) {
+    if (paper.keys) return paper.keys;
     const parsed = parsePaper(paper.source, paper.answers, paper.images?.map(image => image.number));
     if (parsed.issues.length) throw badInput('试卷需要重新校对，暂不能开始作答。');
     const keys = {};
@@ -55,8 +57,13 @@ export async function finishTimedPapers(db) {
 }
 
 function view(paper, {_id, numbers, run, version, started_at, deadline, responses, section, submitted_at, reason, score}) {
-    const solutions = numbers ? Object.fromEntries(numbers.filter(n=>paper.solutions?.[n]).map(n=>[n,paper.solutions[n]]))
-        : paper.solutions ?? {};
+    const solutions = {};
+    if (submitted_at) {
+        for (const n of numbers ?? Object.keys(paper.solutions ?? {})) {
+            const note = answerNote(paper,n,responses[n]);
+            if (note) solutions[n] = note;
+        }
+    }
     return {id:_id, run, version, started_at, deadline, responses, section, server_time:new Date(),
         ...(submitted_at && {submitted_at, reason, score, solutions})};
 }
@@ -65,14 +72,19 @@ function validate(sheet, {responses, section}) {
     if (!Number.isInteger(section) || !sheet[section] || !responses || typeof responses !== 'object' ||
         Array.isArray(responses)) throw badInput('请检查当前篇章和作答内容。');
     const questions = new Map();
-    for (const {kind, questions:items} of sheet) {
-        for (const {number, options} of items) questions.set(String(number), {kind, options});
+    for (const {kind, choices, questions:items} of sheet) {
+        const used = new Set();
+        for (const {number, options} of items) questions.set(String(number), {kind, options:choices ?? options, used});
     }
     for (const [number, value] of Object.entries(responses)) {
         const item = questions.get(number);
         if (!item || typeof value !== 'string') throw badInput('题号或作答格式无效。');
         const valid = ['translation','writing'].includes(item.kind) ? value.length <= 5000 :
             item.kind === 'matching' ? /^[A-G]$/.test(value) : Object.hasOwn(item.options, value);
+        if (item.kind==='bank') {
+            if (item.used.has(value)) throw badInput('选词填空每个词只能使用一次。');
+            item.used.add(value);
+        }
         if (!valid) throw badInput('请检查第 ' + number + ' 题的作答。');
     }
     return {responses, section};
@@ -106,10 +118,11 @@ export function paperAttempts(app, db, authorize, published) {
         const {id} = req.params;
         const revision = req.body?.revision;
         if (!Number.isSafeInteger(revision)) throw badInput('试卷版本无效。');
-        const paper = ObjectId.isValid(id) && await db.collection('exam_papers').findOne({
+        const paper = ObjectId.isValid(id) && (await db.collection('exam_papers').findOne({
             ...published, _id:new ObjectId(id), revision
         }, {projection:{sheet:1,solutions:1,revision:1, ...(!req.params.attempt &&
-            {source:1, answers:1, published_sections:1, 'images.number':1})}});
+            {source:1, answers:1, published_sections:1, 'images.number':1})}}) ??
+            await cetPaper(db,req.session,new ObjectId(id),revision));
         if (!paper) throw new HttpError(404, 'paper_unavailable', '试卷已下架或版本已更新，请返回试卷库。');
         return paper;
     }

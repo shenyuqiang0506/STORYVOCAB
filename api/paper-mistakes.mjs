@@ -1,3 +1,4 @@
+import {answerNote, cetMistakes} from './cet-training.mjs';
 import {badInput, HttpError} from './errors.mjs';
 
 export function subset(sheet, numbers) {
@@ -59,10 +60,12 @@ export async function mistakeBook(db, owner, published) {
     const projection = {title:1, year:1, exam:1, edition:1, revision:1, 'sheet.title':1, 'sheet.kind':1,
         'sheet.questions.number':1, 'sheet.questions.stem':1};
     const items = [];
-    const papers = db.collection('exam_papers').find({
-        ...published, _id:{$in:[...groups.values()].map(g=>g.paper_id)}
-    },{projection});
-    for await (const {sheet,...paper} of papers) {
+    const ids = [...groups.values()].map(g=>g.paper_id);
+    const [papers,extra] = await Promise.all([
+        db.collection('exam_papers').find({...published,_id:{$in:ids}},{projection}).toArray(),
+        cetMistakes(db,owner,ids)
+    ]);
+    for (const {sheet,...paper} of [...papers,...extra]) {
         const group = groups.get(paper._id+':'+paper.revision);
         if (!group) continue;
         const {active,run,training} = group;
@@ -98,5 +101,5 @@ export async function reviewMistake(db, owner, paper, number) {
     if (!item) throw new HttpError(404,'mistake_missing','找不到这道错题，请返回错题本。');
     if (group.active || group.training) throw new HttpError(409,'paper_active','请先交卷，再查看错题解析。');
     const {selected,key,wrong_count,resolved} = item;
-    return {number,selected,key,wrong_count,resolved,solution:paper.solutions?.[number]};
+    return {number,selected,key,wrong_count,resolved,solution:answerNote(paper,number,selected)};
 }

@@ -1,3 +1,5 @@
+import {cetPaper, paperInfo, registerCetTraining} from './cet-training.mjs';
+import {cetSamples} from './cet-samples.mjs';
 import {paperAttempts} from './paper-attempts.mjs';
 import {ObjectId} from 'mongodb';
 import express from 'express';
@@ -83,6 +85,7 @@ const studentFields = {exam:1, year:1, edition:1, title:1, revision:1, published
 export function registerStudentPapers(app, db, authorize) {
     const papers = db.collection('exam_papers');
     const training = paperAttempts(app, db, authorize, published);
+    registerCetTraining(app,db,authorize,training);
     app.get('/api/papers', authorize, async (req,res) => {
         const {filter, page} = paperQuery(req.query);
         const visible = {...filter, ...published};
@@ -99,21 +102,27 @@ export function registerStudentPapers(app, db, authorize) {
     app.get('/api/papers/:id', authorize, async (req,res) => {
         const {id} = req.params;
         const {revision} = req.query;
-        const paper = ObjectId.isValid(id) && await papers.findOne({
+        const paper = ObjectId.isValid(id) && (await papers.findOne({
             ...published, _id:new ObjectId(id),
             ...(revision !== undefined && {revision:Number(revision)})
-        }, {projection:{...studentFields, sheet:1, solutions:1, 'images.number':1, 'images.data':1}});
+        }, {projection:{...studentFields, sheet:1, solutions:1, 'images.number':1, 'images.data':1}}) ??
+            await cetPaper(db,req.session,new ObjectId(id),revision===undefined ? undefined : Number(revision)));
         if (!paper) throw new HttpError(404, 'paper_unavailable', '试卷已下架或版本已更新，请返回试卷库。');
-        const {sheet, solutions, images = [], ...metadata} = paper;
+        const {images = [], attribution} = paper;
         const detail = await training.detail(req.session, paper, req.query);
         const numbers = new Set(detail.sections.flatMap(section => section.questions.map(q => q.number)));
-        res.json({...metadata, ...detail, images:images.filter(image => numbers.has(image.number))});
+        res.json({...paperInfo(paper), attribution, ...detail, images:images.filter(image => numbers.has(image.number))});
     });
 }
 
 export function registerAdminPapers(app, db, requireAdmin) {
     const papers = db.collection('exam_papers');
     const base = '/api/admin/papers';
+
+    app.get('/api/admin/cet-example',requireAdmin,(_req,res)=>{
+        const examples = cetSamples.filter(sample=>sample.exam==='cet4');
+        res.json({source:examples.map(s=>s.source).join('\n\n'), answers:examples.map(s=>s.answers).join('\n')});
+    });
 
     app.get(base, requireAdmin, async (req, res) => {
         const {filter, page} = paperQuery(req.query);

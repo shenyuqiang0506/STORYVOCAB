@@ -56,6 +56,7 @@ export function createIndexes(db) {
         db.collection('invite_codes').createIndex({code_hash: 1}, {unique: true}),
         db.collection('invite_codes').createIndex({expires_at: 1}),
         db.collection('admin_audit_logs').createIndex({created_at: -1}),
+        db.collection('cet_training').createIndex({user_id:1, history_version:1, created_at:-1}),
         db.collection('paper_attempts').createIndex({deadline:1}, {partialFilterExpression:{submitted_at:null}}),
         db.collection('paper_attempts').createIndex({user_id:1, history_version:1, paper_id:1, revision:1, run:-1}, {unique:true}),
         db.collection('paper_drills').createIndex({user_id:1, history_version:1, paper_id:1, revision:1, run:-1}, {unique:true}),
