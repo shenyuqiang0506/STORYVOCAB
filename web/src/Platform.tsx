@@ -16,6 +16,7 @@ import {useResource} from './useResource';
 import {UpdateNotice} from './Updates';
 import {useGlobalJob, useResumeTodayJob} from './useGenerationJob';
 import {useTodaySnapshot} from './useTodaySnapshot';
+import {ExamPapers} from './ExamPapers';
 import {MaimemoProgress} from './MaimemoProgress';
 
 const dayLabel = new Intl.DateTimeFormat('zh-CN', {
@@ -202,9 +203,9 @@ export function Platform({section, session, onGoalSave}: {
                     <Icon name="plus" size={16}/>导入文章</a>}
             </header>
             {path === '/vocabulary' ? <Vocabulary mode={session.mode}/> : path === '/report' ? <Report/> :
-                path === '/reading' ? <ReadingDesk key={today} session={session}/> : <>
-                <section className="desk-panel module-intro">
-                    {path === '/exams' ? <>
+                path === '/reading' ? <ReadingDesk key={today} session={session}/> :
+                path === '/exams' ? <ExamPapers owner={sessionOwner(session)}>
+                    <section className="desk-panel module-intro">
                         <h2>分级阅读练习</h2>
                         <p>{canGenerate ? '选择词汇，按考试风格生成阅读短文。' : '从备考词表选词，导入自己的阅读材料练习。'}</p>
                         <div className="exam-links">{lists.map(list =>
@@ -212,15 +213,16 @@ export function Platform({section, session, onGoalSave}: {
                                 <strong>{list.style}{preferred?.id === list.id && <small>我的目标</small>}</strong>
                                 <span>{canGenerate ? list.length + ' 词左右' : '选择词汇'} <Icon name="arrow" size={16}/></span>
                             </a>)}</div>
-                        <small>真题答题与限时考试尚未开放。</small>
-                    </> : <>
+                    </section>
+                    <RecentStories/>
+                </ExamPapers> : <>
+                    <section className="desk-panel module-intro">
                         <h2>逐句翻译练习</h2>
                         <p>打开短文，先试着自己翻译，再点击每句下方的遮罩核对译文。</p>
                         <a className="button primary" href="/study/today?start=import">导入双语短文 <Icon name="arrow"/></a>
                         <small>作文批改与长难句解析尚未开放。</small>
-                    </>}
-                </section>
-                <RecentStories/>
+                    </section>
+                    <RecentStories/>
             </>}
         </>}
     </div>;

@@ -1,0 +1,132 @@
+import {useRef, useState} from 'react';
+import {api, message} from './api';
+import {PaperSheet, type Sheet} from './ExamSheet';
+import {usePaperAttempt, type Attempt} from './usePaperAttempt';
+
+type Training = {
+    owner:string; path:string; paperId:string; drill:boolean; revision:number; sheet:Sheet; attempt:Attempt|null; onAttempt:(value:Attempt)=>void;
+};
+
+function duration(seconds:number) {
+    const parts = [Math.floor(seconds/60),seconds%60];
+    return parts.map(n=>String(n).padStart(2,'0')).join(':');
+}
+
+function Start({path,revision,attempt,onAttempt}: Pick<Training,'path'|'revision'|'attempt'|'onAttempt'>) {
+    const [timed,setTimed] = useState(!!attempt?.deadline);
+    const [minutes,setMinutes] = useState(attempt?.deadline ?
+        String((Date.parse(attempt.deadline)-Date.parse(attempt.started_at))/60000) : '30');
+    const [busy,setBusy] = useState(false);
+    const [error,setError] = useState('');
+    async function start() {
+        setBusy(true);
+        setError('');
+        try {
+            onAttempt(await api<Attempt>(path,{body:{revision,previous:attempt?.run ?? 0,minutes:timed ? Number(minutes) : 0}}));
+        } catch (err) {
+            setError(message(err));
+            setBusy(false);
+        }
+    }
+    return <form className="exam-start" onSubmit={e=>{e.preventDefault(); void start();}}>
+        <div className="exam-modes">
+            <button type="button" aria-pressed={!timed} disabled={busy} onClick={()=>setTimed(false)}>自由练习</button>
+            <button type="button" aria-pressed={timed} disabled={busy} onClick={()=>setTimed(true)}>限时训练</button>
+        </div>
+        {timed && <label><input type="number" aria-label="训练时长（分钟）" required min="1" max="240" step="1"
+            value={minutes} onChange={e=>setMinutes(e.target.value)}/> 分钟</label>}
+        <button className="button primary" disabled={busy}>{busy ? '正在打开…' : attempt ? '再练一次' : '开始作答'}</button>
+        <small>{timed ? '可设 1–240 分钟。离开页面仍计时，到时按已保存的答案自动交卷。' :
+            '不限时，自动保存作答和当前篇章，可随时回来继续。'}交卷后仅客观题自动判分。</small>
+        {error && <p className="error" role="alert">{error}</p>}
+    </form>;
+}
+
+function PaperTraining({owner,path,revision,sheet,attempt,onAttempt,drill,paperId}:Training & {attempt:Attempt}) {
+    const {draft,change,seconds,status,error,conflict,submitting,retry,submit} = usePaperAttempt(owner,path,revision,attempt,onAttempt);
+    const [review,setReview] = useState(0);
+    const {score} = attempt;
+    const {responses} = draft;
+    const locked = !!score || submitting || seconds<=0 || conflict;
+    const questions = sheet.sections.flatMap((s,i)=>s.questions.map(q=>({number:q.number,section:i})));
+    const wrong = questions.filter(({number})=>score?.keys[number] && responses[number] && responses[number]!==score.keys[number]);
+    const done = questions.filter(q=>responses[q.number]?.trim()).length;
+    const card = useRef<HTMLDetailsElement>(null);
+    const root = useRef<HTMLDivElement>(null);
+    function jump(section:number,number?:number) {
+        if (score) setReview(section);
+        else if (!locked && draft.section!==section) change({...draft,section});
+        if (card.current) card.current.open = false;
+        requestAnimationFrame(()=>{
+            const target = number ? document.getElementById('exam-q-'+number) : root.current?.querySelector('.exam-sheet');
+            target?.scrollIntoView({block:'start'});
+        });
+    }
+    function confirm() {
+        const missing = questions.length-done;
+        if (window.confirm((missing ? '还有 '+missing+' 题未作答。' : '所有题目均已作答。')+'交卷后本次答案不能修改，确认交卷？')) submit();
+    }
+    const elapsed = score ? Math.max(0,Math.floor((Date.parse(attempt.submitted_at!)-Date.parse(attempt.started_at))/1000)) : 0;
+    return <div className="exam-work" ref={root}>
+        {score ? <>
+            <div className="exam-result" role="status">
+                <small>第 {attempt.run} 次 · {attempt.reason==='timeout' ? '时间到，已自动交卷' : '已交卷'} · 用时 {duration(elapsed)}</small>
+                {score.total ? <>
+                    <strong>客观题 {score.correct} / {score.total} · 正确率 {Math.round(100*score.correct/score.total)}%</strong>
+                    <div><span>答对 {score.correct} 题</span><span>答错 {score.wrong} 题</span><span>未答 {score.blank} 题</span></div>
+                </> : <strong>已保存你的作答</strong>}
+                {questions.length>score.total && <small>翻译与写作共 {questions.length-score.total} 题，保留原稿，不计入正确率。</small>}
+            </div>
+            <div className="exam-review-actions">
+                {!!wrong.length && <button className="button subtle" onClick={()=>jump(wrong[0].section,wrong[0].number)}>查看错题解析</button>}
+                <a className="button primary" href={'/exams?mistakes='+paperId}>{wrong.length ? '本卷错题复练' : '本卷错题本'}</a>
+                {drill && <a href={'/exams?paper='+paperId+'&v='+revision}>查看原卷成绩</a>}
+            </div>
+            {!drill && <Start {...{path,revision,attempt,onAttempt}}/>}
+        </> : <div className="exam-bar">
+            <div><strong className={seconds<=60 ? 'urgent' : ''}>{attempt.deadline ?
+                '剩余 '+duration(seconds) : drill ? '错题复练' : '自由练习'}</strong>
+                <small>{error ? '同步异常' : submitting ? '正在交卷…' : seconds<=0 ? '正在核对结果…' : status}</small>
+            </div>
+            <button className="text-button" onClick={()=>{
+                if (card.current) {card.current.open = true; card.current.scrollIntoView({block:'start'});}
+            }}>已答 {done}/{questions.length}</button>
+            <button className="button primary" disabled={locked} onClick={confirm}>交卷</button>
+            {error && <p role="alert" className="error">{error} {conflict ?
+                <button className="text-button" onClick={()=>window.location.reload()}>刷新</button> :
+                <button className="text-button" onClick={retry}>重试</button>}</p>}
+        </div>}
+        <details className="exam-card" ref={card} open={!!score}>
+            <summary>答题卡 · {score ? '按题号核对答案' : '还剩 '+(questions.length-done)+' 题'}</summary>
+            <div>{questions.map(({number,section})=>{
+                const key = score?.keys[number];
+                const value = responses[number]?.trim();
+                const mark = !value ? '未答' : !key ? '已答' : value===key ? '答对' : '答错';
+                return <button key={number} aria-label={'第 '+number+' 题，'+mark} data-mark={mark}
+                    onClick={()=>jump(section,number)}>{number}{key && value ? value===key ? ' ✓' : ' ×' : ''}</button>;
+            })}</div>
+        </details>
+        <PaperSheet {...sheet} work={{responses,section:score ? review : draft.section,score,solutions:attempt.solutions,locked,select:jump,
+            nextError:wrong.length<2 ? undefined : number=>{
+                const index = wrong.findIndex(q=>q.number===number);
+                const next = wrong[(index+1)%wrong.length];
+                jump(next.section,next.number);
+            },
+            answer:(number,value)=>{
+                const next = {...responses};
+                if (value) next[number]=value;
+                else delete next[number];
+                const kind = sheet.sections[draft.section].kind;
+                change({...draft,responses:next},kind!=='translation' && kind!=='writing');
+            }}}/>
+    </div>;
+}
+
+export function StudentPaper({owner,revision,sheet,attempt,onAttempt,paperId,drill}:Omit<Training,'path'>) {
+    const path = '/papers/'+paperId+(drill ? '/drills' : '/attempts');
+    if (!attempt) return <>
+        <Start {...{path,revision,attempt,onAttempt}}/>
+        <PaperSheet {...sheet}/>
+    </>;
+    return <PaperTraining key={attempt.id+':'+(attempt.reason ?? 'active')} {...{owner,path,revision,sheet,attempt,onAttempt,paperId,drill}}/>;
+}
