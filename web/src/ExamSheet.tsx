@@ -1,0 +1,142 @@
+import {useState} from 'react';
+import type {PaperImage, StudentSection, PaperSolution} from '../../shared/exam-paper.mjs';
+import './exam-papers.css';
+
+export type Sheet = {sections: StudentSection[]; images: Pick<PaperImage, 'number' | 'data'>[]};
+export type Draft = {responses: Record<number,string>; section:number};
+export type Score = {keys: Record<number,string>; correct:number; wrong:number; blank:number; total:number};
+type Work = Draft & {
+    score?:Pick<Score,'keys'>;
+    solutions?:Record<number,PaperSolution>;
+    locked:boolean;
+    previousError?:boolean;
+    nextError?:(number:number)=>void;
+    answer:(number:number,value:string)=>void;
+    select:(section:number)=>void;
+};
+
+export function Solution({note,locate}: {note?:PaperSolution; locate?:(quote:string)=>void}) {
+    if (!note) return <small className="exam-no-note">本题暂未提供详细解析。</small>;
+    if (note.translation) return <div className="exam-solution"><strong>参考译文</strong><div>{note.translation}</div></div>;
+    return <div className="exam-solution">
+        <strong>详细解析</strong>
+        {note.explanation && <div>{note.explanation}</div>}
+        {note.evidence && <div className="exam-evidence">
+            <b>原文依据</b>
+            <blockquote lang="en">{note.evidence}</blockquote>
+            {locate && <button className="text-button" onClick={()=>locate(note.evidence!)}>定位原文</button>}
+        </div>}
+        {Object.entries(note.options ?? {}).sort().map(([letter,why])=>
+            <div className="exam-reason" key={letter}><b>{letter}</b>{why}</div>)}
+    </div>;
+}
+
+function Context({section,number,letter,locate}: {
+    section:StudentSection; number:number; letter:string; locate:(quote:string)=>void;
+}) {
+    if (section.kind==='cloze') {
+        const token = '【'+number+'】';
+        const index = section.passage.indexOf(token);
+        const answer = section.questions.find(q=>q.number===number)?.options[letter];
+        if (index<0 || !answer) return null;
+        const before = section.passage.slice(Math.max(0,index-85),index);
+        const after = section.passage.slice(index+token.length,index+token.length+85);
+        return <div className="exam-evidence">
+            <button className="text-button" onClick={()=>locate(token)}>定位第 {number} 空</button>
+            <blockquote lang="en">{before}<mark>{answer}</mark>{after}</blockquote>
+        </div>;
+    }
+    if (section.kind==='matching') {
+        const line = section.passage.split('\n').find(s=>s.startsWith('['+letter+']'));
+        if (line) return <div className="exam-evidence">
+            <button className="text-button" onClick={()=>locate(line)}>定位正确段落 {letter}</button>
+            <blockquote lang="en">{line}</blockquote>
+        </div>;
+    }
+    return null;
+}
+
+function Question({question,section,work,locate}: {
+    locate:(quote:string)=>void;
+    question:StudentSection['questions'][number]; section:StudentSection; work:Work;
+}) {
+    const {number,options} = question;
+    const {kind} = section;
+    const value = work.responses[number] ?? '';
+    const note = work.solutions?.[number];
+    if (kind === 'translation' || kind === 'writing') {
+        return <div className="exam-text">
+            {work.score ? <div>{value.trim() ? value : '未作答'}</div> :
+                <textarea aria-label={'第 '+number+' 题作答'} value={value} maxLength={5000}
+                    rows={kind==='writing' ? 12 : 4} disabled={work.locked}
+                    placeholder={kind==='writing' ? '在这里写下你的作文…' : '在这里输入译文…'}
+                    onChange={e=>work.answer(number,e.target.value)}/>}
+            <small>主观题 · 不自动判分 · {value.length} / 5000 字符</small>
+            {work.score && note?.translation && <Solution note={note}/>}
+        </div>;
+    }
+    const key = work.score?.keys[number];
+    const matching = kind === 'matching';
+    return <>
+        <div className={matching ? 'exam-options matching' : 'exam-options'}>
+            {(matching ? [...'ABCDEFG'] : Object.keys(options)).map(letter => {
+                const chosen = value === letter;
+                return <button key={letter} type="button" aria-pressed={chosen} aria-label={'第 '+number+' 题 '+letter}
+                    aria-describedby={matching ? undefined : 'choice-'+number+letter}
+                    className={key===letter ? 'correct' : chosen && key ? 'incorrect' : ''}
+                    disabled={work.locked} onClick={()=>work.answer(number,chosen ? '' : letter)}>
+                    <span>{letter}</span>
+                    {!matching && <span id={'choice-'+number+letter} lang="en">{options[letter]}</span>}
+                </button>;
+            })}
+        </div>
+        {key && <div className={'exam-feedback '+(value===key ? '' : 'miss')}>
+            {value===key ? '答对了' : value ? (work.previousError ? '最近错选 ' : '答错了 · 你选了 ')+value : '未作答'} · 正确答案 {key}
+        </div>}
+        {key && <Context section={section} number={number} letter={key} locate={locate}/>}
+        {key && <Solution note={note} locate={locate}/>}
+        {key && value && key!==value && work.nextError &&
+            <button className="text-button exam-next" onClick={()=>work.nextError!(number)}>下一道错题</button>}
+    </>;
+}
+
+export function PaperSheet({sections, images, work}: Sheet & {work?:Work}) {
+    const [preview, setPreview] = useState(0);
+    const [quote, setQuote] = useState('');
+    function locate(text:string) {
+        setQuote(text);
+        requestAnimationFrame(()=>document.getElementById('exam-evidence')?.scrollIntoView({block:'center'}));
+    }
+    const index = work?.section ?? preview;
+    const section = sections[index] ?? sections[0];
+    const start = quote ? section.passage.indexOf(quote) : -1;
+    const pictures = new Map(images.map(image => [image.number, image.data]));
+    function select(i:number) {
+        if (work) work.select(i);
+        else setPreview(i);
+    }
+    return <div className="exam-sheet">
+        <div className="exam-section-head">
+            {sections.length > 1 ? <select aria-label="选择篇章" value={index} onChange={e => select(Number(e.target.value))}>
+                {sections.map((s, i) => <option key={i} value={i}>{i+1}. {s.title} · {s.questions.length} 题</option>)}
+            </select> : <h3>{section.title}</h3>}
+            <span>{sections.length > 1 ? `第 ${index+1} / ${sections.length} 部分` : `共 ${section.questions.length} 题`}</span>
+        </div>
+        <div className="exam-columns">
+            <article lang="en" key={index}>{start<0 ? section.passage : <>
+                {section.passage.slice(0,start)}<mark id="exam-evidence">{quote}</mark>{section.passage.slice(start+quote.length)}
+            </>}</article>
+            <div>{section.questions.map(q => <section className="exam-question" id={'exam-q-'+q.number} key={q.number}>
+                <h4><b>{q.number}.</b> {q.stem}</h4>
+                {pictures.has(q.number) && <img alt={'第 ' + q.number + ' 题配图'} src={pictures.get(q.number)}/>}
+                {work ? <Question locate={locate} question={q} section={section} work={work}/> :
+                    Object.entries(q.options).map(([letter, option]) =>
+                        <p key={letter} lang="en"><span>{letter}</span>{option}</p>)}
+            </section>)}</div>
+        </div>
+        {work && sections.length>1 && <div className="exam-pager">
+            <button className="button subtle" disabled={!index} onClick={()=>select(index-1)}>上一部分</button>
+            <button className="button subtle" disabled={index===sections.length-1} onClick={()=>select(index+1)}>下一部分</button>
+        </div>}
+    </div>;
+}

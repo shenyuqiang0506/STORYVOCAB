@@ -1,8 +1,9 @@
 import {useDeferredValue, useEffect, useMemo, useRef, useState} from 'react';
 import {Icon} from './Icons';
-import {examNames, paperStates, parsePaper, splitExamDocument, type ParsedPaper, type PaperImage} from '../../shared/exam-paper.mjs';
+import {examNames, paperStates, parsePaper, studentSections, paperSolutions, splitExamDocument, type ParsedPaper, type PaperImage} from '../../shared/exam-paper.mjs';
 import {api, formatTime, message} from './api';
 import {OriginalFigure, PaperImages, readOriginal} from './PaperImages';
+import {PaperSheet, Solution} from './ExamSheet';
 import './papers.css';
 
 type State = keyof typeof paperStates;
@@ -12,11 +13,11 @@ type Fields = {
 };
 type Row = Pick<Fields, 'title' | 'edition' | 'exam'> & {
     year: number; _id: string; revision: number; state: State;
-    count: number; answered: number; issues: number; updated_at: string; image_count?: number;
+    count: number; answered: number; issues: number; updated_at: string; image_count?: number; published_count?: number;
 };
-type Paper = Row & Pick<Fields, 'source' | 'answers' | 'filename' | 'answer_filename' | 'images'>;
+type Paper = Row & {published_sections?: number[]; rights_note?: string; withdrawal_reason?: string} & Pick<Fields, 'source' | 'answers' | 'filename' | 'answer_filename' | 'images'>;
 type Listing = { items: Row[]; total: number; pages: number; years: number[] };
-type Action = 'create' | 'save' | 'review' | 'archive' | 'reopen' | 'delete';
+type Action = 'create' | 'save' | 'review' | 'publish' | 'unpublish' | 'archive' | 'reopen' | 'delete';
 
 const endpoint = '/admin/papers';
 const examOptions = Object.entries(examNames).map(([key, label]) => <option key={key} value={key}>{label}</option>);
@@ -40,7 +41,7 @@ A small city garden opened beside the library last spring. The volunteers expect
 [B] To buy flowers.
 [C] To borrow books.
 [D] To find work.`,
-    answers: '21B | 第一句中的 beside the library 说明了花园的位置。\n22A | 最后一句点明了人们来访的原因。'
+    answers: '21B | 第一句中的 beside the library 说明了花园的位置。 | 依据: A small city garden opened beside the library last spring. | A: 原文没有提到车站。 | B: Beside the library 与原文中的地点一致。 | C: 原文没有提到学校。 | D: 花园在图书馆旁，文中未说它位于公园内。\n22A | 最后一句点明了人们来访的原因。'
 };
 
 function Preview({paper, images, locate}: { paper: ParsedPaper; images: PaperImage[]; locate?: (line: number) => void }) {
@@ -105,6 +106,13 @@ function PaperEditor({initial, close, refresh}: {
         const {title, exam, year, edition, source, answers, filename, answer_filename} = initial;
         return {title, exam, year: String(year), edition, source, answers, filename, answer_filename, images: initial.images ?? []};
     });
+    const [release, setRelease] = useState(false);
+    const [selected, setSelected] = useState<number[] | undefined>('_id' in initial ? initial.published_sections : undefined);
+    const [rights, setRights] = useState('_id' in initial ? initial.rights_note ?? '' : '');
+    const [explanations,setExplanations] = useState(false);
+    const [translations,setTranslations] = useState(false);
+    const [allowed, setAllowed] = useState(false);
+    const [reason, setReason] = useState('_id' in initial ? initial.withdrawal_reason ?? '' : '');
     const [dirty, setDirty] = useState(false);
     const [preview, setPreview] = useState(false);
     const [busy, setBusy] = useState('');
@@ -119,6 +127,31 @@ function PaperEditor({initial, close, refresh}: {
     );
     const state = saved?.state ?? 'draft';
     const editable = state === 'draft';
+    const live = state === 'published';
+    const all = parsed.sections.map((_, i) => i);
+    const indices = selected ?? all;
+    const sheet = release ? studentSections(parsed.sections, indices) : [];
+    const selectedCount = sheet.reduce((n, section) => n + section.questions.length, 0);
+
+    const available = release ? paperSolutions(parsed.sections,indices,true,true) : {};
+    const shared = release ? paperSolutions(parsed.sections,indices,explanations,translations) : {};
+    function resetPermission() {
+        setAllowed(false);
+        setExplanations(false);
+        setTranslations(false);
+    }
+    function selectSections(next: number[]) {
+        setSelected(next);
+        resetPermission();
+    }
+
+    function toggleRelease() {
+        setRelease(!release);
+        resetPermission();
+        setError('');
+        setNotice('');
+    }
+
     useEffect(() => {
         const el = dialog.current!;
         el.showModal();
@@ -272,15 +305,31 @@ function PaperEditor({initial, close, refresh}: {
                     action,
                     id: saved?.id,
                     revision: saved?.revision,
-                    confirmed: action === 'delete'
+                    confirmed: action === 'delete' || action === 'unpublish' || (action === 'publish' && allowed),
+                    ...(action === 'publish' && {sections: indices, rights_note: rights.trim(),
+                        share_explanations:explanations, share_translations:translations}),
+                    ...(action === 'unpublish' && {reason: reason.trim()})
                 }
             });
             refresh(action);
             if (action === 'delete' || action === 'archive') return close();
+            if (action === 'publish' || action === 'unpublish') {
+                setSaved({...result, state: action === 'publish' ? 'published' : 'withdrawn'});
+                setRelease(false);
+                setAllowed(false);
+                if (action === 'publish') setReason('');
+                setNotice(action === 'publish' ? '已发布到「考试训练」，共 ' + selectedCount + ' 题。' : '已下架，学生无法再打开此版本。');
+                return;
+            }
             setSaved({...result, state: action === 'review' ? 'reviewed' : 'draft'});
             setDirty(false);
             setNotice(action === 'review' ? '已校对，仅管理员可见。' : writing ? '草稿已保存。' : '已恢复为草稿。');
-            if (action === 'reopen') setPreview(false);
+            if (action === 'reopen') {
+                setPreview(false);
+                setSelected(undefined);
+                setRights('');
+                setReason('');
+            }
         } catch (err) {
             setError(message(err));
         } finally {
@@ -295,10 +344,58 @@ function PaperEditor({initial, close, refresh}: {
                    }}>
         <div className="paper-editor">
             <header className="paper-line">
-                <h2 id="paper-edit-title">{saved ? '试卷详情' : '新建试卷'}</h2>
+                <h2 id="paper-edit-title">{release ? (live ? '下架试卷' : '发布试卷') : saved ? '试卷详情' : '新建试卷'}</h2>
                 <span className="paper-state" data-state={state}>{dirty ? '未保存' : paperStates[state]}</span>
                 <button type="button" onClick={dismiss} disabled={!!busy} aria-label="关闭试卷">关闭</button>
             </header>
+            {release ? <div className="paper-release">
+                <fieldset disabled={!!busy}>
+                    <h3>{fields.title}</h3>
+                    <p className="paper-help">{examNames[fields.exam]} · {fields.year} 年{fields.edition && ' · ' + fields.edition}</p>
+                    {live ? <>
+                        <p>下架后，学生将无法从试卷库或原链接打开这份试卷。可以重新发布，或恢复为草稿后修改。</p>
+                        <label>下架原因<input maxLength={240} value={reason} onChange={e=>setReason(e.target.value)}
+                            placeholder="如需校正第 21 题的选项"/></label>
+                        <p className="paper-help">授权来源 · {rights}</p>
+                    </> : <>
+                        {state==='withdrawn' && reason && <p className="paper-help">上次下架原因 · {reason}</p>}
+                        <div className="paper-line"><strong>公开范围</strong>
+                            <button onClick={()=>selectSections(indices.length===all.length ? [] : all)}>
+                                {indices.length===all.length ? '清空选择' : '选择整卷'}</button></div>
+                        <div className="paper-scope">
+                            {parsed.sections.map((section,i)=><label key={i}>
+                                <input type="checkbox" checked={indices.includes(i)} onChange={e=>selectSections(
+                                    e.target.checked ? [...indices,i] : indices.filter(id=>id!==i))}/>
+                                {section.title} · {section.questions.length} 题
+                            </label>)}
+                        </div>
+                        <label>题面和配图的授权来源<input maxLength={240} value={rights} placeholder="如本站原创、授权单位及许可范围"
+                            onChange={e=>{setRights(e.target.value);setAllowed(false);}}/></label>
+                        <div className="paper-scope">
+                            {Object.values(available).some(n=>!n.translation) && <label>
+                                <input type="checkbox" checked={explanations} onChange={e=>{
+                                    setExplanations(e.target.checked);setAllowed(false);
+                                }}/>已获授权，交卷后公开所选题目的解析和原文依据</label>}
+                            {Object.values(available).some(n=>n.translation) && <label>
+                                <input type="checkbox" checked={translations} onChange={e=>{
+                                    setTranslations(e.target.checked);setAllowed(false);
+                                }}/>已获授权，交卷后公开所选题目的参考译文</label>}
+                        </div>
+                        <label className="paper-permission"><input type="checkbox" checked={allowed} onChange={e=>setAllowed(e.target.checked)}/>
+                            我已核对学生预览，所选题面和配图均可向本站学生公开，且不含答案、解析或参考译文。交卷后可展示客观题答案字母。</label>
+                    </>}
+                </fieldset>
+                <div className="paper-student-preview">
+                    <strong>学生预览 · {sheet.length} 部分 · {selectedCount} 题</strong>
+                    {!live && Object.keys(shared).length>0 && <details className="paper-after-preview">
+                        <summary>核对交卷后公开的内容（{Object.keys(shared).length} 题）</summary>
+                        {Object.entries(shared).map(([number,note])=><div key={number}>
+                            <strong>第 {number} 题</strong><Solution note={note}/></div>)}
+                    </details>}
+                    {sheet.length ? <PaperSheet key={indices.join(',')} sections={sheet} images={fields.images}/> :
+                        <p className="paper-help">请选择要发布的篇章。</p>}
+                </div>
+            </div> : <>
             <div className="paper-switch">
                 <button aria-pressed={!preview} onClick={() => setPreview(false)}>录入</button>
                 <button aria-pressed={preview} onClick={() => setPreview(true)}>预览与校对
@@ -352,14 +449,22 @@ function PaperEditor({initial, close, refresh}: {
                     <textarea id="paper-answers" rows={3} maxLength={12000} value={fields.answers}
                               placeholder={'21C 22B 23A\n或每题一行，如 21C | 依据第一段…'}
                               onChange={e => update({answers: e.target.value})}/>
-                    <p className="paper-help">支持 21–25 ABCDA 或 21C 22B。带解析时每题一行，用 | 分隔答案与解析。</p>
+                    <p className="paper-help">支持 21–25 ABCDA 或 21C 22B。带解析时每题一行，例如 21B | 总体解析 | 依据: 原文摘录 | A: 排除理由 | B: 正确理由。依据须逐字匹配原文才能定位。</p>
                 </fieldset>
                 <Preview paper={parsed} images={fields.images} locate={editable && !busy ? locate : undefined}/>
             </div>
+            </>}
             <footer>
                 {(busy || notice || error) && <p role={error ? 'alert' : 'status'}
                                                  className={error ? 'error' : 'paper-note'}>{busy || error || notice}</p>}
                 <div className="paper-actions">
+                    {release ? <>
+                        <button disabled={!!busy} onClick={toggleRelease}>返回详情</button>
+                        {live ? <button className="admin-danger-btn" disabled={!!busy || !reason.trim()}
+                            onClick={()=>void submit('unpublish')}>确认下架</button> :
+                            <button className="admin-primary-btn" disabled={!!busy || !allowed || !rights.trim() || !selectedCount}
+                                onClick={()=>void submit('publish')}>确认发布（{selectedCount} 题）</button>}
+                    </> : live ? <button className="admin-danger-btn" disabled={!!busy} onClick={toggleRelease}>下架试卷</button> : <>
                     {saved && !dirty && editable && <button disabled={!!busy} className="admin-danger-btn"
                                                             onClick={() => void submit('delete')}>删除草稿</button>}
                     {saved && !dirty && state !== 'archived' &&
@@ -370,8 +475,11 @@ function PaperEditor({initial, close, refresh}: {
                                     onClick={() => void submit('review')}>标记已校对</button>}
                         {(!saved || dirty) && <button disabled={!!busy} className="admin-primary-btn"
                                                       onClick={() => void submit(saved ? 'save' : 'create')}>保存草稿</button>}
-                    </> : <button disabled={!!busy} className="admin-primary-btn"
-                                  onClick={() => void submit('reopen')}>恢复为草稿</button>}
+                    </> : <button disabled={!!busy} onClick={() => void submit('reopen')}>恢复为草稿</button>}
+                    {(state==='reviewed' || state==='withdrawn') &&
+                        <button className="admin-primary-btn" disabled={!!busy || !!parsed.issues.length} onClick={toggleRelease}>
+                            {state==='withdrawn' ? '重新发布' : '发布试卷'}</button>}
+                    </>}
                 </div>
             </footer>
         </div>
@@ -443,7 +551,7 @@ export function AdminPapers() {
         <section className="admin-panel">
             <div className="paper-line paper-top">
                 <h2>试卷库</h2>
-                <span>仅管理员可见</span>
+                <span>仅已发布的题面可在学生端查看</span>
                 <button disabled={opening} onClick={() => setEditor(example)}>查看录入示例</button>
             </div>
             <div className="paper-filters">
@@ -475,7 +583,8 @@ export function AdminPapers() {
                             <small>{examNames[row.exam]} · {row.year}{row.edition && ' · ' + row.edition}</small>
                         </div>
                     </div>
-                    <div className="paper-metrics">{row.count} 题 · {row.answered} 个答案
+                    <div className="paper-metrics">{row.state==='published' ? `已发布 ${row.published_count} / ${row.count} 题` :
+                        `${row.count} 题 · ${row.answered} 个答案`}
                         {!!row.image_count && <small className="paper-image-count">{row.image_count} 张原图</small>}
                         {row.issues > 0 && <small>{row.issues} 处待核对</small>}
                     </div>

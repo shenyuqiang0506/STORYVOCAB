@@ -40,6 +40,8 @@ const auditLabels: Record<string, string> = {
     'paper.create': '新建试卷',
     'paper.save': '修改试卷',
     'paper.review': '校对试卷',
+    'paper.publish': '发布试卷',
+    'paper.unpublish': '下架试卷',
     'paper.archive': '归档试卷',
     'paper.reopen': '恢复试卷草稿',
     'paper.delete': '删除试卷草稿',

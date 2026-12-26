@@ -511,3 +511,25 @@ body:has(.paper-dialog[open]) {
 .paper-viewer::backdrop { background: #11221fd9; }
 .paper-viewer .paper-line { padding: .65rem 1rem; position: sticky; top: 0; background: var(--paper); }
 .paper-viewer img { display: block; min-width: min(36rem, 94vw); max-width: 94vw; height: auto; }
+
+.paper-state[data-state=published] {background:var(--green);color:white}
+.paper-state[data-state=withdrawn] {background:#fbe9e2;color:#8c3c21}
+.paper-release {display:grid; grid-template-columns:minmax(16rem, 34%) minmax(0,1fr); min-height:0; flex:1;
+    overflow:auto; overflow-wrap:anywhere; overscroll-behavior:contain}
+.paper-release fieldset,.paper-student-preview {min-width:0; margin:0; padding:var(--pad); border:0; overflow:auto}
+.paper-release fieldset {background:var(--canvas)}
+.paper-release fieldset > * + * {margin-top:1rem}
+.paper-release fieldset > h3 + p {margin-top:.35rem}
+.paper-release .paper-scope {display:grid; gap:.55rem}
+.paper-release .paper-scope label, .paper-release .paper-permission {
+    display:flex; gap:.6rem; align-items:flex-start; font-size:.88rem; line-height:1.6; cursor:pointer}
+.paper-release input[type=checkbox] {flex:none; width:1rem; height:1rem; margin:.2rem 0 0; accent-color:var(--green)}
+.paper-student-preview .exam-columns {grid-template-columns:minmax(0,1fr)}
+.paper-student-preview .exam-section-head {background:var(--canvas)}
+@media(max-width:48rem) {
+    .paper-release {display:block}
+    .paper-release fieldset,.paper-student-preview {overflow:visible}
+}
+.paper-after-preview {margin:.9rem 0; color:var(--green)}
+.paper-after-preview summary {cursor:pointer}
+.paper-after-preview > div {margin-block:1rem}
