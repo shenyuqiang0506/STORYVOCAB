@@ -1,3 +1,4 @@
+import {parseCetPaper} from './cet-paper.mjs';
 import {parseFullPaper, paperLines, splitExamDocument} from './postgraduate-paper.mjs';
 
 export {splitExamDocument};
@@ -8,15 +9,15 @@ export const paperStates = {draft: '草稿', reviewed: '已校对', published: '
 
 // Keep the administrator's student preview and the published question sheet identical.
 export function studentSections(sections, indices) {
-    return sections.filter((_, i) => indices.includes(i)).map(({title, kind, passage, questions}) => ({
-        title, kind: kind ?? 'reading', passage,
+    return sections.filter((_, i) => indices.includes(i)).map(({title, kind, passage, questions, choices}) => ({
+        title, kind: kind ?? 'reading', passage, ...(choices && {choices}),
         questions: questions.map(({number, stem, options}) => ({number, stem, options}))
     }));
 }
 
 // OCR can append an answer line to the last option. Flag common markers for human review.
 export function hasAnswerMarker(value) {
-    return /(?:答案|解析|参考译文)\s*[:：]|【(?:参考答案|答案|解析|参考译文)】|\b(?:answer key|correct answer)\s*:|\banswer\s*:\s*(?:\[[A-G]\]|[A-G](?=[.,;，。；]|$)|$)/im.test(value);
+    return /(?:答案|解析|参考译文)\s*[:：]|【(?:参考答案|答案|解析|参考译文)】|\b(?:answer key|correct answer)\s*:|\banswer\s*:\s*(?:\[[A-Z]\]|[A-Z](?=[.,;，。；]|$)|$)/im.test(value);
 }
 export const paperImageLimits = {perFile: 4 * 1024 ** 2, total: 6 * 1024 ** 2, pixels: 24_000_000};
 
@@ -37,7 +38,7 @@ function parseKeys(raw, issues, full) {
             add(+translation[1], translation[2]);
             continue;
         }
-        const group = /^(\d{1,3})\s*[-–—~至]\s*(\d{1,3})\s*[:.]?\s*([A-G][A-G\s]*)$/i.exec(line);
+        const group = /^(\d{1,3})\s*[-–—~至]\s*(\d{1,3})\s*[:.]?\s*([A-Z][A-Z\s]*)$/i.exec(line);
         if (group) {
             const letters = group[3].replace(/\s/g, '').toUpperCase();
             if (+group[2] - +group[1] + 1 !== letters.length) {
@@ -48,7 +49,7 @@ function parseKeys(raw, issues, full) {
         // Normalize answer labels only. Evidence must retain the original punctuation.
         const [label, ...notes] = original.split(/[|｜]/);
         const part = label.normalize('NFKC');
-        const key = /\b(\d{1,3})\s*[.:、-]?\s*(?:\[([A-G])\]|\(([A-G])\)|([A-G]))(?=$|[\s,，;；、])/gi;
+        const key = /\b(\d{1,3})\s*[.:、-]?\s*(?:\[([A-Z])\]|\(([A-Z])\)|([A-Z]))(?=$|[\s,，;；、])/gi;
         const pairs = [...part.matchAll(key)];
         if (!pairs.length || part.replace(key, '').replace(/[\s,，;；、]/g, '') || (notes.length && pairs.length !== 1)) {
             issues.push('答案格式有误，请按题号填写，如 21C 22B。');
@@ -104,7 +105,7 @@ export function parsePaper(source, answers = '', imageNumbers = []) {
     const lineNumbers = [];
     const lines = paperLines(doc.source, lineNumbers);
     const full = parseFullPaper(lines, lineNumbers, doc.exam, parseReading, issues, imageNumbers);
-    const sections = full ?? parseReading(lines.join('\n'), issues);
+    const sections = full ?? parseCetPaper(lines,lineNumbers,parseReading,issues) ?? parseReading(lines.join('\n'), issues);
     if (doc.answers && answers.trim()) issues.push('原卷和答案栏都有答案，请只保留一份。');
     const keys = parseKeys(answers.trim() || doc.answers, issues, full);
     const numbers = new Set();
@@ -140,11 +141,16 @@ export function parsePaper(source, answers = '', imageNumbers = []) {
             if (!keys.has(number)) issues.push(label + ' 未填写答案。');
             const key = keys.get(number);
             if (!key) continue;
-            if (group.kind === 'matching') {
+            if (group.choices) {
+                if (!group.choices[key.answer]) issues.push(label + ' 的答案没有对应选项。');
+                if (group.kind==='bank' && used.has(key.answer)) issues.push(label+' 的备选词已经用过。');
+                used.add(key.answer);
+            } else if (group.kind === 'matching') {
+                if (!/^[A-G]$/.test(key.answer)) issues.push(label+' 的答案必须在 A–G 之间。');
                 if (used.has(key.answer)) issues.push(label + ' 与已给段落或其他题答案重复。');
                 used.add(key.answer);
             } else if (group.kind === 'translation') {
-                if (/^[A-G]$/.test(key.answer)) issues.push(label + ' 请填写参考译文。');
+                if (/^[A-Z]$/.test(key.answer)) issues.push(label + ' 请填写参考译文。');
             } else if (!item.options[key.answer]) {
                 issues.push(label + ' 的答案没有对应选项。');
                 continue;
@@ -166,7 +172,7 @@ export function parsePaper(source, answers = '', imageNumbers = []) {
 export function paperSolutions(sections, indices, explanations, translations) {
     const solutions = {};
     for (const i of indices) {
-        const {questions,kind,passage} = sections[i];
+        const {questions,kind,passage,choices} = sections[i];
         for (const q of questions) {
             if (kind==='translation') {
                 if (translations && q.answer) solutions[q.number] = {translation:q.answer};
@@ -177,10 +183,10 @@ export function paperSolutions(sections, indices, explanations, translations) {
             const options = {};
             let evidence;
             for (const part of q.explanation.split('|').map(s=>s.trim()).filter(Boolean)) {
-                const option = /^(?:选项\s*)?([A-G])\s*[:：]\s*(.+)$/.exec(part);
+                const option = /^(?:选项\s*)?([A-Z])\s*[:：]\s*(.+)$/.exec(part);
                 const quote = /^(?:原文)?依据\s*[:：]\s*(.+)$/.exec(part)?.[1];
                 if (quote && passage.includes(quote) && !evidence) evidence = quote;
-                else if (option && (kind==='matching' || q.options[option[1]])) options[option[1]] = option[2];
+                else if (option && (kind==='matching' || choices?.[option[1]] || q.options[option[1]])) options[option[1]] = option[2];
                 else notes.push(part);
             }
             solutions[q.number] = {explanation:notes.join('\n'), options, ...(evidence && {evidence})};

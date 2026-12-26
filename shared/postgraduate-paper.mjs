@@ -14,7 +14,8 @@ export function splitExamDocument(input) {
     const lines = input.replace(/\r\n?/g, '\n').split('\n');
     const cover = lines.slice(0, 30).join(' ').replace(/\s+/g, '');
     const subject = /英语[（(]?([一二])[）)]?/.exec(cover)?.[1];
-    const exam = subject === '一' ? 'postgraduate1' : subject === '二' ? 'postgraduate2' : undefined;
+    const exam = subject === '一' ? 'postgraduate1' : subject === '二' ? 'postgraduate2' :
+        /英语四级|CET-?4/i.test(cover) ? 'cet4' : /英语六级|CET-?6/i.test(cover) ? 'cet6' : undefined;
     const year = cover.match(/(?:19|20)\d{2}年/)?.[0].slice(0, 4);
     let index = lines.findIndex(line => /^(?:.{0,75}试题答案|参考答案|答案与解析)[：:]?$/.test(line.replace(/^[#\s]+/, '').trim()));
     if (index < 0) return {source: input, answers: '', year, exam};

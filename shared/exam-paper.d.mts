@@ -1,7 +1,7 @@
 export const examNames: Record<'postgraduate1' | 'postgraduate2' | 'cet4' | 'cet6', string>;
 export const paperStates: Record<'draft' | 'reviewed' | 'published' | 'withdrawn' | 'archived', string>;
 export type StudentSection = {
-    title: string; kind: 'reading' | 'cloze' | 'matching' | 'translation' | 'writing'; passage: string;
+    title: string; kind: 'reading' | 'cloze' | 'matching' | 'translation' | 'writing' | 'bank' | 'longMatch'; passage: string; choices?: Record<string,string>;
     questions: Array<{number: number; stem: string; options: Record<string,string>}>;
 };
 export function studentSections(sections: ParsedPaper['sections'], indices: number[]): StudentSection[];
@@ -10,8 +10,8 @@ export type ParsedPaper = {
     sections: Array<{
         title: string;
         sourceLine?: number;
-        kind?: 'cloze' | 'matching' | 'translation' | 'writing';
-        passage: string;
+        kind?: 'cloze' | 'matching' | 'translation' | 'writing' | 'bank' | 'longMatch';
+        passage: string; choices?: Record<string,string>;
         questions: Array<{
             number: number;
             stem: string;
