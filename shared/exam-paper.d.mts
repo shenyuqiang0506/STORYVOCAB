@@ -1,5 +1,11 @@
 export const examNames: Record<'postgraduate1' | 'postgraduate2' | 'cet4' | 'cet6', string>;
-export const paperStates: Record<'draft' | 'reviewed' | 'archived', string>;
+export const paperStates: Record<'draft' | 'reviewed' | 'published' | 'withdrawn' | 'archived', string>;
+export type StudentSection = {
+    title: string; kind: 'reading' | 'cloze' | 'matching' | 'translation' | 'writing'; passage: string;
+    questions: Array<{number: number; stem: string; options: Record<string,string>}>;
+};
+export function studentSections(sections: ParsedPaper['sections'], indices: number[]): StudentSection[];
+export function hasAnswerMarker(value: string): boolean;
 export type ParsedPaper = {
     sections: Array<{
         title: string;

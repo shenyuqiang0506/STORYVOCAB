@@ -4,7 +4,20 @@ export {splitExamDocument};
 export const examNames = {
     postgraduate1: '考研英语一', postgraduate2: '考研英语二', cet4: '大学英语四级', cet6: '大学英语六级',
 };
-export const paperStates = {draft: '草稿', reviewed: '已校对', archived: '已归档'};
+export const paperStates = {draft: '草稿', reviewed: '已校对', published: '已发布', withdrawn: '已下架', archived: '已归档'};
+
+// Keep the administrator's student preview and the published question sheet identical.
+export function studentSections(sections, indices) {
+    return sections.filter((_, i) => indices.includes(i)).map(({title, kind, passage, questions}) => ({
+        title, kind: kind ?? 'reading', passage,
+        questions: questions.map(({number, stem, options}) => ({number, stem, options}))
+    }));
+}
+
+// OCR can append an answer line to the last option. Flag common markers for human review.
+export function hasAnswerMarker(value) {
+    return /(?:答案|解析|参考译文)\s*[:：]|【(?:参考答案|答案|解析|参考译文)】|\b(?:answer key|correct answer)\s*:|\banswer\s*:\s*(?:\[[A-G]\]|[A-G](?=[.,;，。；]|$)|$)/im.test(value);
+}
 export const paperImageLimits = {perFile: 4 * 1024 ** 2, total: 6 * 1024 ** 2, pixels: 24_000_000};
 
 function parseKeys(raw, issues, full) {
@@ -98,11 +111,15 @@ export function parsePaper(source, answers = '', imageNumbers = []) {
     if (!count && !full && source.trim()) issues.push('未识别到题目，请将题号和题干放在行首，如 21. What …');
     for (const group of sections) {
         if (!group.passage) issues.push(group.title + ' 缺少原文。');
+        if (hasAnswerMarker(group.passage)) issues.push(group.title + ' 原文中疑似包含答案，请移至参考答案栏。');
         if (count && !group.questions.length) issues.push(group.title + ' 下未识别到题目。');
         const used = new Set(group.given);
         for (const item of group.questions) {
             const {number} = item;
             const label = '第 ' + number + ' 题';
+            if ([item.stem, ...Object.values(item.options)].some(hasAnswerMarker)) {
+                issues.push(label + ' 题面中疑似包含答案，请移至参考答案栏。');
+            }
             if (!number || numbers.has(number)) issues.push('题号无效或重复，请检查' + label + '。');
             else if (last !== undefined && number !== last + 1) {
                 issues.push('第 ' + last + ' 题之后应为第 ' + (last + 1) + ' 题，请核对题号。');

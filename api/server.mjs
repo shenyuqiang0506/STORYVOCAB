@@ -1,8 +1,10 @@
+import {finishTimedPapers} from './paper-attempts.mjs';
 import {startReadingWorker} from './reading/worker.mjs';
 import {startReadingSync} from './reading/library.mjs';
 import express from 'express';
 import {registerAccountData} from './account-data.mjs';
 import {registerAdmin} from './admin.mjs';
+import {registerStudentPapers} from './admin-papers.mjs';
 import {getStoredToken, registerAuth} from './auth.mjs';
 import {connectDatabase, createIndexes} from './database.mjs';
 import {findWord} from './dictionary.mjs';
@@ -25,6 +27,9 @@ async function reconcileQuotas() {
 }
 await reconcileQuotas();
 const recovery = setInterval(reconcileQuotas, 60_000).unref();
+const paperTimer = setInterval(() => {
+    finishTimedPapers(db).catch(error => console.error('Request failed:', 'paper_timeout', error.name));
+}, 15_000).unref();
 configureMaimemo(db);
 const app = express();
 const study = createStudyService(db);
@@ -59,6 +64,7 @@ app.use('/api', (req, res, next) => {
 const authorize = registerAuth(app, db, origin);
 registerAccountData(app, db, authorize);
 registerAdmin(app, db, origin);
+registerStudentPapers(app, db, authorize);
 registerStories(app, db, authorize);
 registerMaimemoWrites(app, db, authorize, studyToken);
 
@@ -136,6 +142,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
         stopReadingWorker?.();
         stopReadingSync?.();
         clearInterval(recovery);
+        clearInterval(paperTimer);
         server.close(() => client.close());
     });
 }

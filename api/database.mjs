@@ -56,8 +56,11 @@ export function createIndexes(db) {
         db.collection('invite_codes').createIndex({code_hash: 1}, {unique: true}),
         db.collection('invite_codes').createIndex({expires_at: 1}),
         db.collection('admin_audit_logs').createIndex({created_at: -1}),
+        db.collection('paper_attempts').createIndex({deadline:1}, {partialFilterExpression:{submitted_at:null}}),
+        db.collection('paper_attempts').createIndex({user_id:1, history_version:1, paper_id:1, revision:1, run:-1}, {unique:true}),
         db.collection('exam_papers').createIndex({digest: 1}, {unique: true}),
         db.collection('exam_papers').createIndex({updated_at: -1, _id: -1}),
+        db.collection('exam_papers').createIndex({state: 1, year: -1, published_at: -1, _id: -1}),
         db.collection('password_reset_tokens').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),
     ]);
 }

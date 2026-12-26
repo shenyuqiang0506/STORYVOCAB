@@ -1,3 +1,4 @@
+import {wholePaper} from './fixtures/whole-paper.mjs';
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
 import {createHmac, randomBytes} from 'node:crypto';
@@ -8,6 +9,8 @@ import express from 'express';
 import {MongoClient} from 'mongodb';
 import {Secret} from 'otpauth';
 import {registerAdmin} from '../api/admin.mjs';
+import {registerAccountData} from '../api/account-data.mjs';
+import {registerStudentPapers} from '../api/admin-papers.mjs';
 import {registerAuth} from '../api/auth.mjs';
 import {createIndexes} from '../api/database.mjs';
 import {HttpError} from '../api/errors.mjs';
@@ -206,6 +209,8 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
     const publicOrigin = new URL('https://study.example.test');
     const authorize = registerAuth(app, db, publicOrigin);
     registerStories(app, db, authorize);
+    registerStudentPapers(app, db, authorize);
+    registerAccountData(app, db, authorize);
     registerAdmin(app, db, publicOrigin);
     app.use((error, _req, res, _next) => {
         if (error instanceof HttpError) return res.status(error.status).json({code: error.code, message: error.message});
@@ -224,10 +229,11 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
     function clientAgent(source = '192.0.2.15') {
         const jar = new Map();
         return {
-            async call(path, {body, status = 200, ip = source} = {}) {
+            async call(path, {body, status = 200, ip = source, tag} = {}) {
                 const response = await fetch(`${originUrl.origin}/api${path}`, {
                     method: body === undefined ? 'GET' : 'POST',
-                    headers: {'Content-Type': 'application/json', Cookie: [...jar.values()].join('; '), 'X-Real-IP': ip},
+                    headers: {'Content-Type': 'application/json', Cookie: [...jar.values()].join('; '), 'X-Real-IP': ip,
+                        ...(tag && {'X-StoryVocab-Session':tag})},
                     body: body === undefined ? undefined : JSON.stringify(body),
                 });
                 for (const header of response.headers.getSetCookie()) {
@@ -523,6 +529,177 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         const logs = await db.collection('admin_audit_logs').find({target: id}).toArray();
         assert.equal(logs.length, 6);
         assert.ok(!JSON.stringify(logs).includes('private passage'));
+    });
+
+    await t.test('publication gates student access, limits sections and revokes stale links', async sub => {
+        const path = '/admin/papers';
+        const image = {filename:'private.png',
+            data:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='};
+        const draft = {action:'create', exam:'cet4', year:2024, title:'City birds', edition:'June [1]',
+            source:'Text 1\nPublic text.\n21. First?\n[A] One [B] Two [C] Three [D] Four\n' +
+                'Text 2\nPrivate passage.\n22. Second?\n[A] Sun [B] Rain [C] Moon [D] Snow\n' +
+                '参考答案\n21B | private explanation\n22C', filename:'private.md',
+            images:[{...image,number:21},{...image,number:22}]};
+        const {id} = await admin1.call(path,{body:draft});
+        const detail = '/papers/'+id;
+        const update = (action,revision,extra={},status=200)=>admin1.call(path,{body:{action,id,revision,...extra},status});
+        const release = {confirmed:true,sections:[0],rights_note:'private authorization'};
+        const hidden = async () => {
+            assert.deepEqual(await alice.call('/papers?state=draft'),{items:[],total:0,pages:0,years:[]});
+            await bob.call(detail,{status:404});
+        };
+        await clientAgent().call('/papers',{status:401});
+        await clientAgent().call(detail,{status:401});
+        await alice.call('/papers?exam=invalid',{status:400});
+        await alice.call('/papers?page=-1',{status:400});
+        await hidden();
+        await update('publish',1,release,400);
+        await update('review',1);
+        await hidden();
+        await alice.call(path,{body:{action:'publish',id,revision:2,...release},status:401});
+        for (const extra of [{confirmed:false},{rights_note:' '},{sections:[]},{sections:[1,1]},{sections:[2]},{sections:['0']}]) {
+            await update('publish',2,{...release,...extra},400);
+        }
+        await update('publish',2,{...release,source:'ignore me',sheet:[{answer:'no'}]});
+        await update('publish',2,release,409);
+        for (const action of ['save','delete','archive','review','reopen','publish']) await update(action,3,release,400);
+        const catalog = await alice.call('/papers?year=2024&exam=cet4&q=%5B1%5D');
+        assert.equal(catalog.total,1);
+        assert.deepEqual(catalog.years,[2024]);
+        assert.equal(catalog.items[0].published_count,1);
+        assert.doesNotMatch(JSON.stringify(catalog), /private|answer|Public text|passage|images|sheet|digest/i);
+        assert.equal((await bob.call('/papers?exam=cet6')).total,0);
+        assert.equal((await bob.call('/papers?year=2020')).total,0);
+        const sheet = await bob.call(detail+'?revision=3');
+        assert.equal(sheet.sections.length,1);
+        assert.equal(sheet.sections[0].passage,'Public text.');
+        assert.equal(sheet.sections[0].questions[0].options.B,'Two');
+        assert.deepEqual(sheet.images,[{number:21,data:image.data}]);
+        assert.doesNotMatch(JSON.stringify(sheet), /private|answer|explanation|filename|digest|source|Second\?/i);
+        assert.equal((await admin1.call(path+'?state=published')).items[0].sheet,undefined);
+        const attempts = detail + '/attempts';
+        const start = {revision:3, minutes:0, previous:0};
+        await sub.test('student can resume only their own draft and only on its published revision', async () => {
+            await clientAgent().call(attempts,{body:start,status:401});
+            await alice.call(attempts,{body:{...start,revision:2},status:404});
+            const [a,b] = await Promise.all([1,2].map(()=>alice.call(attempts,{body:start})));
+            assert.equal(a.id,b.id);
+            assert.equal(a.run,1);
+            assert.equal(a.deadline,null);
+            assert.doesNotMatch(JSON.stringify(a),/private|key|score|explanation/i);
+            const url = attempts+'/'+a.id;
+            const save = {action:'save', revision:3, version:0, section:0, responses:{21:'C'}};
+            await bob.call(url,{body:save,status:404});
+            for (const responses of [{21:'G'},{22:'A'},{21:['B']},null]) {
+                await alice.call(url,{body:{...save,responses},status:400});
+            }
+            const draft = await alice.call(url,{body:save});
+            assert.equal(draft.version,1);
+            await alice.call(url,{body:save,status:409});
+            const latest = (await alice.call(detail)).attempt;
+            assert.deepEqual(latest.responses,{21:'C'});
+            assert.equal(latest.id,a.id);
+            assert.doesNotMatch(JSON.stringify(latest),/private|key|score|explanation/i);
+            assert.equal((await alice.call('/papers')).items[0].progress,'active');
+            assert.equal((await bob.call(detail)).attempt,null);
+        });
+        await update('unpublish',3,{confirmed:true},400);
+        await update('unpublish',3,{confirmed:true,reason:'Correction'});
+        await hidden();
+        await alice.call(attempts,{body:start,status:404});
+        await update('publish',4,{...release,sections:[1,0]});
+        assert.equal((await alice.call(detail)).attempt,null);
+        await alice.call(detail+'?revision=3',{status:404});
+        assert.equal((await alice.call(detail+'?revision=5')).sections.length,2);
+        await sub.test('deadline survives reopening and late answers never replace the last saved draft', async timerTest => {
+            const now = Date.now();
+            timerTest.after(()=>t.mock.timers.setTime(now));
+            const timed = {...start,revision:5,minutes:1};
+            for (const minutes of [-1,241,'5',0.5]) {
+                await bob.call(attempts,{body:{...timed,minutes},status:400});
+            }
+            const training = await bob.call(attempts,{body:timed});
+            assert.equal(Date.parse(training.deadline)-Date.parse(training.started_at),60_000);
+            const url = attempts+'/'+training.id;
+            const body = {revision:5,action:'save',responses:{22:'C'},version:0,section:1};
+            await bob.call(url,{body});
+            t.mock.timers.tick(59_999);
+            const resumed = await bob.call(attempts,{body:{...timed,minutes:0}});
+            assert.equal(resumed.deadline,training.deadline);
+            assert.equal(resumed.section,1);
+            assert.equal(resumed.score,undefined);
+            t.mock.timers.tick(1);
+            const result = await bob.call(url,{body:{...body,action:'submit',responses:{21:'B'},version:1}});
+            assert.equal(result.reason,'timeout');
+            assert.equal(result.submitted_at,training.deadline);
+            assert.deepEqual(result.responses,{22:'C'});
+            assert.equal(result.score.correct,1);
+            assert.equal(result.score.blank,1);
+            const second = await bob.call(attempts,{body:{...timed,previous:1}});
+            t.mock.timers.tick(65_000);
+            assert.equal((await bob.call('/papers')).items[0].progress,'submitted');
+            const expired = (await bob.call(detail)).attempt;
+            assert.equal(expired.submitted_at,second.deadline);
+            assert.equal(expired.score.blank,2);
+            const tag = (await bob.call('/auth/session')).session_tag;
+            await bob.call('/account/history/clear',{body:{confirmed:true}, tag});
+            assert.equal((await bob.call(detail)).attempt,null);
+            await bob.call(url,{body,status:404});
+        });
+        await update('unpublish',5,{confirmed:true,reason:'Archive'});
+        await update('archive',6);
+        await update('publish',7,release,400);
+        await hidden();
+        await update('reopen',7);
+        const reopened=await admin1.call(path+'/'+id);
+        assert.equal(reopened.rights_note,undefined);
+        assert.equal(reopened.published_sections,undefined);
+        await update('delete',8,{confirmed:true});
+        const logs=await db.collection('admin_audit_logs').find({target:id}).toArray();
+        assert.equal(logs.filter(item=>item.action==='paper.publish').length,2);
+        assert.ok(logs.some(item=>item.action==='paper.unpublish' && item.details.reason==='Correction'));
+        assert.doesNotMatch(JSON.stringify(logs), /private|Public text|data:image/);
+    });
+
+    await t.test('English I grades only published objective items once and preserves free text', async () => {
+        const send = body => admin1.call('/admin/papers',{body});
+        const {id} = await send({action:'create',exam:'postgraduate1',year:2020,title:'Training',source:wholePaper()});
+        await send({id,action:'review',revision:1});
+        await send({id,action:'publish',revision:2,sections:[0,1,5,6,7,8],confirmed:true,rights_note:'original'});
+        const detail = '/papers/'+id;
+        const path = detail+'/attempts';
+        const start = {minutes:0,revision:3,previous:0};
+        const first = await alice.call(path,{body:start});
+        assert.doesNotMatch(JSON.stringify(first),/译文|keys|score/);
+        const url = path+'/'+first.id;
+        const responses = {1:'A',2:'A',21:'D',43:'G',46:'我的翻译',51:'My draft'};
+        const body = {action:'submit',responses,version:0,revision:3,section:4,score:{correct:30}};
+        await alice.call(url,{body:{...body,responses:{46:'x'.repeat(5001)}},status:400});
+        await alice.call(url,{body:{...body,responses:{26:'B'}},status:400});
+        const [result, retry] = await Promise.all([1,2].map(()=>alice.call(url,{body})));
+        assert.deepEqual(result.score,retry.score);
+        assert.equal(result.score.correct,3);
+        assert.equal(result.score.wrong,1);
+        assert.equal(result.score.blank,26);
+        assert.equal(result.score.total,30);
+        assert.equal(result.score.keys[2],'B');
+        assert.equal(result.score.keys[46],undefined);
+        assert.equal(result.score.keys[26],undefined);
+        assert.equal(result.responses[51],'My draft');
+        assert.equal(result.reason,'manual');
+        assert.deepEqual((await alice.call(url,{body:{...body,responses:{}}})).responses,responses);
+        assert.deepEqual((await alice.call(detail)).attempt.score,result.score);
+        assert.equal((await alice.call('/papers')).items[0].progress,'submitted');
+        assert.equal((await bob.call(detail)).attempt,null);
+        const again = await alice.call(path,{body:{...start,previous:1}});
+        assert.equal(again.run,2);
+        assert.deepEqual(again.responses,{});
+        assert.equal(again.score,undefined);
+        assert.equal((await alice.call('/papers')).items[0].progress,'active');
+        await send({id,action:'unpublish',revision:3,confirmed:true,reason:'test'});
+        await alice.call(url,{body,status:404});
+        await send({id,action:'reopen',revision:4});
+        await send({id,action:'delete',revision:5,confirmed:true});
     });
 
     await t.test('paper originals are private, validated, versioned and removed with the draft', async () => {

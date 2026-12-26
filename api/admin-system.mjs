@@ -10,6 +10,7 @@ const trackedCollections = [
     'generations',
     'practice_sessions',
     'exam_papers',
+    'paper_attempts',
     'reading_articles',
     'reading_sources',
     'study_snapshots',

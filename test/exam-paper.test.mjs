@@ -1,6 +1,7 @@
+import {wholePaper} from './fixtures/whole-paper.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {parsePaper, splitExamDocument} from '../shared/exam-paper.mjs';
+import {parsePaper, splitExamDocument, studentSections} from '../shared/exam-paper.mjs';
 
 const paper = `Text 1
 A library opens on Sunday.
@@ -39,6 +40,14 @@ test('paper flags missing, conflicting and orphaned keys without shifting subseq
     assert.match(parsePaper(paper, 'ABCD').issues.join(' '), /格式/);
 });
 
+test('inline keys and explanations accidentally pasted into a passage or option block review', () => {
+    for (const key of ['答案：B', '【解析】理由', 'Answer: [B]', '参考译文：译文']) {
+        const parsed = parsePaper(paper+'\n'+key, '21C 22B');
+        assert.match(parsed.issues.join(' '), /第 22 题.*包含答案/);
+    }
+    assert.match(parsePaper('正确答案：C\n'+paper,'21C 22B').issues.join(' '), /原文中疑似包含答案/);
+});
+
 test('incomplete or duplicated questions cannot be approved', () => {
     assert.ok(parsePaper('reading only', '').issues.length);
     for (const broken of [paper.replace('22．', '21．'), paper.replace('D. All day', ''),
@@ -47,28 +56,6 @@ test('incomplete or duplicated questions cannot be approved', () => {
     }
     assert.equal(parsePaper(paper, '').answered, 0);
 });
-
-function wholePaper() {
-    const list = (start, length, format) => Array.from({length}, (_, i) => format(start + i)).join('\n');
-    const cells = list(1, 20, n => '<tr><td>' + n + '.</td><td>[A] a</td><td>[B] b</td><td>[C] c</td><td>[D] d</td></tr>');
-    return [
-        '# 2020年全国硕士研究生招生考试', '英语（一）', '1. Cover note',
-        '## Section I Use of English', '## Directions:', 'Choose.',
-        list(1, 20, n => 'Word $ \\underline{' + n + '} $'), '<table>' + cells + '</table>',
-        '## Section II Reading Comprehension', '## Part A', '## Directions:', 'Choose.',
-        list(1, 4, i => '## Text ' + i + '\nA short passage.\n---\n<!-- page 5 -->\n' +
-            list(16 + i * 5, 5, n => n + '. Question?\n[A] a [B] b [C] c [D] d')),
-        '## Part B', 'For questions 41-45, fill the numbered boxes. Paragraph E has been correctly placed.',
-        '排序框：41 → E → 42 → 43 → 44 → 45', ...[...'ABCDEFG'].map(letter => '[' + letter + '] Paragraph.'),
-        '## Part C', list(46, 5, n => '(' + n + ') <u>Translate this.</u>'),
-        '## Part A', '## 51. Directions:', 'Write a notice.',
-        '## Part B', '## 52. Directions:', 'Describe the drawing.\n1) Describe.\n2) Comment.', '图示：A bird.',
-        '# 2020 年全国硕士研究生入学统一考试', '', '英语（一）试题答案', '## Section I Use of English',
-        '1-20 ABCDABCDABCDABCDABCD', '## Section II Reading Comprehension', '## Part A',
-        '21-40 DCBA DCBA DCBA DCBA DCBA', '## Part B', '41-45 AFGBC', '## Part C',
-        list(46, 5, n => n + '. 译文' + n + '。')
-    ].join('\r\n');
-}
 
 test('Markdown imports a whole English I paper with a separate answer page and no writing keys', () => {
     const raw = wholePaper();
@@ -88,6 +75,16 @@ test('Markdown imports a whole English I paper with a separate answer page and n
     assert.equal(parsed.sections[5].questions[2].answer, 'G');
     assert.equal(parsed.sections[6].questions[0].answer, '译文46。');
     assert.match(parsed.sections.at(-1).passage, /2\) Comment/);
+});
+
+test('student sheet keeps original order and question numbers without keys or translations', () => {
+    const {sections} = parsePaper(wholePaper());
+    const selected = studentSections(sections, [8,6,1]);
+    assert.deepEqual(selected.map(s=>s.kind), ['reading','translation','writing']);
+    assert.deepEqual(selected.map(s=>s.questions[0].number), [21,46,52]);
+    assert.equal(selected[0].questions[0].options.D, 'd');
+    assert.doesNotMatch(JSON.stringify(selected), /译文|answer|explanation|sourceLine|试题答案/);
+    assert.equal(sections[6].questions[0].answer, '译文46。');
 });
 
 test('missing visuals and ambiguous OCR do not silently pass review', () => {
