@@ -1,9 +1,10 @@
 import {useState} from 'react';
 import type {PaperImage, StudentSection, PaperSolution} from '../../shared/exam-paper.mjs';
+import {PostgraduateSheet} from './PostgraduateSheet';
 import {WordBank, LongMatch} from './CetSheet';
 import './exam-papers.css';
 
-export type Sheet = {sections: StudentSection[]; images: Pick<PaperImage, 'number' | 'data'>[]};
+export type Sheet = {exam?:string; minutes?:number; sections: StudentSection[]; images: Pick<PaperImage, 'number' | 'data'>[]};
 export type Draft = {responses: Record<number,string>; section:number};
 export type Score = {keys: Record<number,string>; correct:number; wrong:number; blank:number; total:number};
 export type Work = Draft & {
@@ -41,7 +42,8 @@ function Context({section,number,letter,locate,keys}: {
         const index = section.passage.indexOf(token);
         const answer = section.choices?.[letter] ?? section.questions.find(q=>q.number===number)?.options[letter];
         if (index<0 || !answer) return null;
-        const fill = (part:string)=>part.replace(/【(\d+)】/g,(token,n)=>section.choices?.[keys[n]] ?? token);
+        const fill = (part:string)=>part.replace(/【(\d+)】/g,(token,n)=>section.choices?.[keys[n]] ??
+            section.questions.find(q=>q.number===Number(n))?.options[keys[n]] ?? token);
         const before = section.passage.slice(0,index).split(/(?<=[.!?])\s+|\n/).at(-1)!;
         const after = section.passage.slice(index+token.length).split(/(?<=[.!?])\s+|\n/,1)[0];
         return <div className="exam-evidence">
@@ -52,7 +54,7 @@ function Context({section,number,letter,locate,keys}: {
     if (section.kind==='matching' || section.kind==='longMatch') {
         const line = section.passage.split(/\n(?=\[[A-Z]\])/).find(s=>s.startsWith('['+letter+']'));
         if (line) return <div className="exam-evidence">
-            <button className="text-button" onClick={()=>locate(line)}>定位正确段落 {letter}</button>
+            <button className="text-button" onClick={()=>locate(line)}>{section.mode==='heading' || section.mode==='correspondence' ? '定位正确选项' : '定位正确段落'} {letter}</button>
             <blockquote lang="en">{line}</blockquote>
         </div>;
     }
@@ -97,6 +99,8 @@ function Question({question,section,work,locate}: {
         {key && <div className={'exam-feedback '+(value===key ? '' : 'miss')}>
             {value===key ? '答对了' : value ? (work.previousError ? '最近错选 ' : '答错了 · 你选了 ')+label(value) : '未作答'} · 正确答案 {label(key)}
         </div>}
+        {key && value && value!==key && matching && section.choices?.[value] &&
+            <details className="pg-chosen"><summary>回看错选项 {value}</summary><p lang="en">{section.choices[value]}</p></details>}
         {key && work.score && <Context keys={work.score.keys} section={section} number={number} letter={key} locate={locate}/>}
         {key && <Solution note={note} locate={locate}/>}
         {key && value && key!==value && work.nextError &&
@@ -104,7 +108,7 @@ function Question({question,section,work,locate}: {
     </>;
 }
 
-export function PaperSheet({sections, images, work}: Sheet & {work?:Work}) {
+export function PaperSheet({sections, images, work, exam}: Sheet & {work?:Work}) {
     const [preview, setPreview] = useState(0);
     const [quote, setQuote] = useState('');
     function locate(text:string) {
@@ -114,6 +118,8 @@ export function PaperSheet({sections, images, work}: Sheet & {work?:Work}) {
     const index = work?.section ?? preview;
     const section = sections[index] ?? sections[0];
     const start = quote ? section.passage.indexOf(quote) : -1;
+    const focused = section.kind==='cloze' || (section.kind==='matching' && section.choices) ||
+        (section.kind==='reading' && exam?.startsWith('postgraduate'));
     const pictures = new Map(images.map(image => [image.number, image.data]));
     function select(i:number) {
         setQuote('');
@@ -127,7 +133,14 @@ export function PaperSheet({sections, images, work}: Sheet & {work?:Work}) {
             </select> : <h3>{section.title}</h3>}
             <span>{sections.length > 1 ? `第 ${index+1} / ${sections.length} 部分` : `共 ${section.questions.length} 题`}</span>
         </div>
-        {work && !work.score && section.kind==='bank' ? <WordBank key={index} section={section} work={work} pictures={pictures}/> :
+        {section.order && work?.score && <div className="pg-order" aria-label="段落顺序核对">
+            <strong>{section.questions.length===5?'正确顺序':'本题位置'}</strong>
+            {section.order.map(pos=>typeof pos==='string' ? <span key={pos}>{pos} <small>固定</small></span> :
+                <span key={pos}>{work.score?.keys[pos] || '–'} <small>{pos}</small></span>)}
+        </div>}
+        {work && !work.score && focused ? <PostgraduateSheet key={index} section={section} work={work} pictures={pictures}
+            options={q=><Question locate={locate} question={q} section={section} work={work}/>}/> :
+        work && !work.score && section.kind==='bank' ? <WordBank key={index} section={section} work={work} pictures={pictures}/> :
         work && !work.score && section.kind==='longMatch' ? <LongMatch key={index} section={section} work={work} pictures={pictures}/> :
         <div className="exam-columns">
             <article lang="en" key={index}>{start<0 ? section.passage : <>
@@ -140,7 +153,7 @@ export function PaperSheet({sections, images, work}: Sheet & {work?:Work}) {
                 {section.questions.map(q=>pictures.has(q.number) && <img key={q.number} alt={'第 '+q.number+' 题配图'} src={pictures.get(q.number)}/>)}
             </div> : <div>{!work && section.kind==='longMatch' && <p>匹配下列陈述与原文段落。同一段可多次使用。</p>}
             {section.questions.map(q => <section className="exam-question" id={'exam-q-'+q.number} key={q.number}>
-                <h4>{section.kind==='bank' ? <b>第 {q.number} 空</b> : <><b>{q.number}.</b> {q.stem}</>}</h4>
+                <h4>{section.kind==='bank' || section.kind==='cloze' || (section.kind==='matching' && section.mode!=='correspondence') ? <b>第 {q.number} 空</b> : <><b>{q.number}.</b> {q.stem}</>}</h4>
                 {pictures.has(q.number) && <img alt={'第 ' + q.number + ' 题配图'} src={pictures.get(q.number)}/>}
                 {work ? <Question locate={locate} question={q} section={section} work={work}/> :
                     Object.entries(q.options).map(([letter, option]) =>

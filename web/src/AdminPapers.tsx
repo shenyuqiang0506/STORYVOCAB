@@ -1,4 +1,5 @@
 import {useDeferredValue, useEffect, useMemo, useRef, useState} from 'react';
+import {postgraduateTypes, postgraduateExams} from './postgraduate';
 import {Icon} from './Icons';
 import {examNames, paperStates, parsePaper, studentSections, paperSolutions, splitExamDocument, type ParsedPaper, type PaperImage} from '../../shared/exam-paper.mjs';
 import {api, formatTime, message} from './api';
@@ -437,6 +438,10 @@ function PaperEditor({initial, close, refresh}: {
                               onChange={e => update({source: e.target.value})}/>
                     <p className="paper-help">支持 Markdown、文字版 PDF 和
                         TXT。考研英语一整卷可连同答案一起导入，配图请单独添加。</p>
+                    {fields.exam.startsWith('postgraduate') && <p className="paper-help">
+                        专项首行写「完形填空」「新题型 · 小标题匹配」等题型名，阅读以 Text 1 开始。
+                        完形标【1】至【20】，下方逐行列题号和四个选项。新题型标 (41) 至 (45)，文末列 [A] 至 [G]。
+                        段落排序另列「排序框：D 41 42 A 43 44 45」，字母代表固定段落。</p>}
                     {(fields.exam==='cet4' || fields.exam==='cet6') && <p className="paper-help">
                         选词填空用 Section A 起行，原文标 10 空（如【26】），文末列 [A] 至 [O] 共 15 词。
                         长篇匹配用 Section B 起行，段落从 [A] 连续编号，文末列 10 条带题号的陈述。段落可重复匹配。</p>}
@@ -541,6 +546,11 @@ export function AdminPapers() {
             if (id==='cet') {
                 const sample = await api<Pick<Fields,'source'|'answers'>>('/admin/cet-example');
                 setEditor({...blank,...sample,exam:'cet4',title:'四级阅读专项（原创示例）'});
+            } else if (id.startsWith('postgraduate')) {
+                const [exam,type] = id.split('/');
+                const sample = await api<Pick<Fields,'source'|'answers'|'title'|'exam'>>(
+                    '/admin/postgraduate-example?'+new URLSearchParams({exam,type}));
+                setEditor({...blank,...sample,edition:'原创专项 · '+postgraduateTypes[type as keyof typeof postgraduateTypes]});
             } else setEditor(await api<Paper>(endpoint + '/' + id));
         } catch (err) {
             setError(message(err));
@@ -560,6 +570,13 @@ export function AdminPapers() {
             <div className="paper-line paper-top">
                 <h2>试卷库</h2>
                 <span>仅已发布的题面可在学生端查看</span>
+                <select aria-label="考研专项录入示例" value="" disabled={opening} onChange={e=>void open(e.target.value)}>
+                    <option value="" disabled>考研专项示例</option>
+                    {Object.entries(postgraduateExams).map(([exam,types])=>
+                        <optgroup key={exam} label={examNames[exam as keyof typeof examNames]}>
+                            {types.map(type=><option key={type} value={exam+'/'+type}>{postgraduateTypes[type]}</option>)}
+                        </optgroup>)}
+                </select>
                 <button disabled={opening} onClick={()=>void open('cet')}>四六级录入示例</button>
                 <button disabled={opening} onClick={() => setEditor(example)}>查看录入示例</button>
             </div>
@@ -606,7 +623,7 @@ export function AdminPapers() {
                 <Icon name="paper" size={24}/>
                 <h2>{filtered ? '没有匹配的试卷' : '还没有试卷'}</h2>
                 {filtered ? <button onClick={() => change({q: '', exam: '', year: '', state: ''})}>清空筛选</button> :
-                    <><p>导入四六级阅读专项、考研英语一整卷或单篇阅读。支持 Markdown、文字版 PDF、TXT 和直接粘贴。</p>
+                    <><p>导入四六级或考研阅读专项、考研英语一整卷或单篇阅读。支持 Markdown、文字版 PDF、TXT 和直接粘贴。</p>
                         <button className="admin-primary-btn" onClick={() => setEditor(blank)}>导入第一份试卷</button>
                     </>}
             </div>)}

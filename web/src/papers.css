@@ -9,6 +9,8 @@
     margin-left: auto;
 }
 
+.paper-top select {width:auto; max-width:100%}
+
 .paper-top, .paper-filters {
     padding: 1.15rem var(--pad);
 }

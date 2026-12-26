@@ -14,8 +14,8 @@ function duration(seconds:number) {
 
 function Start({path,revision,attempt,onAttempt,sheet}: Pick<Training,'sheet'|'path'|'revision'|'attempt'|'onAttempt'>) {
     const cet = sheet.sections.every(s=>s.kind==='bank' || s.kind==='longMatch');
-    const suggested = cet ? sheet.sections.reduce((n,s)=>n+(s.kind==='bank'?10:15),0) : 30;
-    const [timed,setTimed] = useState(attempt ? !!attempt.deadline : cet);
+    const suggested = sheet.minutes ?? (cet ? sheet.sections.reduce((n,s)=>n+(s.kind==='bank'?10:15),0) : 30);
+    const [timed,setTimed] = useState(attempt ? !!attempt.deadline : cet || !!sheet.minutes);
     const [minutes,setMinutes] = useState(attempt?.deadline ?
         String((Date.parse(attempt.deadline)-Date.parse(attempt.started_at))/60000) : String(Math.min(240,suggested)));
     const [busy,setBusy] = useState(false);
@@ -120,7 +120,7 @@ function PaperTraining({owner,path,revision,sheet,attempt,onAttempt,drill,paperI
             answer:(number,value)=>{
                 const next = {...responses};
                 const section = sheet.sections[draft.section];
-                if (value && section.kind==='bank') {
+                if (value && (section.kind==='bank' || (section.kind==='matching' && section.choices))) {
                     const other = section.questions.find(q=>responses[q.number]===value);
                     if (other) {
                         if (responses[number]) next[other.number]=responses[number];

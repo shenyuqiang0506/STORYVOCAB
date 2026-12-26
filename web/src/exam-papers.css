@@ -202,3 +202,43 @@
     .cet-training .desk-head h2 {font-size:1.06rem}
     .cet-training .exam-modes button {min-height:32px; padding:.2rem .5rem}
 }
+
+.pg-sets a,.pg-sets a > div,.pg-sets b,.pg-tools {display:flex; align-items:center; gap:.65rem}
+.pg-sets a {padding:1rem .15rem; border-top:1px solid var(--line); color:var(--ink); gap:1.2rem}
+.pg-sets a > div {flex:0 0 14rem; align-items:flex-start; gap:.24rem; flex-direction:column}
+.pg-sets a > span {font-size:.98rem}
+.pg-sets b {color:var(--green); margin-left:auto; flex:none; font-size:.9rem; font-weight:550}
+.pg-sets small,.pg-training > small {font-size:.85rem; color:var(--muted)}
+.pg-training > small {display:block; border-top:1px solid var(--line); padding-top:.8rem}
+.pg-sets a:hover strong {color:var(--green)}
+.pg-active .pg-given {display:inline-block; font:600 .82rem/1.6 system-ui; color:var(--muted); margin-right:.45rem}
+.pg-active .pg-options {overflow:auto; max-height:min(53dvh,34rem); padding-right:.25rem}
+.pg-options button > span:first-child {min-width:1.9rem; text-align:center}
+.pg-options button > span small {display:block; font:.74rem system-ui; margin-top:.3rem}
+.pg-active .exam-options button [lang] {font:1.07rem/1.48 Georgia,serif}
+.pg-active .pg-options button:disabled {color:var(--muted); background:#f4f3ec}
+.pg-tools {justify-content:space-between; margin:.4rem 0; font-size:.87rem}
+.pg-tools button {min-height:32px}
+@media(max-width:48rem) {
+    .pg-training .desk-head h2 {font-size:1.06rem}
+    .pg-training .exam-modes button {min-height:32px; padding:.2rem .5rem}
+    .pg-sets a {display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.35rem; padding:.85rem 0}
+    .pg-sets a > div {gap:.17rem}
+    .pg-sets a > span {grid-column:1/-1; grid-row:2; color:var(--muted); font-size:.9rem}
+    .pg-sets b {grid-row:1; grid-column:2; gap:.22rem}
+    .pg-active .pg-options {max-height:32dvh; gap:.35rem}
+    .pg-active .exam-options button {padding:.38rem .55rem; align-items:baseline}
+    .pg-active .exam-options button [lang] {font-size:1rem}
+}
+
+.pg-order {display:flex; align-items:center; gap:.45rem; flex-wrap:wrap; margin-bottom:1.1rem; font-size:.9rem; color:var(--green)}
+.pg-order span {min-width:2.25rem; padding:.22rem .4rem; text-align:center; background:var(--tint); border-radius:.4rem; font-weight:650}
+.pg-order small {display:block; color:var(--muted); font-size:.76rem; font-weight:500}
+.pg-chosen {margin:.5rem 0}
+.pg-chosen summary {font:.9rem/1.6 system-ui; color:var(--muted); cursor:pointer}
+.pg-chosen p {display:block}
+@media(max-width:36rem) {
+    .pg-order strong {flex-basis:100%}
+    .pg-order {gap:.25rem}
+    .pg-order span {flex:1; min-width:2rem; padding-inline:.12rem}
+}

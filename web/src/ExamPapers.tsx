@@ -2,6 +2,7 @@ import {useEffect, useState, type ReactNode} from 'react';
 import {examNames} from '../../shared/exam-paper.mjs';
 import {ReadingCredit} from './ReadingCredit';
 import type {Attribution} from './api';
+import {postgraduateTypes} from './postgraduate';
 import {Icon} from './Icons';
 import {navigate, useLocation} from './router';
 import {useResource} from './useResource';
@@ -11,7 +12,7 @@ import type {Sheet} from './ExamSheet';
 import type {Attempt} from './usePaperAttempt';
 
 type Item = {
-    _id: string; revision: number; exam: keyof typeof examNames|'personal'; year: number; kind?:'bank'|'longMatch'; attribution?:Attribution;
+    _id: string; revision: number; exam: keyof typeof examNames|'personal'; year: number; kind?:'bank'|'longMatch'|'cloze'|'matching'|'reading'; attribution?:Attribution;
     title: string; edition: string; published_count: number; progress:'active'|'submitted'|'drilling'|null;
 };
 type Listing = {items: (Item & {exam:keyof typeof examNames})[]; pages: number; total: number; years: number[]};
@@ -37,15 +38,51 @@ function PaperDetail({path, back, version, owner, drill}: {drill:boolean; owner:
     </section>;
 }
 
+function trainingAction(item:Item) {
+    return item.progress==='active'?'继续作答':item.progress==='drilling'?'继续复练':item.progress==='submitted'?'查看成绩':'开始练习';
+}
+
+function PostgraduateTraining({version,params}:{version:number; params:URLSearchParams}) {
+    type SetItem = Item & {type:keyof typeof postgraduateTypes; minutes:number};
+    const {value,status} = useResource<{items:SetItem[]}>('/postgraduate',String(version));
+    const exam = (params.get('pg') ?? params.get('exam'))==='postgraduate2'?'postgraduate2':'postgraduate1';
+    function switchExam(key:string) {
+        const next = new URLSearchParams(params);
+        next.set('pg',key);
+        navigate('/exams?'+next,{replace:true,scroll:false});
+    }
+    const items = value?.items.filter(p=>p.exam===exam) ?? [];
+    return <section className="desk-panel pg-training">
+        <div className="desk-head">
+            <h2><Icon name="paper" size={21}/>考研英语专项</h2>
+            <div className="exam-modes">
+                <button aria-pressed={exam==='postgraduate1'} onClick={()=>switchExam('postgraduate1')}>英语一</button>
+                <button aria-pressed={exam==='postgraduate2'} onClick={()=>switchExam('postgraduate2')}>英语二</button>
+            </div>
+        </div>
+        {status || <div className="pg-sets">{items.map(item=>{
+            const link = new URLSearchParams(params);
+            link.set('pg',exam);
+            link.set('paper',item._id);
+            link.set('v',String(item.revision));
+            if (item.progress==='drilling') link.set('drill','1');
+            return <a key={item._id} data-type={item.type} href={'/exams?'+link}>
+                <div><strong>{item.kind==='matching' && '新题型 · '}{postgraduateTypes[item.type]}</strong>
+                    <small>{item.kind==='reading' && '4 篇 · '}{item.published_count} 题 · {item.minutes} 分钟</small></div>
+                <span>{item.title}</span>
+                <b>{trainingAction(item)} <Icon name="arrow" size={16}/></b>
+            </a>;
+        })}</div>}
+        <small>原创练习 · 开始前可调整时长或切换自由练习</small>
+    </section>;
+}
+
 function CetTraining({version,initial}:{version:number; initial:string}) {
     const {value,status} = useResource<{items:Item[]}>('/cet',String(version));
     const [exam,setExam] = useState(initial==='cet6'?'cet6':'cet4');
     const personal = value?.items.filter(item=>item.exam==='personal') ?? [];
     function link(item:Item) {
         return '/exams?paper='+item._id+'&v='+item.revision+'&cet='+exam+(item.progress==='drilling'?'&drill=1':'');
-    }
-    function action(item:Item) {
-        return item.progress==='active'?'继续作答':item.progress==='drilling'?'继续复练':item.progress==='submitted'?'查看成绩':'开始练习';
     }
     return <section className="desk-panel cet-training">
         <div className="desk-head">
@@ -60,12 +97,12 @@ function CetTraining({version,initial}:{version:number; initial:string}) {
                 <small>{exam==='cet4'?'CET-4':'CET-6'}　原创训练 · 10 题 · {item.kind==='bank'?10:15} 分钟</small>
                 <strong>{item.kind==='bank'?'选词填空 · 15 选 10':'长篇阅读匹配'}</strong>
                 <span>{item.title}</span>
-                <b>{action(item)} <Icon name="arrow" size={16}/></b>
+                <b>{trainingAction(item)} <Icon name="arrow" size={16}/></b>
             </a>)}</div>}
         {!!personal.length && <details className="cet-personal">
             <summary>最近的个人短文练习（{personal.length}）</summary>
             {personal.map(item=><a className="exam-row" key={item._id} href={link(item)}>
-                <span>15 选 10</span><strong>{item.title}</strong><span>{action(item)} <Icon name="arrow" size={16}/></span>
+                <span>15 选 10</span><strong>{item.title}</strong><span>{trainingAction(item)} <Icon name="arrow" size={16}/></span>
             </a>)}
         </details>}
     </section>;
@@ -138,7 +175,7 @@ export function ExamPapers({children,owner}: {children:ReactNode; owner:string})
     },[]);
     const query = new URLSearchParams(search);
     const params = new URLSearchParams();
-    for (const field of ['exam','year','q','page','cet']) {
+    for (const field of ['exam','year','q','page','cet','pg']) {
         const value = query.get(field);
         if (value) params.set(field,value);
     }
@@ -158,6 +195,7 @@ export function ExamPapers({children,owner}: {children:ReactNode; owner:string})
         return <PaperDetail owner={owner} key={path} drill={drill} version={version} path={path} back={'/exams'+(params.size?'?'+params:'')}/>;
     }
     if (book) return <PaperMistakes params={params} version={version}/>;
-    return <><CetTraining version={version} initial={params.get('cet') ?? params.get('exam') ?? ''}/>
+    return <><PostgraduateTraining version={version} params={params}/>
+        <CetTraining version={version} initial={params.get('cet') ?? params.get('exam') ?? ''}/>
         <Library params={params} key={search+':'+version}/>{children}</>;
 }

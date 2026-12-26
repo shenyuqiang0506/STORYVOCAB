@@ -1,21 +1,5 @@
 import {useLayoutEffect, useRef, useState} from 'react';
-import type {StudentSection} from '../../shared/exam-paper.mjs';
-import type {Work} from './ExamSheet';
-
-type Props = {section:StudentSection; work:Work; pictures:Map<number,string>};
-function initialQuestion(section:StudentSection,work:Work) {
-    return (section.questions.find(q=>!work.responses[q.number]) ?? section.questions[0]).number;
-}
-
-// Keep the choice panel still while following an answer inside the reading pane.
-function reveal(pane:HTMLElement|null, id:string) {
-    const node = document.getElementById(id);
-    if (!node || !pane) return;
-    const top = node.getBoundingClientRect().top-pane.getBoundingClientRect().top;
-    if (top<0 || top+node.offsetHeight>pane.clientHeight) {
-        pane.scrollTop += top-Math.max(0,(pane.clientHeight-node.offsetHeight)/2);
-    }
-}
+import {initialQuestion, reveal, type SheetProps as Props} from './sheetNavigation';
 
 export function WordBank({section,work,pictures}:Props) {
     const {questions,choices,passage} = section;
