@@ -9,8 +9,8 @@ export const paperStates = {draft: '草稿', reviewed: '已校对', published: '
 
 // Keep the administrator's student preview and the published question sheet identical.
 export function studentSections(sections, indices) {
-    return sections.filter((_, i) => indices.includes(i)).map(({title, kind, passage, questions, choices}) => ({
-        title, kind: kind ?? 'reading', passage, ...(choices && {choices}),
+    return sections.filter((_, i) => indices.includes(i)).map(({title, kind, passage, questions, choices, mode, order}) => ({
+        title, kind: kind ?? 'reading', passage, ...(choices && {choices}), ...(mode && {mode}), ...(order && {order}),
         questions: questions.map(({number, stem, options}) => ({number, stem, options}))
     }));
 }
@@ -116,7 +116,7 @@ export function parsePaper(source, answers = '', imageNumbers = []) {
         if (!group.passage) issues.push(group.title + ' 缺少原文。');
         if (hasAnswerMarker(group.passage)) issues.push(group.title + ' 原文中疑似包含答案，请移至参考答案栏。');
         if (count && !group.questions.length) issues.push(group.title + ' 下未识别到题目。');
-        const used = new Set(group.given);
+        const used = new Set(group.order?.filter(v=>typeof v==='string'));
         for (const item of group.questions) {
             const {number} = item;
             const label = '第 ' + number + ' 题';
@@ -144,10 +144,7 @@ export function parsePaper(source, answers = '', imageNumbers = []) {
             if (group.choices) {
                 if (!group.choices[key.answer]) issues.push(label + ' 的答案没有对应选项。');
                 if (group.kind==='bank' && used.has(key.answer)) issues.push(label+' 的备选词已经用过。');
-                used.add(key.answer);
-            } else if (group.kind === 'matching') {
-                if (!/^[A-G]$/.test(key.answer)) issues.push(label+' 的答案必须在 A–G 之间。');
-                if (used.has(key.answer)) issues.push(label + ' 与已给段落或其他题答案重复。');
+                if (group.kind==='matching' && used.has(key.answer)) issues.push(label + ' 与已给段落或其他题答案重复。');
                 used.add(key.answer);
             } else if (group.kind === 'translation') {
                 if (/^[A-Z]$/.test(key.answer)) issues.push(label + ' 请填写参考译文。');
