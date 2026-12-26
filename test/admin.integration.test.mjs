@@ -804,6 +804,91 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         await send({id,action:'delete',revision:7,confirmed:true});
     });
 
+    await t.test('postgraduate sets grade by paper version and isolate timed drafts, evidence and corrections',async child=>{
+        const now = Date.now();
+        child.after(()=>t.mock.timers.setTime(now));
+        const {items} = await alice.call('/postgraduate');
+        assert.equal(new Set(items.map(p=>p._id)).size,9);
+        assert.doesNotMatch(JSON.stringify(items),/"(?:sheet|keys|solutions|answers|source)":/);
+        const scenarios = [
+            ['postgraduate1','cloze',1,'B','A'],['postgraduate2','cloze',1,'D','A'],
+            ['postgraduate1','reading',40,'A','D'],['postgraduate2','reading',40,'D','C'],
+            ['postgraduate1','gap',41,'C','A'],['postgraduate1','order',41,'E','B'],
+            ['postgraduate1','heading',41,'D','C'],['postgraduate2','heading',41,'F','A'],
+            ['postgraduate2','correspondence',41,'E','D']
+        ];
+        for (const [exam,type,n,key,wrong] of scenarios) {
+            const item = items.find(p=>p.exam===exam && p.type===type);
+            assert.ok(item.minutes>0);
+            const path = '/papers/'+item._id, start = {revision:1,previous:0,minutes:1};
+            const detail = await alice.call(path);
+            assert.doesNotMatch(JSON.stringify(detail),/"(?:answers?|keys|solutions|explanation|evidence|source)":/);
+            const active = await alice.call(path+'/attempts',{body:start});
+            const url = path+'/attempts/'+active.id;
+            const data = {revision:1,action:'save',section:n===40?3:0,version:0};
+            await alice.call(url,{body:{...data,responses:{[n]:'Z'}},status:400});
+            if (n===41) await alice.call(url,{body:{...data,responses:{41:'C',42:'C'}},status:400});
+            if (type==='order') await alice.call(url,{body:{...data,responses:{41:'D'}},status:400});
+            await alice.call(url,{body:{...data,responses:{[n]:wrong}}});
+            assert.equal((await alice.call(path)).attempt.section,data.section);
+            assert.equal((await bob.call(path)).attempt,null);
+            t.mock.timers.tick(60001);
+            const result = await alice.call(url,{body:{...data,version:1,action:'submit',responses:{[n]:key}}});
+            assert.equal(result.reason,'timeout');
+            assert.equal(result.score.wrong,1);
+            assert.equal(result.score.total,n===41?5:20);
+            assert.equal(result.score.keys[n],key);
+            assert.ok(result.solutions[n].explanation);
+            if (n!==1) assert.ok(result.solutions[n].evidence);
+            const book = (await alice.call('/paper-mistakes')).items.find(p=>p._id===item._id);
+            assert.deepEqual(book.questions.map(q=>q.number),[n]);
+            const drill = await alice.call(path+'/drills',{body:{...start,minutes:0,numbers:[n]}});
+            assert.equal((await alice.call('/postgraduate')).items.find(p=>p._id===item._id).progress,'drilling');
+            const retry = await alice.call(path+'?drill=1');
+            assert.equal(retry.sections.length,1);
+            assert.equal(retry.sections[0].questions.length,1);
+            assert.doesNotMatch(JSON.stringify(retry),/"(?:answers?|keys|solutions|explanation|evidence)":/);
+            const graded = await alice.call(path+'/drills/'+drill.id,{body:{...data,section:0,action:'submit',responses:{[n]:key}}});
+            assert.equal(graded.score.correct,1);
+            assert.deepEqual(Object.keys(graded.solutions),[String(n)]);
+            assert.ok((await alice.call(path+'?mistake='+n)).mistake.resolved);
+            assert.equal((await alice.call(path)).attempt.score.wrong,1);
+        }
+    });
+
+    await t.test('an English II objective paper publishes selected modules and keeps example keys private',async ()=>{
+        const endpoint = '/admin/postgraduate-example?exam=postgraduate2&type=';
+        await alice.call(endpoint+'cloze',{status:401});
+        await admin1.call(endpoint+'order',{status:404});
+        const parts = await Promise.all(['cloze','reading','correspondence'].map(type=>admin1.call(endpoint+type)));
+        const source = ['英语（二）',parts[0].source,'Section II Reading Comprehension','Part A',parts[1].source,parts[2].source].join('\n');
+        const answers = parts.map(p=>p.answers).join('\n');
+        const send = body=>admin1.call('/admin/papers',{body});
+        const {id} = await send({action:'create',exam:'postgraduate2',title:'英二客观题',year:2026,source,answers});
+        await send({id,action:'review',revision:1});
+        await send({id,action:'publish',revision:2,sections:[0,3,5],rights_note:'original',confirmed:true,share_explanations:true});
+        const path = '/papers/'+id;
+        const detail = await alice.call(path);
+        assert.equal(detail.published_count,30);
+        assert.deepEqual(detail.sections.map(s=>s.questions[0].number),[1,31,41]);
+        assert.doesNotMatch(JSON.stringify(detail),/explanation|solutions|design company|online shop/);
+        const active = await alice.call(path+'/attempts',{body:{revision:3,previous:0,minutes:0}});
+        const url = path+'/attempts/'+active.id;
+        const submit = {action:'submit',section:2,revision:3,version:0};
+        await alice.call(url,{body:{...submit,responses:{21:'C'}},status:400});
+        await alice.call(url,{body:{...submit,responses:{41:'E',42:'E'}},status:400});
+        const result = await alice.call(url,{body:{...submit,responses:{1:'D',31:'A',41:'E',42:'B'}}});
+        assert.equal(result.score.total,30);
+        assert.equal(result.score.correct,3);
+        assert.equal(result.solutions[21],undefined);
+        assert.equal(result.solutions[42].evidence,'a separate space on the same device');
+        await send({id,action:'unpublish',revision:3,confirmed:true,reason:'retired'});
+        await alice.call(path,{status:404});
+        assert.ok(!(await alice.call('/paper-mistakes')).items.some(p=>p._id===id));
+        await send({id,action:'reopen',revision:4});
+        await send({id,action:'delete',revision:5,confirmed:true});
+    });
+
     await t.test('CET drills use the same private, timed submissions with section-specific validation', async timerTest=>{
         const now = Date.now();
         timerTest.after(()=>t.mock.timers.setTime(now));

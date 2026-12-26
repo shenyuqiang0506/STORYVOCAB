@@ -1,5 +1,6 @@
 import {mistakeBook, selectMistakes, reviewMistake, subset} from './paper-mistakes.mjs';
-import {answerNote, cetPaper} from './cet-training.mjs';
+import {answerNote} from './cet-training.mjs';
+import {trainingPaper} from './training-papers.mjs';
 import {parsePaper} from '../shared/exam-paper.mjs';
 import {ObjectId} from 'mongodb';
 import {keepHistoryWrite} from './account-data.mjs';
@@ -72,17 +73,20 @@ function validate(sheet, {responses, section}) {
     if (!Number.isInteger(section) || !sheet[section] || !responses || typeof responses !== 'object' ||
         Array.isArray(responses)) throw badInput('请检查当前篇章和作答内容。');
     const questions = new Map();
-    for (const {kind, choices, questions:items} of sheet) {
-        const used = new Set();
+    for (const {kind, choices, order, questions:items} of sheet) {
+        // A legacy matching sheet has no shared choices or fixed positions.
+        const used = choices && (kind==='bank' || kind==='matching') ?
+            new Set(order?.filter(v=>typeof v==='string')) : null;
         for (const {number, options} of items) questions.set(String(number), {kind, options:choices ?? options, used});
     }
     for (const [number, value] of Object.entries(responses)) {
         const item = questions.get(number);
         if (!item || typeof value !== 'string') throw badInput('题号或作答格式无效。');
         const valid = ['translation','writing'].includes(item.kind) ? value.length <= 5000 :
-            item.kind === 'matching' ? /^[A-G]$/.test(value) : Object.hasOwn(item.options, value);
-        if (item.kind==='bank') {
-            if (item.used.has(value)) throw badInput('选词填空每个词只能使用一次。');
+            item.kind==='matching' && !item.used ? /^[A-G]$/.test(value) : Object.hasOwn(item.options,value);
+        if (item.used) {
+            if (item.used.has(value)) throw badInput(item.kind==='bank' ?
+                '选词填空每个词只能使用一次。' : '请勿重复使用新题型选项或选择已给定的段落。');
             item.used.add(value);
         }
         if (!valid) throw badInput('请检查第 ' + number + ' 题的作答。');
@@ -122,7 +126,7 @@ export function paperAttempts(app, db, authorize, published) {
             ...published, _id:new ObjectId(id), revision
         }, {projection:{sheet:1,solutions:1,revision:1, ...(!req.params.attempt &&
             {source:1, answers:1, published_sections:1, 'images.number':1})}}) ??
-            await cetPaper(db,req.session,new ObjectId(id),revision));
+            await trainingPaper(db,req.session,new ObjectId(id),revision));
         if (!paper) throw new HttpError(404, 'paper_unavailable', '试卷已下架或版本已更新，请返回试卷库。');
         return paper;
     }

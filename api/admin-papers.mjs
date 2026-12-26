@@ -1,4 +1,4 @@
-import {cetPaper, paperInfo, registerCetTraining} from './cet-training.mjs';
+import {trainingPaper, paperInfo, registerTrainingPapers, registerPostgraduateExample} from './training-papers.mjs';
 import {cetSamples} from './cet-samples.mjs';
 import {paperAttempts} from './paper-attempts.mjs';
 import {ObjectId} from 'mongodb';
@@ -85,7 +85,7 @@ const studentFields = {exam:1, year:1, edition:1, title:1, revision:1, published
 export function registerStudentPapers(app, db, authorize) {
     const papers = db.collection('exam_papers');
     const training = paperAttempts(app, db, authorize, published);
-    registerCetTraining(app,db,authorize,training);
+    registerTrainingPapers(app,db,authorize,training);
     app.get('/api/papers', authorize, async (req,res) => {
         const {filter, page} = paperQuery(req.query);
         const visible = {...filter, ...published};
@@ -106,7 +106,7 @@ export function registerStudentPapers(app, db, authorize) {
             ...published, _id:new ObjectId(id),
             ...(revision !== undefined && {revision:Number(revision)})
         }, {projection:{...studentFields, sheet:1, solutions:1, 'images.number':1, 'images.data':1}}) ??
-            await cetPaper(db,req.session,new ObjectId(id),revision===undefined ? undefined : Number(revision)));
+            await trainingPaper(db,req.session,new ObjectId(id),revision===undefined ? undefined : Number(revision)));
         if (!paper) throw new HttpError(404, 'paper_unavailable', '试卷已下架或版本已更新，请返回试卷库。');
         const {images = [], attribution} = paper;
         const detail = await training.detail(req.session, paper, req.query);
@@ -119,6 +119,7 @@ export function registerAdminPapers(app, db, requireAdmin) {
     const papers = db.collection('exam_papers');
     const base = '/api/admin/papers';
 
+    registerPostgraduateExample(app,requireAdmin);
     app.get('/api/admin/cet-example',requireAdmin,(_req,res)=>{
         const examples = cetSamples.filter(sample=>sample.exam==='cet4');
         res.json({source:examples.map(s=>s.source).join('\n\n'), answers:examples.map(s=>s.answers).join('\n')});

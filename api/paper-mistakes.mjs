@@ -1,4 +1,5 @@
-import {answerNote, cetMistakes} from './cet-training.mjs';
+import {answerNote} from './cet-training.mjs';
+import {trainingMistakes} from './training-papers.mjs';
 import {badInput, HttpError} from './errors.mjs';
 
 export function subset(sheet, numbers) {
@@ -63,7 +64,7 @@ export async function mistakeBook(db, owner, published) {
     const ids = [...groups.values()].map(g=>g.paper_id);
     const [papers,extra] = await Promise.all([
         db.collection('exam_papers').find({...published,_id:{$in:ids}},{projection}).toArray(),
-        cetMistakes(db,owner,ids)
+        trainingMistakes(db,owner,ids)
     ]);
     for (const {sheet,...paper} of [...papers,...extra]) {
         const group = groups.get(paper._id+':'+paper.revision);

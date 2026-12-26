@@ -1,43 +1,20 @@
-import {ObjectId} from 'mongodb';
-import {cetSamples} from './cet-samples.mjs';
 import {bankQuestion} from '../shared/cet-paper.mjs';
-import {parsePaper, studentSections, paperSolutions} from '../shared/exam-paper.mjs';
 import {inferVocabularyForms, isTargetWord, normalizeWord, segmentText} from '../shared/cloze.mjs';
 import {findWord, pickDistractors} from './dictionary.mjs';
 import {badInput, HttpError} from './errors.mjs';
 import {ownStory} from './stories.mjs';
 import {keepHistoryWrite} from './account-data.mjs';
 
-// Published practice sets have stable identities. Bump revision when changing questions or keys.
-const originals = cetSamples.map(({source,answers,title,exam,kind})=>{
-    const {sections,issues} = parsePaper(source,answers);
-    if (issues.length) throw new Error(title+' '+issues.join(' '));
-    const suffix = exam.at(-1)+(kind==='bank'?'01':'02');
-    return {_id:new ObjectId('0000000000000000000ce'+suffix),revision:1,exam,year:2026,title,kind,
-        edition:'原创专项 · '+sections[0].title,published_count:10,sheet:studentSections(sections,[0]),
-        keys:Object.fromEntries(sections[0].questions.map(q=>[q.number,q.answer])),
-        solutions:paperSolutions(sections,[0],true,false)};
-});
-
 const owner = ({user_id,history_version})=>({user_id,history_version});
 const fields = {exam:1,year:1,title:1,edition:1,kind:1,revision:1,published_count:1};
 
-export function paperInfo({_id,exam,year,title,edition,kind,revision,published_count,published_at}) {
-    return {_id,exam,year,title,edition,kind,revision,published_count,published_at};
+export function personalPaper(db,session,_id,revision) {
+    return db.collection('cet_training').findOne({...owner(session),_id,...(revision!==undefined && {revision})});
 }
 
-export async function cetPaper(db,session,_id,revision) {
-    const filter = revision===undefined ? {} : {revision};
-    const original = originals.find(p=>p._id.equals(_id));
-    if (original) return revision===undefined || original.revision===revision ? original : null;
-    return db.collection('cet_training').findOne({_id,...owner(session),...filter});
-}
-
-export async function cetMistakes(db,session,ids) {
-    const papers = await db.collection('cet_training').find({...owner(session),_id:{$in:ids}},
+export function personalMistakes(db,session,ids) {
+    return db.collection('cet_training').find({...owner(session),_id:{$in:ids}},
         {projection:{...fields,'sheet.title':1,'sheet.kind':1,'sheet.questions':1}}).toArray();
-    return papers.concat(originals.filter(p=>ids.some(id=>p._id.equals(id)))
-        .map(p=>({...paperInfo(p),sheet:p.sheet})));
 }
 
 // For personal exercises, compare a wrong choice with the original form using the local dictionary.
@@ -98,11 +75,11 @@ function personalBank(story) {
         attribution:story.attribution,keys,solutions};
 }
 
-export function registerCetTraining(app,db,authorize,training) {
+export function registerCetTraining(app,db,authorize,training,originals) {
     const privateSets = db.collection('cet_training');
     app.get('/api/cet',authorize,async (req,res)=>{
         const recent = await privateSets.find(owner(req.session),{projection:fields}).sort({created_at:-1}).limit(10).toArray();
-        const items = [...originals.map(paperInfo),...recent];
+        const items = [...originals.map(item=>({...item})),...recent];
         await training.addProgress(req.session,items);
         res.json({items});
     });
