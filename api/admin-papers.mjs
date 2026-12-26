@@ -2,7 +2,7 @@ import {paperAttempts} from './paper-attempts.mjs';
 import {ObjectId} from 'mongodb';
 import express from 'express';
 import {paperImages} from './paper-images.mjs';
-import {examNames, hasAnswerMarker, paperStates, parsePaper, studentSections} from '../shared/exam-paper.mjs';
+import {examNames, hasAnswerMarker, paperStates, parsePaper, studentSections, paperSolutions} from '../shared/exam-paper.mjs';
 import {recordAdminAudit} from './admin-audit.mjs';
 import {badInput, HttpError, text} from './errors.mjs';
 import {hash} from './maimemo.mjs';
@@ -38,7 +38,7 @@ function draftFields(body, current) {
 }
 
 const conflict = () => new HttpError(409, 'paper_changed', '试卷已被修改或移除，请重新打开后再操作。');
-const summary = {source: 0, answers: 0, filename: 0, answer_filename: 0, digest: 0, images: 0, sheet: 0, rights_note: 0, withdrawal_reason: 0};
+const summary = {source: 0, answers: 0, filename: 0, answer_filename: 0, digest: 0, images: 0, sheet: 0, solutions: 0, rights_note: 0, withdrawal_reason: 0};
 const pageSize = 15;
 
 function paperQuery(query) {
@@ -71,6 +71,7 @@ function publication(current, body, now) {
     const sheet = studentSections(parsed.sections, indices);
     return {
         state: 'published', published_at: now, rights_note, sheet,
+        solutions:paperSolutions(parsed.sections,indices,body.share_explanations===true,body.share_translations===true),
         published_sections: [...indices].sort((a,b) => a-b),
         published_count: sheet.reduce((n,s) => n + s.questions.length, 0)
     };
@@ -101,12 +102,12 @@ export function registerStudentPapers(app, db, authorize) {
         const paper = ObjectId.isValid(id) && await papers.findOne({
             ...published, _id:new ObjectId(id),
             ...(revision !== undefined && {revision:Number(revision)})
-        }, {projection:{...studentFields, sheet:1, 'images.number':1, 'images.data':1}});
+        }, {projection:{...studentFields, sheet:1, solutions:1, 'images.number':1, 'images.data':1}});
         if (!paper) throw new HttpError(404, 'paper_unavailable', '试卷已下架或版本已更新，请返回试卷库。');
-        const {sheet, images = [], ...metadata} = paper;
-        const numbers = new Set(sheet.flatMap(section => section.questions.map(q => q.number)));
-        const attempt = await training.detail(req.session, paper);
-        res.json({...metadata, attempt, sections:sheet, images:images.filter(image => numbers.has(image.number))});
+        const {sheet, solutions, images = [], ...metadata} = paper;
+        const detail = await training.detail(req.session, paper, req.query);
+        const numbers = new Set(detail.sections.flatMap(section => section.questions.map(q => q.number)));
+        res.json({...metadata, ...detail, images:images.filter(image => numbers.has(image.number))});
     });
 }
 
@@ -132,7 +133,7 @@ export function registerAdminPapers(app, db, requireAdmin) {
 
     app.get(base + '/:id', requireAdmin, async (req, res) => {
         const paper = ObjectId.isValid(req.params.id) &&
-            await papers.findOne({_id: new ObjectId(req.params.id)}, {projection: {digest: 0, sheet: 0}});
+            await papers.findOne({_id: new ObjectId(req.params.id)}, {projection: {digest: 0, sheet: 0, solutions: 0}});
         if (!paper) throw new HttpError(404, 'paper_not_found', '找不到这份试卷。');
         res.json(paper);
     });
@@ -166,7 +167,8 @@ export function registerAdminPapers(app, db, requireAdmin) {
                         changes = {state: 'reviewed'};
                     } else if (action === 'publish' && ['reviewed','withdrawn'].includes(current.state)) {
                         changes = publication(current, body, now);
-                        audit = {sections:changes.published_sections, count:changes.published_count};
+                        audit = {sections:changes.published_sections, count:changes.published_count,
+                            share_explanations:body.share_explanations===true, share_translations:body.share_translations===true};
                     } else if (action === 'unpublish' && current.state === 'published') {
                         if (body.confirmed !== true) throw badInput('请确认下架这份试卷。');
                         const reason = text(body.reason, 240, '下架原因');
@@ -179,7 +181,7 @@ export function registerAdminPapers(app, db, requireAdmin) {
                     } else {
                         throw badInput('当前状态不支持此操作。');
                     }
-                    const unset = action === 'unpublish' ? {sheet:1}
+                    const unset = action === 'unpublish' ? {sheet:1, solutions:1}
                         : action === 'publish' ? {withdrawal_reason:1, withdrawn_at:1}
                         : action === 'reopen' ? {published_at:1, published_count:1, published_sections:1,
                             rights_note:1, withdrawal_reason:1, withdrawn_at:1} : null;

@@ -1,3 +1,4 @@
+import {mistakeBook, selectMistakes, reviewMistake, subset} from './paper-mistakes.mjs';
 import {parsePaper} from '../shared/exam-paper.mjs';
 import {ObjectId} from 'mongodb';
 import {keepHistoryWrite} from './account-data.mjs';
@@ -53,9 +54,11 @@ export async function finishTimedPapers(db) {
     for await (const current of due) await settle(attempts, current);
 }
 
-function view({_id, run, version, started_at, deadline, responses, section, submitted_at, reason, score}) {
+function view(paper, {_id, numbers, run, version, started_at, deadline, responses, section, submitted_at, reason, score}) {
+    const solutions = numbers ? Object.fromEntries(numbers.filter(n=>paper.solutions?.[n]).map(n=>[n,paper.solutions[n]]))
+        : paper.solutions ?? {};
     return {id:_id, run, version, started_at, deadline, responses, section, server_time:new Date(),
-        ...(submitted_at && {submitted_at, reason, score})};
+        ...(submitted_at && {submitted_at, reason, score, solutions})};
 }
 
 function validate(sheet, {responses, section}) {
@@ -77,85 +80,131 @@ function validate(sheet, {responses, section}) {
 
 export function paperAttempts(app, db, authorize, published) {
     const attempts = db.collection('paper_attempts');
-    const path = '/api/papers/:id/attempts';
+    const drills = db.collection('paper_drills');
+    async function expire(owner) {
+        for await (const row of attempts.find({...owner,submitted_at:null,deadline:{$lte:new Date()}})) {
+            await settle(attempts,row);
+        }
+    }
+    // An older result link must not act as an answer key during a new round.
+    async function requireFinished(owner) {
+        await expire(owner);
+        const filter = {...owner,submitted_at:null};
+        const projection = {_id:1};
+        if (await drills.findOne(filter,{projection}) || await attempts.findOne(filter,{projection})) {
+            throw new HttpError(409,'paper_active','本卷还有未完成的作答，请从试卷库继续并交卷后再查看。');
+        }
+    }
+    app.get('/api/paper-mistakes', authorize, async (req,res)=>{
+        const {user_id,history_version} = req.session;
+        const owner = {user_id,history_version};
+        await expire(owner);
+        res.json({items:await mistakeBook(db,owner,published)});
+    });
+
     async function load(req) {
         const {id} = req.params;
         const revision = req.body?.revision;
         if (!Number.isSafeInteger(revision)) throw badInput('试卷版本无效。');
         const paper = ObjectId.isValid(id) && await db.collection('exam_papers').findOne({
             ...published, _id:new ObjectId(id), revision
-        }, {projection:{sheet:1,revision:1, ...(!req.params.attempt &&
+        }, {projection:{sheet:1,solutions:1,revision:1, ...(!req.params.attempt &&
             {source:1, answers:1, published_sections:1, 'images.number':1})}});
         if (!paper) throw new HttpError(404, 'paper_unavailable', '试卷已下架或版本已更新，请返回试卷库。');
         return paper;
     }
 
-    const latest = owner => attempts.findOne(owner, {sort:{run:-1}});
+    function register(path,records,drill) {
+        const latest = owner => records.findOne(owner, {sort:{run:-1}});
 
-    app.post(path, authorize, async (req,res) => {
-        const paper = await load(req);
-        const owner = scope(req.session, paper);
-        const {minutes, previous} = req.body;
-        if (!Number.isInteger(minutes) || minutes < 0 || minutes > 240 || !Number.isSafeInteger(previous) || previous < 0) {
-            throw badInput('请选择不限时或 1 至 240 分钟。');
-        }
-        const current = await settle(attempts, await latest(owner));
-        if (current && (!current.submitted_at || current.run === previous + 1)) return res.json(view(current));
-        if ((current?.run ?? 0) !== previous) throw stale();
-        const started_at = new Date();
-        const attempt = {...owner, _id:new ObjectId(), run:previous+1, keys:objectiveKeys(paper), version:0, section:0, responses:{},
-            started_at, deadline:minutes ? new Date(+started_at + minutes*60_000) : null};
-        try {
-            await attempts.insertOne(attempt);
-        } catch (error) {
-            if (error.code !== 11000) throw error;
-            const existing = await latest(owner);
-            if (!existing) throw stale();
-            return res.json(view(existing));
-        }
-        await keepHistoryWrite(db, owner.user_id, owner.history_version, 'paper_attempts', attempt._id);
-        res.json(view(attempt));
-    });
-
-    app.post(path+'/:attempt', authorize, async (req,res) => {
-        const paper = await load(req);
-        const {attempt} = req.params;
-        if (!ObjectId.isValid(attempt)) throw missing();
-        const filter = {...scope(req.session, paper), _id:new ObjectId(attempt)};
-        const current = await settle(attempts, await attempts.findOne(filter));
-        if (!current) throw missing();
-        const {version, action} = req.body;
-        if (current.submitted_at || action === 'check') return res.json(view(current));
-        if (!['save','submit'].includes(action)) throw badInput('未知的作答操作。');
-        if (version !== current.version) throw stale();
-        const changes = validate(paper.sheet, req.body);
-        const submit = action === 'submit';
-        if (submit) Object.assign(changes, {
-            submitted_at:new Date(), reason:'manual', score:grade(current.keys, changes.responses)
+        app.post(path, authorize, async (req,res) => {
+            const paper = await load(req);
+            const owner = scope(req.session, paper);
+            const {minutes, previous} = req.body;
+            if (!Number.isInteger(minutes) || minutes < 0 || minutes > 240 || !Number.isSafeInteger(previous) || previous < 0) {
+                throw badInput('请选择不限时或 1 至 240 分钟。');
+            }
+            const current = await settle(records, await latest(owner));
+            if (current && !current.submitted_at) return res.json(view(paper, current));
+            if (current || drill) await requireFinished(owner);
+            if (current?.run === previous + 1) return res.json(view(paper, current));
+            if ((current?.run ?? 0) !== previous) throw stale();
+            if (drill && minutes!==0) throw badInput('错题复练不限时。');
+            const keys = drill ? await selectMistakes(db,owner,req.body.numbers) : objectiveKeys(paper);
+            const started_at = new Date();
+            const attempt = {...owner, _id:new ObjectId(), run:previous+1, keys, ...(drill && {numbers:req.body.numbers}), version:0, section:0, responses:{},
+                started_at, deadline:minutes ? new Date(+started_at + minutes*60_000) : null};
+            try {
+                await records.insertOne(attempt);
+            } catch (error) {
+                if (error.code !== 11000) throw error;
+                const existing = await latest(owner);
+                if (!existing) throw stale();
+                return res.json(view(paper, existing));
+            }
+            await keepHistoryWrite(db, owner.user_id, owner.history_version, records.collectionName, attempt._id);
+            res.json(view(paper, attempt));
         });
-        const saved = await attempts.findOneAndUpdate({...filter, version, submitted_at:null},
-            {$set:changes, $inc:{version:1}, ...(submit && {$unset:{keys:1}})}, {returnDocument:'after'});
-        if (saved) return res.json(view(saved));
-        const finished = await attempts.findOne({...filter, submitted_at:{$ne:null}});
-        if (!finished) throw stale();
-        res.json(view(finished));
-    });
+
+        app.post(path+'/:attempt', authorize, async (req,res) => {
+            const paper = await load(req);
+            const {attempt} = req.params;
+            if (!ObjectId.isValid(attempt)) throw missing();
+            const filter = {...scope(req.session, paper), _id:new ObjectId(attempt)};
+            const current = await settle(records, await records.findOne(filter));
+            if (!current) throw missing();
+            const {version, action} = req.body;
+            if (current.submitted_at) await requireFinished(scope(req.session,paper));
+            if (current.submitted_at || action === 'check') return res.json(view(paper, current));
+            if (!['save','submit'].includes(action)) throw badInput('未知的作答操作。');
+            if (version !== current.version) throw stale();
+            const changes = validate(drill ? subset(paper.sheet,current.numbers) : paper.sheet, req.body);
+            const submit = action === 'submit';
+            if (submit) Object.assign(changes, {
+                submitted_at:new Date(), reason:'manual', score:grade(current.keys, changes.responses)
+            });
+            const saved = await records.findOneAndUpdate({...filter, version, submitted_at:null},
+                {$set:changes, $inc:{version:1}, ...(submit && {$unset:{keys:1}})}, {returnDocument:'after'});
+            if (saved) return res.json(view(paper, saved));
+            const finished = await records.findOne({...filter, submitted_at:{$ne:null}});
+            if (!finished) throw stale();
+            res.json(view(paper, finished));
+        });
+    }
+    register('/api/papers/:id/attempts',attempts,false);
+    register('/api/papers/:id/drills',drills,true);
 
     return {
-        async detail(session, paper) {
-            const current = await settle(attempts, await latest(scope(session,paper)));
-            return current ? view(current) : null;
+        async detail(session, paper, query) {
+            const owner = scope(session,paper);
+            if (query.mistake!==undefined) {
+                await expire(owner);
+                const number = Number(query.mistake);
+                const mistake = await reviewMistake(db,owner,paper,number);
+                return {sections:subset(paper.sheet,[number]),mistake};
+            }
+            const drill = query.drill==='1';
+            const records = drill ? drills : attempts;
+            const current = await settle(records, await records.findOne(owner,{sort:{run:-1}}));
+            if (drill && !current) throw missing();
+            if (current?.submitted_at) await requireFinished(owner);
+            return {sections:drill ? subset(paper.sheet,current.numbers) : paper.sheet,
+                attempt:current ? view(paper,current) : null};
         },
         async addProgress(session, items) {
             if (!items.length) return;
+            const filter = {$or:items.map(paper=>scope(session,paper))};
             const rows = await attempts.aggregate([
-                {$match:{$or:items.map(paper=>scope(session,paper))}},
+                {$match:filter},
                 {$sort:{paper_id:1,revision:1,run:-1}},
                 {$group:{_id:'$paper_id', submitted:{$first:'$submitted_at'}, deadline:{$first:'$deadline'}}}
             ]).toArray();
             const progress = new Map(rows.map(({_id, submitted, deadline}) => [
                 String(_id), submitted || (deadline && deadline<=new Date()) ? 'submitted' : 'active'
             ]));
+            for await (const row of drills.find({...filter,submitted_at:null},{projection:{paper_id:1}})) {
+                progress.set(String(row.paper_id),'drilling');
+            }
             for (const item of items) item.progress = progress.get(String(item._id)) ?? null;
         }
     };

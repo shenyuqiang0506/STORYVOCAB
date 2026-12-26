@@ -45,7 +45,9 @@ function parseKeys(raw, issues, full) {
             } else [...letters].forEach((letter, i) => add(+group[1] + i, letter));
             continue;
         }
-        const [part, ...notes] = line.split('|');
+        // Normalize answer labels only. Evidence must retain the original punctuation.
+        const [label, ...notes] = original.split(/[|｜]/);
+        const part = label.normalize('NFKC');
         const key = /\b(\d{1,3})\s*[.:、-]?\s*(?:\[([A-G])\]|\(([A-G])\)|([A-G]))(?=$|[\s,，;；、])/gi;
         const pairs = [...part.matchAll(key)];
         if (!pairs.length || part.replace(key, '').replace(/[\s,，;；、]/g, '') || (notes.length && pairs.length !== 1)) {
@@ -158,4 +160,31 @@ export function parsePaper(source, answers = '', imageNumbers = []) {
         if (!numbers.has(number)) issues.push('第 ' + number + ' 题已不存在，请移除对应的原图或恢复题号。');
     }
     return {sections, count, answered, issues};
+}
+
+// Only a verbatim excerpt can be linked to the passage. Keep other notes as editorial prose.
+export function paperSolutions(sections, indices, explanations, translations) {
+    const solutions = {};
+    for (const i of indices) {
+        const {questions,kind,passage} = sections[i];
+        for (const q of questions) {
+            if (kind==='translation') {
+                if (translations && q.answer) solutions[q.number] = {translation:q.answer};
+                continue;
+            }
+            if (!explanations || !q.explanation) continue;
+            const notes = [];
+            const options = {};
+            let evidence;
+            for (const part of q.explanation.split('|').map(s=>s.trim()).filter(Boolean)) {
+                const option = /^(?:选项\s*)?([A-G])\s*[:：]\s*(.+)$/.exec(part);
+                const quote = /^(?:原文)?依据\s*[:：]\s*(.+)$/.exec(part)?.[1];
+                if (quote && passage.includes(quote) && !evidence) evidence = quote;
+                else if (option && (kind==='matching' || q.options[option[1]])) options[option[1]] = option[2];
+                else notes.push(part);
+            }
+            solutions[q.number] = {explanation:notes.join('\n'), options, ...(evidence && {evidence})};
+        }
+    }
+    return solutions;
 }

@@ -1,7 +1,7 @@
 import {wholePaper} from './fixtures/whole-paper.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {parsePaper, splitExamDocument, studentSections} from '../shared/exam-paper.mjs';
+import {parsePaper, splitExamDocument, studentSections, paperSolutions} from '../shared/exam-paper.mjs';
 
 const paper = `Text 1
 A library opens on Sunday.
@@ -110,4 +110,18 @@ test('range keys cannot shift later answers or use invalid choices', () => {
     for (const raw of ['21-22 C', '21-22 CDE', '21-22 CE', '21-22 CD\n22C']) {
         assert.ok(parsePaper(paper, raw).issues.length);
     }
+});
+
+test('publication separates translation rights, exact evidence and plain editorial notes', () => {
+    const parsed = parsePaper(paper.replace('opens on Sunday.', 'opens on Sunday，too.'),
+        '21C | 逐字，保留。 | 依据：opens on Sunday，too. | A：排除 | C: 符合\n22B | 依据: 不存在的句子');
+    assert.deepEqual(parsed.issues,[]);
+    assert.deepEqual(paperSolutions(parsed.sections,[0],false,true),{});
+    const notes = paperSolutions(parsed.sections,[0,1],true,false);
+    assert.deepEqual(notes[21],{explanation:'逐字，保留。',evidence:'opens on Sunday，too.',options:{A:'排除',C:'符合'}});
+    assert.equal(notes[22].evidence,undefined);
+    assert.match(notes[22].explanation,/不存在的句子/);
+    const full = parsePaper(wholePaper()).sections;
+    assert.deepEqual(paperSolutions(full,[6],true,false),{});
+    assert.equal(paperSolutions(full,[6],false,true)[46].translation,'译文46。');
 });

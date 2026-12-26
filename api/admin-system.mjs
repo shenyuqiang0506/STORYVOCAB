@@ -11,6 +11,7 @@ const trackedCollections = [
     'practice_sessions',
     'exam_papers',
     'paper_attempts',
+    'paper_drills',
     'reading_articles',
     'reading_sources',
     'study_snapshots',

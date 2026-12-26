@@ -635,6 +635,7 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
             assert.deepEqual(result.responses,{22:'C'});
             assert.equal(result.score.correct,1);
             assert.equal(result.score.blank,1);
+            assert.deepEqual(result.solutions,{});
             const second = await bob.call(attempts,{body:{...timed,previous:1}});
             t.mock.timers.tick(65_000);
             assert.equal((await bob.call('/papers')).items[0].progress,'submitted');
@@ -663,14 +664,16 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
 
     await t.test('English I grades only published objective items once and preserves free text', async () => {
         const send = body => admin1.call('/admin/papers',{body});
-        const {id} = await send({action:'create',exam:'postgraduate1',year:2020,title:'Training',source:wholePaper()});
+        const {id} = await send({action:'create',exam:'postgraduate1',year:2020,title:'Training',source:wholePaper()
+            .replace('21-40 DCBA DCBA DCBA DCBA DCBA','21D | 解析示例 | 依据: A short passage. | A: 干扰项 | D: 正确项\n22-25 CBAD\n26C | 隐藏的解析\n27-40 BA DCBA DCBA DCBA')});
         await send({id,action:'review',revision:1});
-        await send({id,action:'publish',revision:2,sections:[0,1,5,6,7,8],confirmed:true,rights_note:'original'});
+        await send({id,action:'publish',revision:2,sections:[0,1,5,6,7,8],confirmed:true,rights_note:'original',share_explanations:true,share_translations:true});
         const detail = '/papers/'+id;
         const path = detail+'/attempts';
         const start = {minutes:0,revision:3,previous:0};
         const first = await alice.call(path,{body:start});
         assert.doesNotMatch(JSON.stringify(first),/译文|keys|score/);
+        assert.doesNotMatch(JSON.stringify(await alice.call(detail)),/解析示例|译文46|solutions|干扰项/);
         const url = path+'/'+first.id;
         const responses = {1:'A',2:'A',21:'D',43:'G',46:'我的翻译',51:'My draft'};
         const body = {action:'submit',responses,version:0,revision:3,section:4,score:{correct:30}};
@@ -685,6 +688,13 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         assert.equal(result.score.keys[2],'B');
         assert.equal(result.score.keys[46],undefined);
         assert.equal(result.score.keys[26],undefined);
+        assert.equal(result.solutions[21].explanation,'解析示例');
+        assert.equal(result.solutions[21].evidence,'A short passage.');
+        assert.deepEqual(result.solutions[21].options,{A:'干扰项',D:'正确项'});
+        assert.equal(result.solutions[46].translation,'译文46。');
+        assert.equal(result.solutions[26],undefined);
+        assert.deepEqual((await alice.call(detail)).attempt.solutions,result.solutions);
+        assert.doesNotMatch(JSON.stringify(await bob.call(detail)),/解析示例|隐藏的解析|译文46|solutions/);
         assert.equal(result.responses[51],'My draft');
         assert.equal(result.reason,'manual');
         assert.deepEqual((await alice.call(url,{body:{...body,responses:{}}})).responses,responses);
@@ -700,6 +710,98 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         await alice.call(url,{body,status:404});
         await send({id,action:'reopen',revision:4});
         await send({id,action:'delete',revision:5,confirmed:true});
+    });
+
+    await t.test('personal mistakes track answered errors across submissions without changing paper scores', async () => {
+        const send = body => admin1.call('/admin/papers',{body});
+        const {id} = await send({action:'create',exam:'cet6',year:2025,title:'Practice',
+            source:'Text 1\nSome birds fly.\n21. Which?\n[A] Sun [B] Bird [C] Rain [D] Fish\n'+
+                '22. Why?\n[A] a [B] b [C] c [D] d\n23. Where?\n[A] a [B] b [C] c [D] d\n'+
+                'Text 2\nOther passage.\n24. When?\n[A] a [B] b [C] c [D] d',
+            answers:'21B | birds note | 依据: Some birds fly.\n22A | blank note\n23A | other note\n24D | final note'});
+        await send({id,action:'review',revision:1});
+        const release = {id,action:'publish',confirmed:true,sections:[0,1],rights_note:'original',share_explanations:true};
+        await send({...release,revision:2});
+        const detail = '/papers/'+id;
+        const book = '/paper-mistakes';
+        const drills = detail+'/drills';
+        const start = {revision:3,previous:0,minutes:0};
+        await clientAgent().call(book,{status:401});
+        const paper = await alice.call(detail+'/attempts',{body:start});
+        const submit = {action:'submit',revision:3,version:0,section:0,responses:{21:'D',23:'A',24:'A'}};
+        const first = await alice.call(detail+'/attempts/'+paper.id,{body:submit});
+        assert.equal(first.score.wrong,2);
+        const list = async () => (await alice.call(book)).items.find(p=>p._id===id);
+        const group = await list();
+        assert.deepEqual(group.questions.map(q=>q.number),[21,24]);
+        assert.equal(group.questions[0].wrong_count,1);
+        assert.doesNotMatch(JSON.stringify(group),/note|solution|answer|responses|keys/);
+        assert.ok(!(await bob.call(book)).items.some(p=>p._id===id));
+        await bob.call(detail+'?mistake=21',{status:404});
+        await alice.call(detail+'?mistake=22',{status:404});
+        const review = await alice.call(detail+'?mistake=21');
+        assert.equal(review.mistake.selected,'D');
+        assert.equal(review.mistake.key,'B');
+        assert.equal(review.mistake.solution.explanation,'birds note');
+        assert.doesNotMatch(JSON.stringify(review),/blank note|final note|other note/);
+        for (const numbers of [[22],[23],[21,21],['21'],[]]) {
+            await alice.call(drills,{body:{...start,numbers},status:400});
+        }
+        const one = {...start,numbers:[21]};
+        await bob.call(drills,{body:one,status:400});
+        const drill = await alice.call(drills,{body:one});
+        const drillPage = detail+'?revision=3&drill=1';
+        const sheet = await alice.call(drillPage);
+        assert.equal(sheet.sections.length,1);
+        assert.deepEqual(sheet.sections[0].questions.map(q=>q.number),[21]);
+        assert.doesNotMatch(JSON.stringify(sheet),/note|solution|keys|Other passage/);
+        assert.equal((await list()).active,true);
+        assert.equal((await alice.call('/papers')).items.find(p=>p._id===id).progress,'drilling');
+        await alice.call(detail,{status:409});
+        await alice.call(detail+'/attempts/'+paper.id,{body:{action:'check',revision:3},status:409});
+        await alice.call(detail+'/attempts',{body:{...start,previous:1},status:409});
+        await alice.call(detail+'?mistake=21',{status:409});
+        const url = drills+'/'+drill.id;
+        await bob.call(url,{body:submit,status:404});
+        await alice.call(url,{body:submit,status:400});
+        await alice.call(url,{body:{...submit,action:'save',responses:{21:'C'}}});
+        assert.deepEqual((await alice.call(drillPage)).attempt.responses,{21:'C'});
+        const wrong = {...submit,version:1,responses:{21:'C'}};
+        const result = await alice.call(url,{body:wrong});
+        await alice.call(url,{body:wrong});
+        assert.equal(result.score.wrong,1);
+        assert.deepEqual(Object.keys(result.solutions),['21']);
+        assert.equal((await list()).questions[0].wrong_count,2);
+        const retry = await alice.call(drills,{body:{...start,previous:1,numbers:[21,24]}});
+        const final = await alice.call(drills+'/'+retry.id,{body:{...submit,responses:{21:'B'}}});
+        assert.equal(final.score.correct,1);
+        assert.equal(final.score.blank,1);
+        assert.deepEqual((await list()).questions.map(q=>q.resolved),[true,false]);
+        assert.deepEqual((await alice.call(detail)).attempt.score,first.score);
+        assert.equal((await alice.call(detail+'?mistake=21')).mistake.selected,'C');
+        const next = await alice.call(detail+'/attempts',{body:{...start,previous:1}});
+        await alice.call(drillPage,{status:409});
+        await alice.call(drills,{body:{...start,previous:2,numbers:[21]},status:409});
+        await alice.call(detail+'/attempts/'+next.id,{body:{...submit,responses:{21:'D',24:'D'}}});
+        assert.deepEqual((await list()).questions.map(q=>[q.wrong_count,q.resolved]),[[3,false],[1,true]]);
+        await send({id,action:'unpublish',revision:3,confirmed:true,reason:'withdraw'});
+        assert.equal(await list(),undefined);
+        await alice.call(drillPage,{status:404});
+        await send({...release,revision:4});
+        assert.equal(await list(),undefined);
+        await alice.call(detail+'?mistake=21',{status:404});
+        const fresh = await bob.call(detail+'/attempts',{body:{...start,revision:5}});
+        const graded = await bob.call(detail+'/attempts/'+fresh.id,{body:{...submit,revision:5}});
+        assert.equal(graded.solutions[21].explanation,'birds note');
+        const pending = await bob.call(drills,{body:{...one,revision:5}});
+        const tag = (await bob.call('/auth/session')).session_tag;
+        await bob.call('/account/history/clear',{body:{confirmed:true},tag});
+        assert.deepEqual((await bob.call(book)).items,[]);
+        await bob.call(drills+'/'+pending.id,{body:{action:'check',revision:5},status:404});
+        await bob.call(detail+'?drill=1&revision=5',{status:404});
+        await send({id,action:'unpublish',revision:5,confirmed:true,reason:'done'});
+        await send({id,action:'reopen',revision:6});
+        await send({id,action:'delete',revision:7,confirmed:true});
     });
 
     await t.test('paper originals are private, validated, versioned and removed with the draft', async () => {

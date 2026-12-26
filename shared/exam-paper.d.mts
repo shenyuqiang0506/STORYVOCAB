@@ -30,3 +30,5 @@ export function parsePaper(source: string, answers?: string, imageNumbers?: numb
 export function splitExamDocument(input: string): {
     source: string; answers: string; year?: string; exam?: keyof typeof examNames;
 };
+export type PaperSolution = {explanation?:string; evidence?:string; options?:Record<string,string>; translation?:string};
+export function paperSolutions(sections:ParsedPaper['sections'], indices:number[], explanations:boolean, translations:boolean): Record<number,PaperSolution>;
