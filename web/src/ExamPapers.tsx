@@ -1,5 +1,7 @@
 import {useEffect, useState, type ReactNode} from 'react';
 import {examNames} from '../../shared/exam-paper.mjs';
+import {ReadingCredit} from './ReadingCredit';
+import type {Attribution} from './api';
 import {Icon} from './Icons';
 import {navigate, useLocation} from './router';
 import {useResource} from './useResource';
@@ -9,10 +11,10 @@ import type {Sheet} from './ExamSheet';
 import type {Attempt} from './usePaperAttempt';
 
 type Item = {
-    _id: string; revision: number; exam: keyof typeof examNames; year: number;
+    _id: string; revision: number; exam: keyof typeof examNames|'personal'; year: number; kind?:'bank'|'longMatch'; attribution?:Attribution;
     title: string; edition: string; published_count: number; progress:'active'|'submitted'|'drilling'|null;
 };
-type Listing = {items: Item[]; pages: number; total: number; years: number[]};
+type Listing = {items: (Item & {exam:keyof typeof examNames})[]; pages: number; total: number; years: number[]};
 function PaperDetail({path, back, version, owner, drill}: {drill:boolean; owner:string; path:string; back:string; version:number}) {
     const {value,status} = useResource<Item & Sheet & {mistake?:Mistake;attempt:Attempt|null}>(path, String(version));
     const [local,setLocal] = useState<{base:typeof value; result:Attempt}>();
@@ -23,7 +25,8 @@ function PaperDetail({path, back, version, owner, drill}: {drill:boolean; owner:
             <span>{value?.mistake ? '错题解析' : drill ? '错题复练' : attempt ? attempt.score ? '作答结果' : '第 '+attempt.run+' 次作答' : '试卷预览'}</span></div>
         {status || (value && <>
             <h2>{value.title}</h2>
-            <p className="muted small">{examNames[value.exam]} · {value.year} 年{value.edition && ' · ' + value.edition} · {value.sections.reduce((sum,s)=>sum+s.questions.length,0)} 题</p>
+            <p className="muted small">{value.exam==='personal'?'个人短文':examNames[value.exam]} · {value.year} 年{value.edition && ' · ' + value.edition} · {value.sections.reduce((sum,s)=>sum+s.questions.length,0)} 题</p>
+            {value.attribution && <div className="reading-credit small"><ReadingCredit source={value.attribution}/></div>}
             {value.mistake ? <MistakeReview sheet={value} mistake={value.mistake}/> :
             <StudentPaper owner={owner} key={value.revision} paperId={value._id} drill={drill} revision={value.revision}
                 sheet={value} attempt={attempt} onAttempt={result=>{
@@ -31,6 +34,40 @@ function PaperDetail({path, back, version, owner, drill}: {drill:boolean; owner:
                     document.querySelector('.exam-detail')?.scrollIntoView({block:'start'});
                 }}/> }
         </>)}
+    </section>;
+}
+
+function CetTraining({version,initial}:{version:number; initial:string}) {
+    const {value,status} = useResource<{items:Item[]}>('/cet',String(version));
+    const [exam,setExam] = useState(initial==='cet6'?'cet6':'cet4');
+    const personal = value?.items.filter(item=>item.exam==='personal') ?? [];
+    function link(item:Item) {
+        return '/exams?paper='+item._id+'&v='+item.revision+'&cet='+exam+(item.progress==='drilling'?'&drill=1':'');
+    }
+    function action(item:Item) {
+        return item.progress==='active'?'继续作答':item.progress==='drilling'?'继续复练':item.progress==='submitted'?'查看成绩':'开始练习';
+    }
+    return <section className="desk-panel cet-training">
+        <div className="desk-head">
+            <h2><Icon name="paper" size={21}/>四六级阅读专项</h2>
+            <div className="exam-modes">
+                <button aria-pressed={exam==='cet4'} onClick={()=>setExam('cet4')}>四级</button>
+                <button aria-pressed={exam==='cet6'} onClick={()=>setExam('cet6')}>六级</button>
+            </div>
+        </div>
+        {status || <div className="cet-sets">{value?.items.filter(item=>item.exam===exam).map(item=>
+            <a key={item._id} href={link(item)}>
+                <small>{exam==='cet4'?'CET-4':'CET-6'}　原创训练 · 10 题 · {item.kind==='bank'?10:15} 分钟</small>
+                <strong>{item.kind==='bank'?'选词填空 · 15 选 10':'长篇阅读匹配'}</strong>
+                <span>{item.title}</span>
+                <b>{action(item)} <Icon name="arrow" size={16}/></b>
+            </a>)}</div>}
+        {!!personal.length && <details className="cet-personal">
+            <summary>最近的个人短文练习（{personal.length}）</summary>
+            {personal.map(item=><a className="exam-row" key={item._id} href={link(item)}>
+                <span>15 选 10</span><strong>{item.title}</strong><span>{action(item)} <Icon name="arrow" size={16}/></span>
+            </a>)}
+        </details>}
     </section>;
 }
 
@@ -101,7 +138,7 @@ export function ExamPapers({children,owner}: {children:ReactNode; owner:string})
     },[]);
     const query = new URLSearchParams(search);
     const params = new URLSearchParams();
-    for (const field of ['exam','year','q','page']) {
+    for (const field of ['exam','year','q','page','cet']) {
         const value = query.get(field);
         if (value) params.set(field,value);
     }
@@ -121,5 +158,6 @@ export function ExamPapers({children,owner}: {children:ReactNode; owner:string})
         return <PaperDetail owner={owner} key={path} drill={drill} version={version} path={path} back={'/exams'+(params.size?'?'+params:'')}/>;
     }
     if (book) return <PaperMistakes params={params} version={version}/>;
-    return <><Library params={params} key={search+':'+version}/>{children}</>;
+    return <><CetTraining version={version} initial={params.get('cet') ?? params.get('exam') ?? ''}/>
+        <Library params={params} key={search+':'+version}/>{children}</>;
 }

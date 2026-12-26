@@ -26,7 +26,6 @@
 .exam-question {font-size:1rem}
 .exam-question + .exam-question {margin-top:1rem; padding-top:1rem; border-top:1px solid var(--line)}
 .exam-question h4 {font-size:1.06rem; margin:0 0 .55rem}
-.exam-question img {display:block; max-width:100%; height:auto; margin:.75rem auto}
 .exam-question p {display:grid; grid-template-columns:auto minmax(0,1fr); gap:.8rem; padding:.18rem 0}
 .exam-question b, .exam-question p span {font-weight:650; color:var(--green)}
 @media(max-width:48rem) {
@@ -131,3 +130,75 @@
     .exam-review-actions .button {padding-inline:.55rem; font-size:.89rem}
 }
 .exam-question > .exam-evidence, .exam-question .exam-next {font:.92rem/1.6 system-ui; margin-top:.6rem}
+
+.cet-sets {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem}
+.cet-sets a {
+    display:grid; gap:.32rem; border:1px solid #cfddcb; border-radius:.85rem; padding:1.1rem 1.25rem;
+    background:linear-gradient(110deg,#f5f8f0,#e6f0e4); color:var(--ink)
+}
+.cet-sets a:nth-child(2) {background:linear-gradient(110deg,#fbf8ef,#f6eedb); border-color:#e6ddc7}
+.cet-sets small,.cet-controls,.cet-panel > small,.cet-words small {font:.86rem/1.5 system-ui; color:var(--muted)}
+.cet-sets strong {font-size:1.18rem; margin-top:.28rem}
+.cet-sets a > span {font-size:.92rem}
+.cet-sets b {display:flex; gap:.35rem; align-items:center; font-size:.9rem; color:var(--green); margin-top:.55rem}
+.cet-personal {margin-top:1rem; color:var(--green); font-size:.94rem}
+.cet-personal summary {cursor:pointer}
+.cet-personal .exam-row {display:flex; flex-wrap:wrap; padding:.75rem 0}
+.cet-personal summary + .exam-row {margin-top:.8rem}
+.cet-controls {display:flex; align-items:center; justify-content:space-between; gap:.55rem}
+.cet-controls strong {color:var(--green); font-size:1rem}
+.cet-controls .text-button {min-height:2.25rem}
+.cet-words,.cet-numbers {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.5rem; margin:.65rem 0}
+.cet-words > *, .cet-numbers button {
+    background:var(--paper); border:1px solid var(--line); border-radius:.6rem; color:var(--ink);
+    text-align:left; display:grid; padding:.35rem .65rem .45rem; min-width:0; overflow-wrap:anywhere
+}
+.cet-words small {display:flex; align-items:center; justify-content:space-between; font-size:.76rem; font-weight:650}
+.cet-words small span {font-size:.71rem; font-weight:500}
+.cet-words [lang=en] {font:1.07rem/1.28 Georgia,serif}
+.cet-words button[data-used=true] {background:#f2f3eb; color:var(--muted)}
+.cet-words button[aria-pressed=true], .cet-numbers button[aria-pressed=true] {
+    background:var(--tint); color:var(--green); border-color:var(--green); box-shadow:inset 0 0 0 1px var(--green)
+}
+.cet-active article button {
+    font:inherit; line-height:1.45; color:var(--green); background:var(--tint); border-radius:.4rem;
+    min-width:2.35rem; min-height:2.1rem; border:1px solid #aec2a8; margin:0 .18rem .22rem 0; padding:.06rem .36rem
+}
+.cet-active article .cet-blank {min-width:3rem; max-width:100%; overflow-wrap:anywhere; border-bottom:2px solid var(--green)}
+.cet-blank b {font:600 .86rem system-ui}
+.cet-active article button[aria-pressed=true] {background:var(--green); color:white}
+.cet-active article p {margin:.15rem 0 1rem; padding:.4rem .5rem; border-radius:.5rem}
+.cet-active article p.selected {background:var(--tint)}
+.cet-active article h4 {margin:0 0 .7rem}
+.cet-statement {font:1.17rem/1.65 Georgia,serif; margin:.9rem 0}
+.cet-numbers {grid-template-columns:repeat(5,minmax(0,1fr)); margin-top:1rem}
+.cet-numbers button {font-size:.9rem; display:block; padding:.25rem; min-height:40px; text-align:center}
+.cet-numbers b {color:var(--green)}
+.exam-options.cet-letters {grid-template-columns:repeat(6,minmax(0,1fr))}
+.exam-options.cet-letters[data-columns="7"] {grid-template-columns:repeat(7,minmax(0,1fr))}
+.exam-columns img {display:block; max-width:100%; height:auto; margin:.75rem auto}
+@media(hover:hover) {
+    .cet-words button:enabled:hover, .cet-active article button:hover, .cet-sets a:hover, .cet-numbers button:hover {border-color:var(--green)}
+}
+@media(min-width:48.01rem) {
+    .cet-active {grid-template-columns:minmax(0,1.18fr) minmax(21rem,1fr)}
+    .cet-panel {position:sticky; top:5.5rem; align-self:start}
+}
+@media(max-width:48rem) {
+    .cet-active {gap:.6rem}
+    .cet-active article {height:clamp(10rem,33dvh,24rem); overflow:auto; padding-right:.25rem; font-size:1.04rem}
+    .cet-active article p {margin:0 0 .5rem; padding:.2rem}
+    .cet-words,.cet-numbers {gap:.35rem; margin:.3rem 0 .45rem}
+    .cet-words > * {padding:.2rem .35rem .32rem; min-height:46px; align-content:center}
+    .cet-words [lang=en] {font-size:1rem}
+    .cet-panel > small {display:block; font-size:.81rem}
+    .cet-statement {font-size:1.06rem; margin:.45rem 0}
+    .cet-numbers {margin-top:.65rem}
+}
+@media(max-width:37rem) {
+    .cet-sets {grid-template-columns:minmax(0,1fr); gap:.65rem}
+    .cet-sets a {padding:.85rem 1rem; gap:.18rem}
+    .cet-sets b {margin-top:.2rem}
+    .cet-training .desk-head h2 {font-size:1.06rem}
+    .cet-training .exam-modes button {min-height:32px; padding:.2rem .5rem}
+}

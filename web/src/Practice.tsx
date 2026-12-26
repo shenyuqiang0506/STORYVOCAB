@@ -18,7 +18,8 @@ import {
     type StoryRecord
 } from './api';
 import {ChunkBoundary, lazyWithRetry} from './lazy';
-import {useLocation} from './router';
+import {navigate, useLocation} from './router';
+import {ReadingCredit} from './ReadingCredit';
 import {sessionOwner} from './storage';
 import {handleJobStory} from './useGenerationJob';
 
@@ -171,6 +172,8 @@ export function Practice({id, session}: { id: string; session: Session }) {
         }
         return {...stored,reading_marks};
     },[stored]);
+    const [openingBank,setOpeningBank] = useState(false);
+    const [bankError,setBankError] = useState('');
     const [past, setPast] = useState<Result[]>([]);
     const [mode, setMode] = useState<Mode>('reading');
     const draftKey = `storyvocab:practice:${sessionOwner(session)}:${id}`;
@@ -373,6 +376,19 @@ export function Practice({id, session}: { id: string; session: Session }) {
         });
     }
 
+    async function openBank() {
+        setOpeningBank(true);
+        setBankError('');
+        try {
+            const item = await api<{_id:string;revision:number;progress:string}>('/generations/'+id+'/cet',{body:{}});
+            navigate('/exams?paper='+item._id+'&v='+item.revision+(item.progress==='drilling'?'&drill=1':''));
+        } catch (err) {
+            setBankError(message(err));
+        } finally {
+            setOpeningBank(false);
+        }
+    }
+
     if (!record) return <p className={error ? 'error' : 'empty'}
                            role={error ? 'alert' : 'status'}>{error || '正在加载短文…'}</p>;
     const {story} = record;
@@ -480,18 +496,15 @@ export function Practice({id, session}: { id: string; session: Session }) {
                     </div>
                     <div className="switches" role="group" aria-label="阅读模式">{modes.filter(([key]) => key !== 'quiz' || story.questions?.length).map(([key, label]) =>
                         <button type="button" key={key} aria-pressed={mode === key}
-                                onClick={() => setMode(key)}>{label}</button>)}</div>
+                                onClick={() => setMode(key)}>{label}</button>)}
+                        {story.vocabulary.length>=10 && <button type="button" disabled={openingBank || busy}
+                            onClick={()=>void openBank()}>{openingBank?'准备中…':'15 选 10'}</button>}
+                    </div>
                 </header>
+                {bankError && <p className="error" role="alert">{bankError}</p>}
                 {journal && <ReaderBar reader={reader} record={record} hidden={hideHighlights} toggle={()=>setHideHighlights(v=>!v)}/>}
                 {story.attribution && !exam && <div className="reading-credit small">
-                    <details>
-                        <summary>{story.attribution.publication} · {story.attribution.date} · 来源与许可</summary>
-                        <p lang="en"><cite>{story.attribution.original_title}</cite></p>
-                        <p>{story.attribution.authors.join(', ')}</p>
-                        <p>{story.attribution.copyright}{story.attribution.changes && ' · ' + story.attribution.changes}</p>
-                        {story.attribution.url && <p>出处　{story.attribution.url}</p>}
-                        <p>许可　{story.attribution.license === 'https://creativecommons.org/licenses/by/4.0/' && 'CC BY 4.0 · '}{story.attribution.license}</p>
-                    </details>
+                    <ReadingCredit source={story.attribution}/>
                     {mode === 'reading' && <p>{story.guide}</p>}
                 </div>}
                 {quiz ? <ReadingQuiz key={id + String(retry)} retry={retry} onRetry={setRetry} record={record} draftKey={draftKey + ':comprehension'}

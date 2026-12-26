@@ -10,7 +10,7 @@ type Miss = {
     number:number; stem:string; section:string; wrong_at:string; wrong_count:number; resolved:boolean;
 };
 type Group = {
-    _id:string; revision:number; title:string; exam:keyof typeof examNames; year:number; edition:string;
+    _id:string; revision:number; title:string; exam:keyof typeof examNames|'personal'; year:number; edition:string;
     active:boolean; run:number; training:boolean; questions:Miss[];
 };
 export type Mistake = Pick<Miss,'number'|'wrong_count'|'resolved'> & {selected:string; key:string; solution?:PaperSolution};
@@ -50,7 +50,7 @@ function MistakeGroup({group,questions,search}: {group:Group;questions:Miss[];se
     }
     return <section className="desk-panel mistake-group">
         <h3>{group.title}</h3>
-        <small>{examNames[group.exam]} · {group.year} 年 {group.edition} · {questions.length} 道错题</small>
+        <small>{group.exam==='personal'?'个人短文':examNames[group.exam]} · {group.year} 年 {group.edition} · {questions.length} 道错题</small>
         <div className="mistake-actions">
             {active ? <a href={base+'&drill=1'} className="button primary">继续复练</a> :
                 training ? <a href={base} className="button primary">继续整卷作答</a> : <>
@@ -115,6 +115,7 @@ export function PaperMistakes({params,version}: {params:URLSearchParams;version:
                 {paper!=='all' ? <a href="/exams?mistakes=all">查看全部试卷的错题</a> :
                     <select aria-label="筛选错题考试" value={exam} onChange={e=>change('exam',e.target.value)}>
                         <option value="">全部考试</option>
+                        <option value="personal">个人短文</option>
                         {Object.entries(examNames).map(([k,v])=><option key={k} value={k}>{v}</option>)}
                     </select>}
             </div>

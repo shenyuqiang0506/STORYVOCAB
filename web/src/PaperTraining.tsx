@@ -12,10 +12,12 @@ function duration(seconds:number) {
     return parts.map(n=>String(n).padStart(2,'0')).join(':');
 }
 
-function Start({path,revision,attempt,onAttempt}: Pick<Training,'path'|'revision'|'attempt'|'onAttempt'>) {
-    const [timed,setTimed] = useState(!!attempt?.deadline);
+function Start({path,revision,attempt,onAttempt,sheet}: Pick<Training,'sheet'|'path'|'revision'|'attempt'|'onAttempt'>) {
+    const cet = sheet.sections.every(s=>s.kind==='bank' || s.kind==='longMatch');
+    const suggested = cet ? sheet.sections.reduce((n,s)=>n+(s.kind==='bank'?10:15),0) : 30;
+    const [timed,setTimed] = useState(attempt ? !!attempt.deadline : cet);
     const [minutes,setMinutes] = useState(attempt?.deadline ?
-        String((Date.parse(attempt.deadline)-Date.parse(attempt.started_at))/60000) : '30');
+        String((Date.parse(attempt.deadline)-Date.parse(attempt.started_at))/60000) : String(Math.min(240,suggested)));
     const [busy,setBusy] = useState(false);
     const [error,setError] = useState('');
     async function start() {
@@ -59,7 +61,10 @@ function PaperTraining({owner,path,revision,sheet,attempt,onAttempt,drill,paperI
         if (card.current) card.current.open = false;
         requestAnimationFrame(()=>{
             const target = number ? document.getElementById('exam-q-'+number) : root.current?.querySelector('.exam-sheet');
-            target?.scrollIntoView({block:'start'});
+            if (target instanceof HTMLButtonElement) {
+                target.focus({preventScroll:true});
+                root.current?.querySelector('.exam-sheet')?.scrollIntoView({block:'start'});
+            } else target?.scrollIntoView({block:'start'});
         });
     }
     function confirm() {
@@ -82,7 +87,7 @@ function PaperTraining({owner,path,revision,sheet,attempt,onAttempt,drill,paperI
                 <a className="button primary" href={'/exams?mistakes='+paperId}>{wrong.length ? '本卷错题复练' : '本卷错题本'}</a>
                 {drill && <a href={'/exams?paper='+paperId+'&v='+revision}>查看原卷成绩</a>}
             </div>
-            {!drill && <Start {...{path,revision,attempt,onAttempt}}/>}
+            {!drill && <Start {...{path,revision,attempt,onAttempt,sheet}}/>}
         </> : <div className="exam-bar">
             <div><strong className={seconds<=60 ? 'urgent' : ''}>{attempt.deadline ?
                 '剩余 '+duration(seconds) : drill ? '错题复练' : '自由练习'}</strong>
@@ -114,9 +119,17 @@ function PaperTraining({owner,path,revision,sheet,attempt,onAttempt,drill,paperI
             },
             answer:(number,value)=>{
                 const next = {...responses};
+                const section = sheet.sections[draft.section];
+                if (value && section.kind==='bank') {
+                    const other = section.questions.find(q=>responses[q.number]===value);
+                    if (other) {
+                        if (responses[number]) next[other.number]=responses[number];
+                        else delete next[other.number];
+                    }
+                }
                 if (value) next[number]=value;
                 else delete next[number];
-                const kind = sheet.sections[draft.section].kind;
+                const {kind} = section;
                 change({...draft,responses:next},kind!=='translation' && kind!=='writing');
             }}}/>
     </div>;
@@ -125,7 +138,7 @@ function PaperTraining({owner,path,revision,sheet,attempt,onAttempt,drill,paperI
 export function StudentPaper({owner,revision,sheet,attempt,onAttempt,paperId,drill}:Omit<Training,'path'>) {
     const path = '/papers/'+paperId+(drill ? '/drills' : '/attempts');
     if (!attempt) return <>
-        <Start {...{path,revision,attempt,onAttempt}}/>
+        <Start {...{path,revision,attempt,onAttempt,sheet}}/>
         <PaperSheet {...sheet}/>
     </>;
     return <PaperTraining key={attempt.id+':'+(attempt.reason ?? 'active')} {...{owner,path,revision,sheet,attempt,onAttempt,paperId,drill}}/>;

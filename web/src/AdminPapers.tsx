@@ -80,6 +80,8 @@ function Preview({paper, images, locate}: { paper: ParsedPaper; images: PaperIma
                                                                            onClick={() => locate(section.sourceLine!)}>定位原文</button>}
                 </div>
                 <p lang="en">{section.passage}</p>
+                {section.kind==='bank' && <p lang="en">{Object.entries(section.choices ?? {})
+                    .map(([k,v])=>'['+k+'] '+v).join('　')}</p>}
                 {section.questions.map((question, index) => <div className="paper-question" key={index}>
                     <strong>{question.number}. {question.stem}</strong>
                     {originals.has(question.number) && <OriginalFigure image={originals.get(question.number)!}/>}
@@ -435,6 +437,9 @@ function PaperEditor({initial, close, refresh}: {
                               onChange={e => update({source: e.target.value})}/>
                     <p className="paper-help">支持 Markdown、文字版 PDF 和
                         TXT。考研英语一整卷可连同答案一起导入，配图请单独添加。</p>
+                    {(fields.exam==='cet4' || fields.exam==='cet6') && <p className="paper-help">
+                        选词填空用 Section A 起行，原文标 10 空（如【26】），文末列 [A] 至 [O] 共 15 词。
+                        长篇匹配用 Section B 起行，段落从 [A] 连续编号，文末列 10 条带题号的陈述。段落可重复匹配。</p>}
                     <PaperImages paper={parsed} images={fields.images} editable={editable} add={addImage}
                         remove={number => {
                             if (window.confirm('移除第 ' + number + ' 题原图？保存草稿后生效。')) {
@@ -533,7 +538,10 @@ export function AdminPapers() {
         setOpening(true);
         setError('');
         try {
-            setEditor(await api<Paper>(endpoint + '/' + id));
+            if (id==='cet') {
+                const sample = await api<Pick<Fields,'source'|'answers'>>('/admin/cet-example');
+                setEditor({...blank,...sample,exam:'cet4',title:'四级阅读专项（原创示例）'});
+            } else setEditor(await api<Paper>(endpoint + '/' + id));
         } catch (err) {
             setError(message(err));
         } finally {
@@ -552,6 +560,7 @@ export function AdminPapers() {
             <div className="paper-line paper-top">
                 <h2>试卷库</h2>
                 <span>仅已发布的题面可在学生端查看</span>
+                <button disabled={opening} onClick={()=>void open('cet')}>四六级录入示例</button>
                 <button disabled={opening} onClick={() => setEditor(example)}>查看录入示例</button>
             </div>
             <div className="paper-filters">
@@ -597,7 +606,7 @@ export function AdminPapers() {
                 <Icon name="paper" size={24}/>
                 <h2>{filtered ? '没有匹配的试卷' : '还没有试卷'}</h2>
                 {filtered ? <button onClick={() => change({q: '', exam: '', year: '', state: ''})}>清空筛选</button> :
-                    <><p>导入考研英语一整卷或单篇阅读。支持 Markdown、文字版 PDF、TXT 和直接粘贴。</p>
+                    <><p>导入四六级阅读专项、考研英语一整卷或单篇阅读。支持 Markdown、文字版 PDF、TXT 和直接粘贴。</p>
                         <button className="admin-primary-btn" onClick={() => setEditor(blank)}>导入第一份试卷</button>
                     </>}
             </div>)}

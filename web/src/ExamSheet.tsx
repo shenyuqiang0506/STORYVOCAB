@@ -1,11 +1,12 @@
 import {useState} from 'react';
 import type {PaperImage, StudentSection, PaperSolution} from '../../shared/exam-paper.mjs';
+import {WordBank, LongMatch} from './CetSheet';
 import './exam-papers.css';
 
 export type Sheet = {sections: StudentSection[]; images: Pick<PaperImage, 'number' | 'data'>[]};
 export type Draft = {responses: Record<number,string>; section:number};
 export type Score = {keys: Record<number,string>; correct:number; wrong:number; blank:number; total:number};
-type Work = Draft & {
+export type Work = Draft & {
     score?:Pick<Score,'keys'>;
     solutions?:Record<number,PaperSolution>;
     locked:boolean;
@@ -31,23 +32,25 @@ export function Solution({note,locate}: {note?:PaperSolution; locate?:(quote:str
     </div>;
 }
 
-function Context({section,number,letter,locate}: {
+function Context({section,number,letter,locate,keys}: {
+    keys:Score['keys'];
     section:StudentSection; number:number; letter:string; locate:(quote:string)=>void;
 }) {
-    if (section.kind==='cloze') {
+    if (section.kind==='cloze' || section.kind==='bank') {
         const token = '【'+number+'】';
         const index = section.passage.indexOf(token);
-        const answer = section.questions.find(q=>q.number===number)?.options[letter];
+        const answer = section.choices?.[letter] ?? section.questions.find(q=>q.number===number)?.options[letter];
         if (index<0 || !answer) return null;
-        const before = section.passage.slice(Math.max(0,index-85),index);
-        const after = section.passage.slice(index+token.length,index+token.length+85);
+        const fill = (part:string)=>part.replace(/【(\d+)】/g,(token,n)=>section.choices?.[keys[n]] ?? token);
+        const before = section.passage.slice(0,index).split(/(?<=[.!?])\s+|\n/).at(-1)!;
+        const after = section.passage.slice(index+token.length).split(/(?<=[.!?])\s+|\n/,1)[0];
         return <div className="exam-evidence">
             <button className="text-button" onClick={()=>locate(token)}>定位第 {number} 空</button>
-            <blockquote lang="en">{before}<mark>{answer}</mark>{after}</blockquote>
+            <blockquote lang="en">{fill(before)}<mark>{answer}</mark>{fill(after)}</blockquote>
         </div>;
     }
-    if (section.kind==='matching') {
-        const line = section.passage.split('\n').find(s=>s.startsWith('['+letter+']'));
+    if (section.kind==='matching' || section.kind==='longMatch') {
+        const line = section.passage.split(/\n(?=\[[A-Z]\])/).find(s=>s.startsWith('['+letter+']'));
         if (line) return <div className="exam-evidence">
             <button className="text-button" onClick={()=>locate(line)}>定位正确段落 {letter}</button>
             <blockquote lang="en">{line}</blockquote>
@@ -77,8 +80,9 @@ function Question({question,section,work,locate}: {
     }
     const key = work.score?.keys[number];
     const matching = kind === 'matching';
+    const label = (letter:string)=>kind==='bank' ? letter+' '+section.choices?.[letter] : letter;
     return <>
-        <div className={matching ? 'exam-options matching' : 'exam-options'}>
+        {!section.choices && <div className={matching ? 'exam-options matching' : 'exam-options'}>
             {(matching ? [...'ABCDEFG'] : Object.keys(options)).map(letter => {
                 const chosen = value === letter;
                 return <button key={letter} type="button" aria-pressed={chosen} aria-label={'第 '+number+' 题 '+letter}
@@ -89,11 +93,11 @@ function Question({question,section,work,locate}: {
                     {!matching && <span id={'choice-'+number+letter} lang="en">{options[letter]}</span>}
                 </button>;
             })}
-        </div>
-        {key && <div className={'exam-feedback '+(value===key ? '' : 'miss')}>
-            {value===key ? '答对了' : value ? (work.previousError ? '最近错选 ' : '答错了 · 你选了 ')+value : '未作答'} · 正确答案 {key}
         </div>}
-        {key && <Context section={section} number={number} letter={key} locate={locate}/>}
+        {key && <div className={'exam-feedback '+(value===key ? '' : 'miss')}>
+            {value===key ? '答对了' : value ? (work.previousError ? '最近错选 ' : '答错了 · 你选了 ')+label(value) : '未作答'} · 正确答案 {label(key)}
+        </div>}
+        {key && work.score && <Context keys={work.score.keys} section={section} number={number} letter={key} locate={locate}/>}
         {key && <Solution note={note} locate={locate}/>}
         {key && value && key!==value && work.nextError &&
             <button className="text-button exam-next" onClick={()=>work.nextError!(number)}>下一道错题</button>}
@@ -112,6 +116,7 @@ export function PaperSheet({sections, images, work}: Sheet & {work?:Work}) {
     const start = quote ? section.passage.indexOf(quote) : -1;
     const pictures = new Map(images.map(image => [image.number, image.data]));
     function select(i:number) {
+        setQuote('');
         if (work) work.select(i);
         else setPreview(i);
     }
@@ -122,18 +127,26 @@ export function PaperSheet({sections, images, work}: Sheet & {work?:Work}) {
             </select> : <h3>{section.title}</h3>}
             <span>{sections.length > 1 ? `第 ${index+1} / ${sections.length} 部分` : `共 ${section.questions.length} 题`}</span>
         </div>
+        {work && !work.score && section.kind==='bank' ? <WordBank key={index} section={section} work={work} pictures={pictures}/> :
+        work && !work.score && section.kind==='longMatch' ? <LongMatch key={index} section={section} work={work} pictures={pictures}/> :
         <div className="exam-columns">
             <article lang="en" key={index}>{start<0 ? section.passage : <>
                 {section.passage.slice(0,start)}<mark id="exam-evidence">{quote}</mark>{section.passage.slice(start+quote.length)}
             </>}</article>
-            <div>{section.questions.map(q => <section className="exam-question" id={'exam-q-'+q.number} key={q.number}>
-                <h4><b>{q.number}.</b> {q.stem}</h4>
+            {!work && section.kind==='bank' ? <div>
+                <strong>每词限用一次，选出 10 个词填入原文。</strong>
+                <div className="cet-words">{Object.entries(section.choices!).map(([letter,word])=>
+                    <div key={letter}><small>{letter}</small><span lang="en">{word}</span></div>)}</div>
+                {section.questions.map(q=>pictures.has(q.number) && <img key={q.number} alt={'第 '+q.number+' 题配图'} src={pictures.get(q.number)}/>)}
+            </div> : <div>{!work && section.kind==='longMatch' && <p>匹配下列陈述与原文段落。同一段可多次使用。</p>}
+            {section.questions.map(q => <section className="exam-question" id={'exam-q-'+q.number} key={q.number}>
+                <h4>{section.kind==='bank' ? <b>第 {q.number} 空</b> : <><b>{q.number}.</b> {q.stem}</>}</h4>
                 {pictures.has(q.number) && <img alt={'第 ' + q.number + ' 题配图'} src={pictures.get(q.number)}/>}
                 {work ? <Question locate={locate} question={q} section={section} work={work}/> :
                     Object.entries(q.options).map(([letter, option]) =>
                         <p key={letter} lang="en"><span>{letter}</span>{option}</p>)}
-            </section>)}</div>
-        </div>
+            </section>)}</div>}
+        </div>}
         {work && sections.length>1 && <div className="exam-pager">
             <button className="button subtle" disabled={!index} onClick={()=>select(index-1)}>上一部分</button>
             <button className="button subtle" disabled={index===sections.length-1} onClick={()=>select(index+1)}>下一部分</button>
