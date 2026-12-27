@@ -1,6 +1,6 @@
 import {Suspense, useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
 import {goalList, lists, randomWords, recommendWords, type ListId} from '../../shared/study-plan.mjs';
-import {ExamTags, ListPicker, ListStatus, useExamWords} from './ExamWords';
+import {ListPicker, ListStatus, useExamWords} from './ExamWords';
 import {currentGoal} from './StudyGoal';
 import {FeedbackReport, useWordPreview} from './FeedbackReport';
 import {Icon} from './Icons';
@@ -609,7 +609,7 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
             onLookup={word => setLookup({word})}
             onOpenFlash={() => setFlashOpen(true)}/>}
         <div className={review ? 'columns reviewing' : 'columns'}>
-            <section className="surface" aria-labelledby="study-heading">
+            <section className="surface" id="pick-words" aria-labelledby="study-heading">
                 <div className="section-head">
                     <div className="button-row study-summary">
                         <h2 id="study-heading">{connected ? '今日反馈' : '备考选词'}</h2>
@@ -646,7 +646,7 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                                     onClick={() => addExamWords(randomWords(index, list.id, selected, skipRecent ? recent : new Set()))}>
                                     {words.length === maxTargetWords ? '已选满' : `随机抽 ${Math.min(10, maxTargetWords - words.length)} 词`}
                                 </button>
-                                {!connected && <a className="small" href="#prepare">已选 {words.length} / {maxTargetWords}</a>}
+                                {!connected && <a className="small" href="#prepare">已选 {words.length} / {maxTargetWords} · 准备练习</a>}
                             </div>
                             {selectionNote && <p className="small muted" role="status">{selectionNote}</p>}
                         </>}
@@ -678,10 +678,10 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                     </div>
                     <div className="quick-pick" role="group" aria-label="快捷选词">
                         <div className="section-head small">
-                            <span className="muted">批量选词</span>
+                            <span className="muted">已选 {words.length} / {maxTargetWords}</span>
                             <div className="button-row">
-                                <a href="#prepare">已选 {words.length} / {maxTargetWords}</a>
                                 {clearSelection}
+                                <a className="study-jump" href="#prepare">准备练习 <Icon name="arrow" size={16}/></a>
                             </div>
                         </div>
                         <div className="quick-actions">
@@ -702,13 +702,13 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                                 setSkipRecent(event.target.checked);
                                 setSelectionNote('');
                             }}/>
-                            批量选词时跳过近 7 天已练词
+                            批量跳过近 7 天已练词
                         </label>}
                         {selectionNote && !list ? <p className="small muted" role="status">{selectionNote}</p>
                             : words.length >= maxTargetWords &&
-                            <p className="small muted" role="status">已选满 {maxTargetWords} 个目标词，取消勾选后可更换其他词。</p>}
+                            <p className="small muted" role="status">已选满，取消勾选可换词。</p>}
                     </div>
-                    {visible.length ? <ul className="study-list">
+                    {visible.length ? <ul className="study-list" aria-label="今日词汇">
                         {visible.map(item => {
                             const validWord = selectable(item.spelling);
                             const normKey = normalizeWord(item.spelling);
@@ -726,34 +726,32 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                                                onChange={() => validWord && toggleWord(item.spelling)}/>
                                     </label>
                                     {validWord ? <span className="study-spelling">
-                                            <button type="button" className="study-word word-lookup"
+                                            <button type="button" lang="en" className="study-word word-lookup"
                                                     onClick={() => setLookup({word: item.spelling})}
                                                     aria-label={`查询 ${item.spelling}`}>{item.spelling}</button>
-                                            <ExamTags word={item.spelling}/>
-                                            {(wordMastery || recent.has(normKey)) && <span className="study-tags">
-                                                {wordMastery && <span className="mastery-badge compact" data-level={wordMastery.level}
-                                                                      title={`累计正确率 ${Math.round(wordMastery.accuracy * 100)}%`}>
-                                                    <i className="mastery-dot" aria-hidden="true"/>
+                                            {(wordMastery || recent.has(normKey)) && <small className="study-tags muted">
+                                                {wordMastery && <span title={`累计正确率 ${Math.round(wordMastery.accuracy * 100)}%`}>
+                                                    <i className="mastery-dot" data-level={wordMastery.level} aria-hidden="true"/>
                                                     {masteryLabels[wordMastery.level]}
                                                 </span>}
-                                                {recent.has(normKey) &&
-                                                    <small className="recent-word"
-                                                           title="近 7 天内已用于生成或导入短文">近期已练</small>}
-                                            </span>}
+                                                {recent.has(normKey) && <span title="近 7 天内已用于生成或导入短文">近期已练</span>}
+                                            </small>}
                                     </span>
                                         : <span className="study-word study-word-disabled">
                                             <span>{item.spelling}</span>
                                             <small className="phrase-hint">仅支持单个英文词</small>
                                         </span>}
-                                    <span
-                                        className="muted small study-meta">{item.is_new ? '新学' : '复习'} · {item.is_finished ? '已完成' : '未完成'}</span>
-                                    <span
-                                        className={`status ${item.first_response === 'FORGET' ? 'forget' : item.first_response === 'VAGUE' ? 'vague' : ''}`}>
-                      {item.first_response ? (Object.hasOwn(feedback, item.first_response) ? feedback[item.first_response] : '未知反馈') : '未反馈'}</span>
+                                    <span className="muted small study-meta">
+                                        {item.is_new ? '新学' : '复习'} · {item.is_finished ? '已完成' : '未完成'}
+                                    </span>
+                                    <span className={`status ${item.first_response === 'FORGET' ? 'forget' : item.first_response === 'VAGUE' ? 'vague' : ''}`}>
+                                        {item.first_response ? (Object.hasOwn(feedback, item.first_response)
+                                            ? feedback[item.first_response] : '未知反馈') : '未反馈'}
+                                    </span>
                                 </div>
                             </li>;
                         })}
-                    </ul> : <p className="empty">{loading || syncing ? '正在读取今日词汇…' : '当前筛选下没有匹配的词汇。'}</p>}
+                    </ul> : <p className="empty">{loading || syncing ? '正在读取今日词汇…' : '暂无匹配词汇'}</p>}
                     <div className="study-report study-feedback">
                         <button className="study-disclosure" type="button" aria-expanded={showFeedback}
                                 aria-controls="study-feedback" onClick={() => setShowFeedback(open => !open)}>
@@ -770,6 +768,7 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                 <div className="section-head">
                     <h2 id="create-heading">准备练习</h2>
                     <div className="button-row">
+                        <a className="study-jump small" href="#pick-words"><Icon name="previous" size={16}/>选词</a>
                         {!connected && clearSelection}
                         <span className="count">{words.length} / {maxTargetWords}</span>
                     </div>
