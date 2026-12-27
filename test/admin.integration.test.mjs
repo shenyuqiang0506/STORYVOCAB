@@ -889,6 +889,66 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         await send({id,action:'delete',revision:5,confirmed:true});
     });
 
+    await t.test('English II saves all three drafts and only shares an authorized reference after submission',async child=>{
+        const now = Date.now();
+        child.after(()=>t.mock.timers.setTime(now));
+        const endpoint = '/admin/postgraduate-example?exam=postgraduate2&type=whole';
+        await alice.call(endpoint,{status:401});
+        const {source,answers,exam,title} = await admin1.call(endpoint);
+        const reference = answers.split('\n46. ')[1];
+        assert.equal(reference.split('\n').length,3);
+        const send = body=>admin1.call('/admin/papers',{body});
+        const image = {number:48,filename:'private-figure.png',
+            data:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='};
+        const {id} = await send({action:'create',exam,title,year:2026,images:[image],
+            source:source.split('\n图示：')[0]+'\n参考答案\n'+answers});
+        await send({id,action:'review',revision:1});
+        const publish = {id,action:'publish',rights_note:'original',confirmed:true};
+        await send({...publish,revision:2,sections:[0,1,2,3,4,5,6,7,8],share_translations:true});
+        const path = '/papers/'+id;
+        const detail = await alice.call(path);
+        assert.equal(detail.published_count,48);
+        assert.deepEqual(detail.images,[{number:48,data:image.data}]);
+        assert.deepEqual(detail.sections.slice(6).map(s=>s.questions[0].number),[46,47,48]);
+        assert.doesNotMatch(JSON.stringify(detail),/邮递员|solutions|explanation|"answer"/);
+        const start = {revision:3,previous:0,minutes:1};
+        const first = await alice.call(path+'/attempts',{body:start});
+        const url = path+'/attempts/'+first.id;
+        const responses = {1:'D',46:'我的翻译\n第二段',47:'Dear Sam,\nCome for a walk.',48:'The chart shows a change.'};
+        const save = {action:'save',revision:3,section:8,responses,version:0};
+        await alice.call(url,{body:{...save,responses:{48:'a'.repeat(5001)}},status:400});
+        const saved = await alice.call(url,{body:save});
+        const resumed = await alice.call(path);
+        assert.deepEqual(resumed.attempt.responses,responses);
+        assert.equal(resumed.attempt.section,8);
+        assert.doesNotMatch(JSON.stringify([first,saved,resumed]),/邮递员|solutions|"keys"/);
+        await bob.call(url,{body:save,status:404});
+        t.mock.timers.tick(60_001);
+        const result = (await alice.call(path)).attempt;
+        assert.equal(result.reason,'timeout');
+        assert.deepEqual(result.responses,responses);
+        assert.equal(result.score.total,45);
+        assert.equal(result.score.correct,1);
+        assert.equal(result.score.blank,44);
+        assert.deepEqual(Object.keys(result.score.keys),Array.from({length:45},(_,i)=>String(i+1)));
+        assert.deepEqual(result.solutions,{46:{translation:reference}});
+        assert.doesNotMatch(JSON.stringify(await bob.call(path)),/邮递员|我的翻译|solutions/);
+        await alice.call(path+'/attempts',{body:{...start,previous:1}});
+        assert.doesNotMatch(JSON.stringify(await alice.call(path)),/邮递员|我的翻译|solutions/);
+        await send({id,action:'unpublish',revision:3,confirmed:true,reason:'rights changed'});
+        await send({...publish,revision:4,sections:[6,7,8],share_explanations:true});
+        await alice.call(url,{body:save,status:404});
+        const next = await alice.call(path+'/attempts',{body:{...start,revision:5,minutes:0}});
+        const body = {action:'submit',revision:5,section:0,responses:{46:responses[46]},version:0};
+        const restricted = await alice.call(path+'/attempts/'+next.id,{body});
+        assert.equal(restricted.score.total,0);
+        assert.deepEqual(restricted.solutions,{});
+        assert.doesNotMatch(JSON.stringify(await alice.call(path)),/邮递员/);
+        await send({id,action:'unpublish',revision:5,confirmed:true,reason:'retired'});
+        await send({id,action:'reopen',revision:6});
+        await send({id,action:'delete',revision:7,confirmed:true});
+    });
+
     await t.test('CET drills use the same private, timed submissions with section-specific validation', async timerTest=>{
         const now = Date.now();
         timerTest.after(()=>t.mock.timers.setTime(now));

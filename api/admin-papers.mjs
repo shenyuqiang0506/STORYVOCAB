@@ -25,7 +25,7 @@ function draftFields(body, current) {
     if (!Array.isArray(originals) || originals.length > 150 || originals.some(item => !Number.isInteger(item?.number))) {
         throw badInput('原图列表格式有误。');
     }
-    const parsed = parsePaper(source, answers, originals.map(item => item.number));
+    const parsed = parsePaper(source, answers, originals.map(item => item.number), exam);
     if (parsed.count > 150 || parsed.sections.length > 50) throw badInput('单份试卷最多 50 篇材料、150 道题，请分卷导入。');
     const images = paperImages(originals, new Set(parsed.sections.flatMap(group => group.questions.map(q => q.number))));
     return {
@@ -64,7 +64,7 @@ function publication(current, body, now) {
     if (body.confirmed !== true) throw badInput('请确认题面和配图已获准向学生公开，且不含答案。');
     const rights_note = text(body.rights_note, 240, '题面和配图的授权来源');
     if ([current.title, current.edition].some(hasAnswerMarker)) throw badInput('试卷名称或卷别疑似包含答案，请恢复为草稿后核对。');
-    const parsed = parsePaper(current.source, current.answers, current.images?.map(image => image.number));
+    const parsed = parsePaper(current.source, current.answers, current.images?.map(image => image.number), current.exam);
     if (!parsed.count || parsed.issues.length) throw badInput('试卷存在校对问题，请恢复为草稿并重新校对。');
     const indices = body.sections;
     if (!Array.isArray(indices) || !indices.length || indices.length > parsed.sections.length ||
@@ -172,7 +172,7 @@ export function registerAdminPapers(app, db, requireAdmin) {
                     if (action === 'save' && current.state === 'draft') {
                         changes = draftFields(body, current);
                     } else if (action === 'review' && current.state === 'draft') {
-                        const parsed = parsePaper(current.source, current.answers, current.images?.map(image => image.number));
+                        const parsed = parsePaper(current.source, current.answers, current.images?.map(image => image.number), current.exam);
                         if (parsed.issues.length) throw badInput('请先处理全部校对问题。');
                         changes = {state: 'reviewed'};
                     } else if (action === 'publish' && ['reviewed','withdrawn'].includes(current.state)) {

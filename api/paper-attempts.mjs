@@ -16,7 +16,7 @@ function scope({user_id, history_version}, paper) {
 // Snapshot only the objective keys of published questions. Never copy imported notes or translations.
 function objectiveKeys(paper) {
     if (paper.keys) return paper.keys;
-    const parsed = parsePaper(paper.source, paper.answers, paper.images?.map(image => image.number));
+    const parsed = parsePaper(paper.source, paper.answers, paper.images?.map(image => image.number), paper.exam);
     if (parsed.issues.length) throw badInput('试卷需要重新校对，暂不能开始作答。');
     const keys = {};
     for (const index of paper.published_sections) {
@@ -125,7 +125,7 @@ export function paperAttempts(app, db, authorize, published) {
         const paper = ObjectId.isValid(id) && (await db.collection('exam_papers').findOne({
             ...published, _id:new ObjectId(id), revision
         }, {projection:{sheet:1,solutions:1,revision:1, ...(!req.params.attempt &&
-            {source:1, answers:1, published_sections:1, 'images.number':1})}}) ??
+            {exam:1, source:1, answers:1, published_sections:1, 'images.number':1})}}) ??
             await trainingPaper(db,req.session,new ObjectId(id),revision));
         if (!paper) throw new HttpError(404, 'paper_unavailable', '试卷已下架或版本已更新，请返回试卷库。');
         return paper;

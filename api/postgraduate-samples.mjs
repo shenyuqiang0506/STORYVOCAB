@@ -183,3 +183,33 @@ The instructions are clear enough when I am sitting at home. On the bus I often 
 ]);
 
 export const postgraduateSamples = [firstCloze,firstReading,gaps,ordering,researchHeadings,secondCloze,secondReading,practicalHeadings,correspondences];
+
+// An editable import example for administrators. Unlike the objective practice
+// sets, this needs an explicit publication decision for the reference text.
+export function englishTwoExample() {
+    const source = [
+        '# 英语（二）',
+        secondCloze.source.replace('完形填空','## Section I Use of English'),
+        '## Section II Reading Comprehension','### Part A',secondReading.source,
+        correspondences.source.replace('新题型 ·','### Part B'),
+        '## Section III Translation','46. Directions: Translate the following text into Chinese.',
+        'On the first Saturday of every month, a small crowd gathers outside the railway station in my town. Nobody is waiting for a train. They have come to walk down streets they already know, in the company of someone who sees them differently.',
+        'Last month our guide was a retired postman. He stopped at a row of nearly identical houses and asked us to find the oldest one. We looked at the roofs and windows. He pointed to a narrow path that ran behind the houses. It once led to a farm, he explained, and the farmhouse still stood at the end of it, hidden behind a new front wall.',
+        'I had passed that wall twice a day for years. Now, whenever I take a familiar route, I wonder what else I have learned to overlook.',
+        '## Section IV Writing','### Part A','47. Directions:',
+        'An exchange student, Sam, wants to explore your town. Write an email of about 100 words to',
+        '1) invite Sam on a guided walk, and','2) explain where to meet and what to bring.',
+        'Sign your email as Li Ming.',
+        '### Part B','48. Directions:',
+        'Write an essay of about 150 words in which you describe the chart below and discuss possible reasons for the changes.',
+        '图示：某校学生上学方式占比（2021 年 / 2026 年）。步行 20% / 30%，骑车 25% / 35%，公共交通 40% / 25%，其他 15% / 10%。'
+    ].join('\n');
+    const answers = [
+        secondCloze.answers,secondReading.answers,correspondences.answers,
+        '## Section III Translation',
+        '46. 每月的第一个星期六，我们镇的火车站外都会聚起一小群人。没有人在等火车。他们想找个看问题的角度与自己不同的人作伴，一起走走那些早已熟悉的街道。',
+        '上个月，给我们带路的是一位退休邮递员。他在一排几乎一模一样的房子前停下，让我们找出其中最古老的一栋。我们打量着屋顶和窗户。他却指了指屋后的一条小路。他说，这条路从前通往一座农场，那座农舍至今还在路的尽头，只是被一面新砌的前墙挡住了。',
+        '多年来，我每天都从那面墙前经过两次。如今，每当走在熟悉的路上，我都会想，还有什么是我看惯了却没留意的呢？'
+    ].join('\n');
+    return {exam:'postgraduate2',title:'考研英语二 · 原创整卷示例',source,answers};
+}

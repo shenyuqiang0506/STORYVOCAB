@@ -1,7 +1,7 @@
 import {ObjectId} from 'mongodb';
 import {parsePaper, studentSections, paperSolutions} from '../shared/exam-paper.mjs';
 import {cetSamples} from './cet-samples.mjs';
-import {postgraduateSamples} from './postgraduate-samples.mjs';
+import {postgraduateSamples, englishTwoExample} from './postgraduate-samples.mjs';
 import {personalPaper, personalMistakes, registerCetTraining} from './cet-training.mjs';
 import {HttpError} from './errors.mjs';
 
@@ -52,6 +52,7 @@ export function registerTrainingPapers(app,db,authorize,training) {
 
 export function registerPostgraduateExample(app,requireAdmin) {
     app.get('/api/admin/postgraduate-example',requireAdmin,(req,res)=>{
+        if (req.query.exam==='postgraduate2' && req.query.type==='whole') return res.json(englishTwoExample());
         const index = postgraduate.findIndex(p=>p.type===req.query.type && p.exam===req.query.exam);
         if (index<0) throw new HttpError(404,'example_missing','找不到该专项示例。');
         const {exam,source,answers,title} = postgraduateSamples[index];
