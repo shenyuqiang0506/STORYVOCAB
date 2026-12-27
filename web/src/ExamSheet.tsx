@@ -2,6 +2,7 @@ import {useState} from 'react';
 import type {PaperImage, StudentSection, PaperSolution} from '../../shared/exam-paper.mjs';
 import {PostgraduateSheet} from './PostgraduateSheet';
 import {WordBank, LongMatch, ListeningAudio} from './CetSheet';
+import {Icon} from './Icons';
 import './exam-papers.css';
 
 export type Sheet = {exam?:string; private?:boolean; kind?:string; minutes?:number; sections: StudentSection[]; images: Pick<PaperImage, 'number' | 'data'>[]};
@@ -116,8 +117,21 @@ function Question({question,section,work,locate}: {
     </>;
 }
 
-export function PaperSheet({sections, images, work, exam}: Sheet & {work?:Work}) {
+const previewLimit = 5;
+
+// Prefer a paragraph break so the passage title and the first labelled paragraph stay together.
+function passageOpening(passage:string) {
+    if (passage.length<=540) return passage;
+    const opening = passage.slice(0,540);
+    const paragraph = opening.lastIndexOf('\n');
+    const sentence = opening.lastIndexOf('. ');
+    const end = paragraph>=180 ? paragraph : sentence>=180 ? sentence+1 : opening.lastIndexOf(' ');
+    return opening.slice(0,end>=180 ? end : opening.length).trimEnd()+' …';
+}
+
+export function PaperSheet({sections, images, work, exam, compactPreview}: Sheet & {work?:Work; compactPreview?:boolean}) {
     const [preview, setPreview] = useState(0);
+    const [expanded, setExpanded] = useState(false);
     const [quote, setQuote] = useState('');
     function locate(text:string) {
         setQuote(text);
@@ -125,6 +139,11 @@ export function PaperSheet({sections, images, work, exam}: Sheet & {work?:Work})
     }
     const index = work?.section ?? preview;
     const section = sections[index] ?? sections[0];
+    const opening = compactPreview && !work ? passageOpening(section.passage) : section.passage;
+    const moreQuestions = section.kind!=='bank' && section.questions.length>previewLimit;
+    const canExpand = compactPreview && !work && (opening!==section.passage || moreQuestions);
+    const collapsed = canExpand && !expanded;
+    const questions = collapsed && moreQuestions ? section.questions.slice(0,previewLimit) : section.questions;
     const start = quote ? section.passage.indexOf(quote) : -1;
     const focused = section.kind==='cloze' || (section.kind==='matching' && section.choices) ||
         section.kind==='listening' || (section.kind==='reading' &&
@@ -132,6 +151,7 @@ export function PaperSheet({sections, images, work, exam}: Sheet & {work?:Work})
     const pictures = new Map(images.map(image => [image.number, image.data]));
     function select(i:number) {
         setQuote('');
+        setExpanded(false);
         if (work) work.select(i);
         else setPreview(i);
     }
@@ -140,7 +160,8 @@ export function PaperSheet({sections, images, work, exam}: Sheet & {work?:Work})
             {sections.length > 1 ? <select aria-label="选择篇章" value={index} onChange={e => select(Number(e.target.value))}>
                 {sections.map((s, i) => <option key={i} value={i}>{i+1}. {s.title} · {s.questions.length} 题</option>)}
             </select> : <h3>{section.title}</h3>}
-            <span>{sections.length > 1 ? `第 ${index+1} / ${sections.length} 部分` : `共 ${section.questions.length} 题`}</span>
+            <span>{sections.length > 1 ? `第 ${index+1} / ${sections.length} 部分` : `共 ${section.questions.length} 题`}
+                {collapsed && moreQuestions && ` · 预览前 ${previewLimit} 题`}</span>
         </div>
         {work && sections.some(s=>s.kind==='listening') && <ListeningAudio visible={section.kind==='listening'}/>}
         {section.order && work?.score && <div className="pg-order" aria-label="段落顺序核对">
@@ -152,8 +173,9 @@ export function PaperSheet({sections, images, work, exam}: Sheet & {work?:Work})
             options={q=><Question locate={locate} question={q} section={section} work={work}/>}/> :
         work && !work.score && section.kind==='bank' ? <WordBank key={index} section={section} work={work} pictures={pictures}/> :
         work && !work.score && section.kind==='longMatch' ? <LongMatch key={index} section={section} work={work} pictures={pictures}/> :
-        <div className="exam-columns">
-            <article lang={section.kind==='translation' && exam?.startsWith('cet') ? 'zh-CN' : 'en'} key={index}>{start<0 ? section.passage : <>
+        <div className="exam-columns" id={canExpand ? 'exam-preview' : undefined}
+             data-preview={canExpand ? expanded ? 'full' : 'short' : undefined}>
+            <article lang={section.kind==='translation' && exam?.startsWith('cet') ? 'zh-CN' : 'en'} key={index}>{collapsed ? opening : start<0 ? section.passage : <>
                 {section.passage.slice(0,start)}<mark id="exam-evidence">{quote}</mark>{section.passage.slice(start+quote.length)}
             </>}</article>
             {!work && section.kind==='bank' ? <div>
@@ -162,7 +184,7 @@ export function PaperSheet({sections, images, work, exam}: Sheet & {work?:Work})
                     <div key={letter}><small>{letter}</small><span lang="en">{word}</span></div>)}</div>
                 {section.questions.map(q=>pictures.has(q.number) && <img key={q.number} alt={'第 '+q.number+' 题配图'} src={pictures.get(q.number)}/>)}
             </div> : <div>{!work && section.kind==='longMatch' && <p>匹配下列陈述与原文段落。同一段可多次使用。</p>}
-            {section.questions.map(q => <section className="exam-question" id={'exam-q-'+q.number} key={q.number}>
+            {questions.map(q => <section className="exam-question" id={'exam-q-'+q.number} key={q.number}>
                 <h4>{section.kind==='bank' || section.kind==='cloze' || (section.kind==='matching' && section.mode!=='correspondence') ? <b>第 {q.number} 空</b> : <><b>{q.label ?? q.number+'.'}</b> {q.stem}</>}</h4>
                 {pictures.has(q.number) && <img alt={(q.label ?? '第 '+q.number+' 题')+'配图'} src={pictures.get(q.number)}/>}
                 {work ? <Question locate={locate} question={q} section={section} work={work}/> :
@@ -170,6 +192,10 @@ export function PaperSheet({sections, images, work, exam}: Sheet & {work?:Work})
                         <p key={letter} lang="en"><span>{letter}</span>{option}</p>)}
             </section>)}</div>}
         </div>}
+        {canExpand && <button type="button" className="preview-toggle" aria-controls="exam-preview"
+            aria-expanded={expanded} onClick={()=>setExpanded(open=>!open)}>
+            {expanded ? '收起预览' : '展开完整预览'} <Icon name="back" size={16}/>
+        </button>}
         {work && sections.length>1 && <div className="exam-pager">
             <button className="button subtle" disabled={!index} onClick={()=>select(index-1)}>上一部分</button>
             <button className="button subtle" disabled={index===sections.length-1} onClick={()=>select(index+1)}>下一部分</button>

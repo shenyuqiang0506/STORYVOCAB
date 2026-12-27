@@ -158,7 +158,7 @@ export function StudentPaper({owner,revision,sheet,attempt,onAttempt,paperId,dri
     const path = '/papers/'+paperId+(drill ? '/drills' : '/attempts');
     if (!attempt) return <>
         <Start {...{path,revision,attempt,onAttempt,sheet}}/>
-        <PaperSheet {...sheet}/>
+        <PaperSheet {...sheet} compactPreview/>
     </>;
     return <PaperTraining key={attempt.id+':'+(attempt.reason ?? 'active')} {...{owner,path,revision,sheet,attempt,onAttempt,paperId,drill}}/>;
 }
