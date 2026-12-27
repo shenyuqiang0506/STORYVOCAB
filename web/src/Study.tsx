@@ -2,6 +2,7 @@ import {Suspense, useDeferredValue, useEffect, useMemo, useRef, useState, type F
 import {goalList, lists, randomWords, recommendWords, type ListId} from '../../shared/study-plan.mjs';
 import {ExamTags, ListPicker, ListStatus, useExamWords} from './ExamWords';
 import {currentGoal} from './StudyGoal';
+import {FeedbackReport, useWordPreview} from './FeedbackReport';
 import {Icon} from './Icons';
 import {ChunkBoundary, lazyWithRetry} from './lazy';
 import {navigate, useLocation} from './router';
@@ -34,7 +35,6 @@ import {
     type Reviews,
     type Session,
     type StudyItem,
-    type Statistics,
     type StoryRecord
 } from './api';
 
@@ -55,24 +55,23 @@ function RecentDifficult({selected, busy, toggle, add}: {
     selected: Set<string>; busy: boolean; toggle: (word: string) => void; add: (words: string[]) => void
 }) {
     const {value, status} = useResource<{items: DifficultWord[]}>('/study/recent-difficult');
-    const [limit, setLimit] = useState(12);
+    const {id, visible, toggle: previewToggle} = useWordPreview(value?.items ?? []);
     if (status) return status;
-    if (!value?.items.length) return null;
-    const batch = value.items.filter(item => !selected.has(item.spelling)).slice(0, Math.min(10, maxTargetWords - selected.size));
+    if (!visible.length) return null;
+    const batch = visible.filter(item => !selected.has(normalizeWord(item.spelling))).slice(0, Math.min(10, maxTargetWords - selected.size));
     return <section className="exam-pick">
         <div className="section-head"><strong>此前 7 天的难词</strong>
             {!!batch.length && <button type="button" className="text-button" disabled={busy}
                 onClick={() => add(batch.map(item => item.spelling))}>选入前 {batch.length} 词</button>}
         </div>
-        <p className="muted small">以下为历史首次反馈，已排除近 7 天练过的词。</p>
-        <div className="memo-choices">{value.items.slice(0, limit).map(({spelling, study_date, first_response}) =>
-            <button type="button" key={spelling} aria-pressed={selected.has(spelling)} onClick={() => toggle(spelling)}
-                disabled={busy || (!selected.has(spelling) && selected.size >= maxTargetWords)}>
+        <p className="muted small">按首次反馈，已排除近 7 天练过的词。</p>
+        <div className="memo-choices" id={id}>{visible.map(({spelling, study_date, first_response}) =>
+            <button type="button" key={spelling} aria-pressed={selected.has(normalizeWord(spelling))} onClick={() => toggle(spelling)}
+                disabled={busy || (!selected.has(normalizeWord(spelling)) && selected.size >= maxTargetWords)}>
                 <strong lang="en">{spelling}</strong>
                 <small><time dateTime={study_date}>{study_date.slice(5)}</time> · {feedback[first_response]}</small>
             </button>)}</div>
-        {limit < value.items.length && <button className="text-button" type="button" onClick={() => setLimit(limit + 24)}>
-            查看更多（共 {value.items.length} 词）</button>}
+        {previewToggle}
     </section>;
 }
 
@@ -138,10 +137,7 @@ function ReviewQueue({queue, failed, onRetry, selected, busy, add, toggle, onOpe
     const batch = due.filter(word => !selected.has(normalizeWord(word))).slice(0, maxTargetWords - selected.size);
     return <section className="surface review-queue" aria-label="间隔复习">
         <div className="section-head">
-            <div>
-                <h2>今日待复练 · {due.length} 词</h2>
-                <p className="muted small">答错后次日复练。连续答对，复练间隔延长到 3 天、7 天。</p>
-            </div>
+            <h2>今日待复练 · {due.length} 词</h2>
             <div className="button-row">
                 {flash_available > 0 && <button className="button primary" type="button" disabled={busy}
                                                 onClick={onOpenFlash}>
@@ -185,6 +181,7 @@ function MasteryOverview({reviews, selected, busy, flashOpen, toggle, onLookup, 
     onLookup: (word: string) => void;
     onOpenFlash: () => void;
 }) {
+    const [expanded, setExpanded] = useState(false);
     const [activeTier, setActiveTier] = useState<MasteryLevel | null>(null);
     const filtered = useMemo(
         () => activeTier && reviews ? reviews.mastery.filter(item => item.level === activeTier) : [],
@@ -194,22 +191,23 @@ function MasteryOverview({reviews, selected, busy, flashOpen, toggle, onLookup, 
     const {mastery_counts, flash_available, due, next_date} = reviews;
     const showFlashTrigger = due.length === 0 && !flashOpen && flash_available > 0;
 
-    return <section className="surface mastery-panel" aria-label="个人词库与掌握度">
-        <div className="section-head mastery-head">
-            <div>
-                <h2 className="mastery-title">个人词库掌握度 · 共 {mastery_counts.total} 词</h2>
-                <p className="muted small">
-                    {due.length === 0 && next_date
-                        ? `今日暂无到期错词 · 下次复练 ${next_date} · 点按档位查看词表与一词多境`
-                        : '点按下方档位筛选已练词，点击单词可查看历史原句与多语境词义'}
-                </p>
+    return <section className="surface mastery-panel study-mastery" aria-label="个人词库与掌握度">
+        <div className="section-head">
+            <div className="button-row study-summary">
+                <h2 className="mastery-title">
+                    <button type="button" className="study-disclosure" aria-expanded={expanded}
+                            onClick={() => setExpanded(open => !open)}>
+                        词库掌握度 · {mastery_counts.total} 词 <Icon name="back" size={16}/>
+                    </button>
+                </h2>
+                {!due.length && next_date && <span className="muted small">下次复练 {next_date}</span>}
             </div>
             {showFlashTrigger && <button type="button" className="button subtle small-button" disabled={busy}
                                          onClick={onOpenFlash}>
-                错词闪练（{Math.min(8, flash_available)} 词热身）
+                错词闪练 · {Math.min(8, flash_available)} 词
             </button>}
         </div>
-        <div className="mastery-tiers" role="group" aria-label="按掌握度筛选词库">
+        {expanded && <div className="mastery-tiers" role="group" aria-label="按掌握度筛选词库">
             {masteryLevels.map(level => {
                 const count = mastery_counts[level];
                 const open = activeTier === level;
@@ -225,8 +223,8 @@ function MasteryOverview({reviews, selected, busy, flashOpen, toggle, onLookup, 
                     <strong className="mastery-tier-count">{count}<small>词</small></strong>
                 </button>;
             })}
-        </div>
-        {activeTier && <div className="mastery-drawer">
+        </div>}
+        {expanded && activeTier && <div className="mastery-drawer">
             {filtered.length > 0 ? <div className="word-tray">
                 {filtered.map(item => {
                     const isPicked = selected.has(item.key);
@@ -340,8 +338,7 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
         generation.mode === 'unavailable' ? 'import' : (initialDraft.form ?? defaultForm));
     const [importing, setImporting] = useState(false);
     const [error, setError] = useState('');
-    const [stats, setStats] = useState<Statistics | null>(null);
-    const [statsError, setStatsError] = useState('');
+    const [showFeedback, setShowFeedback] = useState(false);
     const job = useGenerationJob(owner, `storyvocab:job:${owner}:${review?.key ?? ''}`, draftKey, setError);
     const busy = importing || job.busy;
     const {snapshot, loading, syncing, studyError, refresh, refreshVersion} = useTodaySnapshot(connected, job.version);
@@ -560,15 +557,6 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
         }
     }
 
-    async function showStats() {
-        setStatsError('');
-        try {
-            setStats(await api<Statistics>('/stats/forget?days=30'));
-        } catch (error) {
-            setStatsError(message(error));
-        }
-    }
-
     const clearSelection = <button className="text-button small" type="button" disabled={busy || !words.length}
                                    onClick={() => {
                                        setWords([]);
@@ -578,10 +566,8 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
 
     return <>
         <header className="page-header study-intro">
-            <p className="eyebrow">DAILY REVIEW</p>
             <h1>{review ? '错词复练' : '今日选词'}</h1>
-            <p>{review ? '用本轮错词再练一篇，也可以从今日反馈中补充目标词。'
-                : '从备考词表或墨墨今日反馈中选词，放进一篇短文里练习。'}</p>
+            {review && <p>用本轮错词再练一篇，也可以从今日反馈中补充目标词。</p>}
             {!review && !flashOpen && !job.busy && <UpdateNotice/>}
         </header>
         {job.busy && <div className="notice job-banner">
@@ -625,7 +611,12 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
         <div className={review ? 'columns reviewing' : 'columns'}>
             <section className="surface" aria-labelledby="study-heading">
                 <div className="section-head">
-                    <div>{!review && <p className="eyebrow">01 / 词汇</p>}<h2 id="study-heading">{connected ? '今日反馈' : '备考选词'}</h2></div>
+                    <div className="button-row study-summary">
+                        <h2 id="study-heading">{connected ? '今日反馈' : '备考选词'}</h2>
+                        {connected && snapshot && <span className="muted small">
+                            {snapshot.synced_at ? `上次同步 ${formatTime(snapshot.synced_at)}` : snapshot.study_date}
+                        </span>}
+                    </div>
                     {connected && <button className="button subtle" type="button" onClick={() => void refresh()}
                                           disabled={loading || syncing}>{loading || syncing ? '同步中…' : '刷新'}</button>}
                 </div>
@@ -640,7 +631,7 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                                 setSelectionNote('');
                             }}/>
                         </div>
-                        {list ? <>
+                        {list && <>
                             <p className="muted small">{list.label}参考词表 · {index.pools.get(list.id)?.length.toLocaleString('zh-CN')} 词
                                 {connected && ` · 今日筛选匹配 ${visible.length} 项`}</p>
                             {!!recommended.length && <div className="due-preview">
@@ -655,10 +646,10 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                                     onClick={() => addExamWords(randomWords(index, list.id, selected, skipRecent ? recent : new Set()))}>
                                     {words.length === maxTargetWords ? '已选满' : `随机抽 ${Math.min(10, maxTargetWords - words.length)} 词`}
                                 </button>
-                                <a className="small" href="#prepare">已选 {words.length} / {maxTargetWords}</a>
+                                {!connected && <a className="small" href="#prepare">已选 {words.length} / {maxTargetWords}</a>}
                             </div>
                             {selectionNote && <p className="small muted" role="status">{selectionNote}</p>}
-                        </> : <p className="muted small">选择四级、六级或考研，筛选今日词汇或随机抽 10 词。</p>}
+                        </>}
                     </> : <ListStatus/>}
                 </div>
                 {session.mode === 'fixture' && <p className="notice">当前显示模拟墨墨反馈。</p>}
@@ -668,25 +659,26 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                 {studyError && <p className="error" role="alert">{studyError}{session.email && <> <a
                     href="/account">管理墨墨连接</a></>}</p>}
                 {connected && <>
-                    <p className="muted small">{snapshot?.study_date ?? '北京时间'}{snapshot?.synced_at && ` · 上次同步 ${formatTime(snapshot.synced_at)}`}</p>
                     <MaimemoProgress key={refreshVersion} snapshot={snapshot}/>
                     {!loading && !syncing && !items.some(item => item.first_response) && (snapshot?.synced_at || !studyError) &&
                         <RecentDifficult key={refreshVersion} selected={selected} busy={busy} toggle={toggleWord} add={addWords}/>}
-                    <div className="switches" aria-label="反馈筛选">
-                        {filters.map(([key, label]) => <button key={key} type="button" aria-pressed={key === filter}
-                                                               onClick={() => {
-                                                                   setFilter(key);
-                                                                   setSelectionNote('');
-                                                               }}>{label}</button>)}
+                    <div className="button-row study-filters">
+                        <div className="switches" role="group" aria-label="反馈筛选">
+                            {filters.map(([key, label]) => <button key={key} type="button" aria-pressed={key === filter}
+                                onClick={() => {
+                                    setFilter(key);
+                                    setSelectionNote('');
+                                }}>{label}</button>)}
+                        </div>
+                        <input type="search" autoComplete="off" aria-label="搜索今日词汇" placeholder="搜索今日词汇"
+                               value={search} onChange={event => {
+                            setSearch(event.target.value);
+                            setSelectionNote('');
+                        }}/>
                     </div>
-                    <label>搜索今日词汇<input type="search" autoComplete="off" placeholder="在当前反馈筛选中按拼写搜索"
-                                              value={search} onChange={event => {
-                        setSearch(event.target.value);
-                        setSelectionNote('');
-                    }}/></label>
                     <div className="quick-pick" role="group" aria-label="快捷选词">
                         <div className="section-head small">
-                            <span className="muted">批量选择待复习词</span>
+                            <span className="muted">批量选词</span>
                             <div className="button-row">
                                 <a href="#prepare">已选 {words.length} / {maxTargetWords}</a>
                                 {clearSelection}
@@ -762,23 +754,21 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                             </li>;
                         })}
                     </ul> : <p className="empty">{loading || syncing ? '正在读取今日词汇…' : '当前筛选下没有匹配的词汇。'}</p>}
-                    <button className="text-button" type="button" onClick={() => void showStats()}>查看近 30 天反馈
-                    </button>
-                    {statsError && <p className="error" role="alert">{statsError}</p>}
-                    {stats && <div className="stats">
-                        <p className="muted small">覆盖 {stats.dates.length} 天{stats.dates.length > 0 && `（${stats.dates.at(-1)} 至 ${stats.dates[0]}）`} · {stats.sample_count} 条反馈
-                            · {stats.missing} 条未分类</p>
-                        <ul className="inline-list">{Object.entries(stats.counts).map(([key, count]) =>
-                            <li key={key}>{feedback[key]} {count}{stats.sample_count > 0 && `（${Math.round(100 * count / stats.sample_count)}%）`}</li>)}</ul>
-                        {stats.difficult.length > 0 && <ul className="inline-list">{stats.difficult.map(item => <li
-                            key={item.spelling}>{item.spelling} · 忘记 {item.forget} 天 · 模糊 {item.vague} 天 ·
-                            共 {item.days} 天</li>)}</ul>}
-                    </div>}
+                    <div className="study-report study-feedback">
+                        <button className="study-disclosure" type="button" aria-expanded={showFeedback}
+                                aria-controls="study-feedback" onClick={() => setShowFeedback(open => !open)}>
+                            <Icon name="chart" size={18}/>{showFeedback ? '收起' : '查看'}近 30 天反馈
+                            <Icon name="back" size={16}/>
+                        </button>
+                        <div id="study-feedback" hidden={!showFeedback}>
+                            {showFeedback && <FeedbackReport key={snapshot?.synced_at}/>}
+                        </div>
+                    </div>
                 </>}
             </section>
             <section className="surface" id="prepare" ref={prepare} aria-labelledby="create-heading">
                 <div className="section-head">
-                    <div>{!review && <p className="eyebrow">02 / 短文</p>}<h2 id="create-heading">准备练习</h2></div>
+                    <h2 id="create-heading">准备练习</h2>
                     <div className="button-row">
                         {!connected && clearSelection}
                         <span className="count">{words.length} / {maxTargetWords}</span>

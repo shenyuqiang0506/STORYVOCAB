@@ -1,8 +1,9 @@
 import {useEffect, useState} from 'react';
 import {
-    beijingDay, feedback, formatTime, masteryLabels, masteryLevels,
-    type History, type Reviews, type Session, type Statistics
+    beijingDay, formatTime, masteryLabels, masteryLevels,
+    type History, type Reviews, type Session
 } from './api';
+import {FeedbackReport} from './FeedbackReport';
 import {Icon} from './Icons';
 import {Vocabulary} from './Vocabulary';
 import type {sections} from './navigation';
@@ -158,56 +159,10 @@ function Today({session, today, onGoalSave}: {
     </>;
 }
 
-function FeedbackSummary({stats}: {stats: Statistics}) {
-    const counts = Object.entries(stats.counts).filter(([, count]) => count > 0);
-    return <>
-        <p className="report-summary muted">
-            <span>记录 {stats.dates.length} 天</span>
-            <span>已分类 {stats.sample_count} 条</span>
-            {stats.missing > 0 && <span>未分类 {stats.missing} 条</span>}
-        </p>
-        {stats.sample_count > 0 && <>
-            <div className="report-strip" aria-hidden="true">{counts.map(([key, count]) =>
-                <i key={key} data-feedback={key} style={{flexGrow: count}}/>)}</div>
-            <dl className="report-counts" aria-label="已分类反馈的数量和占比">{counts.map(([key, count]) =>
-                <div key={key} data-feedback={key}>
-                    <dt>{feedback[key] ?? '其他'}</dt>
-                    <dd>{count} <span>{(100 * count / stats.sample_count).toFixed(1)}%</span></dd>
-                </div>)}</dl>
-        </>}
-    </>;
-}
-
-const difficultPreviewSize = 5;
-
-function DifficultWords({words}: {words: Statistics['difficult']}) {
-    const [expanded, setExpanded] = useState(false);
-    const visible = expanded ? words : words.slice(0, difficultPreviewSize);
-    return <section className="report-difficult">
-        <h3>近期难词</h3>
-        <ul id="report-words">
-            {visible.map(({spelling, forget, vague}) =>
-                <li className="report-word" key={spelling}>
-                    <strong lang="en">{spelling}</strong>
-                    <span>{[forget && `忘记 ${forget} 天`, vague && `模糊 ${vague} 天`].filter(Boolean).join(' · ')}</span>
-                </li>)}
-        </ul>
-        {words.length > difficultPreviewSize && <button type="button" className="preview-toggle"
-            aria-controls="report-words" aria-expanded={expanded} onClick={() => setExpanded(open => !open)}>
-            {expanded ? '收起' : `查看全部 ${words.length} 词`} <Icon name="back" size={16}/>
-        </button>}
-    </section>;
-}
-
 function Report() {
-    const {value, status} = useResource<Statistics>('/stats/forget?days=30');
     return <section className="desk-panel study-report">
         <div className="desk-head"><h2>近 30 天墨墨反馈</h2><a href="/study/today">复习单词 <Icon name="arrow" size={16}/></a></div>
-        {status}
-        {value && (value.dates.length ? <>
-            <FeedbackSummary stats={value}/>
-            {value.difficult.length > 0 && <DifficultWords words={value.difficult}/>}
-        </> : <p className="muted">还没有墨墨反馈记录。<a href="/account">查看墨墨连接</a></p>)}
+        <FeedbackReport/>
     </section>;
 }
 

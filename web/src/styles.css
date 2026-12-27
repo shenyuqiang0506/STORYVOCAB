@@ -330,10 +330,23 @@ nav [aria-current], .account [aria-current] {
     text-wrap: pretty;
 }
 
+.wrap:has(.study-intro) {
+    padding-top: 2rem;
+}
+
+.study-intro {
+    margin-bottom: 1.35rem;
+}
+
+.study-intro h1 {
+    font-size: clamp(2rem, 4vw, 2.6rem);
+    color: var(--green);
+}
+
 @media (min-width: 850px) {
     .study-intro .update-notice {
         grid-column: 2;
-        grid-row: 1 / 4;
+        grid-row: 1;
         place-self: center end;
     }
 }
@@ -1073,7 +1086,7 @@ summary {
     background: #f8efd4;
 }
 
-.study-list, .simple-list, .history-list, .inline-list {
+.study-list, .simple-list, .history-list {
     padding: 0;
     list-style: none;
 }
@@ -1222,18 +1235,72 @@ summary {
     }
 }
 
-.stats {
-    display: grid;
-    gap: .5rem;
-    border-top: 1px solid var(--line);
-    padding-top: .7rem;
+.study-mastery {
+    padding-block: .65rem;
 }
 
-.inline-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: .45rem .8rem;
-    font-size: .82rem;
+.study-summary {
+    flex: 1 1 10rem;
+    row-gap: 0;
+}
+
+.study-summary .mastery-title {
+    font-size: 1rem;
+    min-width: max-content;
+}
+
+.study-filters input {
+    flex: 1 1 9rem;
+}
+
+.columns .memo-progress {
+    margin-block: 0;
+}
+
+.columns .memo-progress progress {
+    width: 100%;
+}
+
+.study-disclosure {
+    display: inline-flex;
+    align-items: center;
+    gap: .45rem;
+    min-height: 40px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--green);
+    font-weight: 600;
+}
+
+.study-disclosure:hover {
+    text-decoration: underline;
+    text-underline-offset: .22em;
+}
+
+.study-disclosure .ui-icon:last-child {
+    transform: rotate(-90deg);
+}
+
+.study-disclosure[aria-expanded=true] .ui-icon:last-child {
+    transform: rotate(90deg);
+}
+
+.study-feedback {
+    border-top: 1px solid var(--line);
+    padding-top: .5rem;
+}
+
+.study-feedback .report-difficult ul {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.study-feedback .report-counts {
+    column-gap: 1.1rem;
+}
+
+.study-feedback > div {
+    padding-top: .5rem;
 }
 
 .login-layout {
