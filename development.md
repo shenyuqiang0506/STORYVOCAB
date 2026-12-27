@@ -194,6 +194,14 @@ docker compose run --rm --no-deps -T -e TEST_MONGODB_URI=mongodb://mongo:27017 a
 - 学生从 `/exams?mistakes=all` 进入。用 `GET /api/papers/:id?revision=修订号&mistake=题号` 查看对应原文、单题、最近一次错选与解析。只可查看本人答错过的题。本卷有未交卷记录时不能用旧链接查看答案。
 - `POST /api/papers/:id/drills` 提交 `revision`、`previous`（上一复练轮次）、`minutes: 0` 和不重复的错题号数组 `numbers`。服务端重新核对可复练范围。用 `GET /api/papers/:id?revision=修订号&drill=1` 打开最近一次复练，只含相关篇章、选中题目及配图。`POST /api/papers/:id/drills/:attempt` 使用与整卷相同的草稿版本及判分规则。复练写入独立集合，不覆盖原卷成绩。
 
+#### 真题词汇与复练清单
+
+- `GET /api/paper-words` 按 `scope=public|private|training|queue` 读取公开卷、个人私密卷、原创专项或个人清单。可传 `exam`、`year` 筛选，或传 `paper` 和 `revision` 查看单卷。仅使用本人当前学习数据版本下已交卷且可访问的当前版。正在作答或错题复练的试卷暂时隐藏。个人短文生成的练习不计入真题词频。
+- 从可见原文、题干、选项提取词汇，排除重复展示的共用选项、填空题干和划线句。按词典和常见变形归并，按考试和年份累加，同一卷重做只算一次。错题按题号去重，关联题干、历次错选、正确选项、匹配段落、空格所在句和可定位的已授权原文依据。只回传代表性出处和题号，解析、译文、学生作答不作为词频语料。
+- 学生主动查询时，通过 `POST /api/study/word-status` 分批发送去重排序的词形，每批最多 1000 词，不带原句、卷名和题号。未查询或失败项保留未知状态。清单与成绩不触发墨墨写入。
+- `POST /api/paper-words` 使用 `action: add` 和 `items: [{word,paper_id,revision}]`，整批校验后按来源去重保存。该集合只保存账号、学习数据版本、试卷版本和词条引用。`action: remove` 接收单词数组，移除该词的全部来源，保留成绩。每批 1–1000 词。
+- `POST /api/vocabulary/flash` 传 `paper: true`、`words` 和对应的 `sources: [{id,revision}]`，每轮 1–10 词。出题及 `POST /api/reviews/flash` 判分均重新核对清单、权限和版本，按实际词形判分，更新词境掌握度。私密卷改版或删除会清理关联清单，清空学习数据同时清理 `paper_word_lists`。
+
 ### 扫描版试卷与本地识别规划
 
 **2026-12-16 决策，尚未开发。** 当前题库能读取文字版 PDF、导入已整理的 Markdown、手动添加原图。扫描件仍需先在外部识别。下列步骤是后续开发计划，按[路线图](roadmap.md#扫描版试卷分步计划)逐项验收。
