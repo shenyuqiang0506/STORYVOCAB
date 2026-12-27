@@ -173,9 +173,34 @@
 .vocab-filter a {border-radius: 8px; font-size: .91rem; padding: .5rem .7rem}
 .vocab-filter a[aria-current] {background: var(--green); color: white}
 .vocab-filter input[type=search] {width: min(14rem, 100%); margin-left: auto}
-.report-counts {display: flex; gap: 1.5rem; flex-wrap: wrap}
-.report-counts dd {margin: 0; font-size: 1.6rem; font-weight: 650}
-.report-word {display: flex; justify-content: space-between; flex-wrap: wrap; padding: .7rem 0; border-top: 1px solid var(--line)}
+.study-report .desk-head {margin-bottom: .5rem}
+.report-summary {display: flex; flex-wrap: wrap; gap: .25rem 1rem; font-size: .9rem}
+.study-report [data-feedback=FORGET] {--segment: #bf674a}
+.study-report [data-feedback=VAGUE] {--segment: #dfa64f}
+.study-report [data-feedback=FAMILIAR] {--segment: #548766}
+.study-report [data-feedback=WELL_FAMILIAR] {--segment: #214f40}
+.report-strip {display: flex; gap: 2px; border-radius: .35rem; overflow: hidden; margin: 1rem 0 .8rem}
+.report-strip i {flex-basis: 0; height: .65rem; background: var(--segment, #858b91)}
+.report-counts {display: flex; flex-wrap: wrap; gap: .75rem 2.25rem; margin: 0}
+.report-counts dt, .report-counts dd {display: flex; align-items: center; gap: .45rem; font-size: .9rem}
+.report-counts dt::before {content: ""; width: .55rem; height: .55rem; border-radius: 50%; background: var(--segment, #858b91)}
+.report-counts dd {margin: 0; font-size: 1.4rem; font-weight: 650; align-items: baseline}
+.report-counts dd span {font-size: .85rem; font-weight: 400; color: var(--muted)}
+.report-difficult {margin-top: 1.4rem}
+.report-difficult h3 {font-size: 1.08rem; margin: 0 0 .5rem}
+.report-difficult ul {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 3rem; margin: 0; padding: 0; list-style: none}
+.report-word {display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .15rem .75rem;
+    padding: .65rem 0; border-top: 1px solid var(--line)}
+.report-word span {font-size: .87rem}
+.preview-toggle {
+    display: flex; align-items: center; justify-content: center; gap: .5rem;
+    width: 100%; min-height: 44px; border: 0; border-top: 1px solid var(--line);
+    color: var(--green); background: var(--paper); font-size: .92rem; font-weight: 600;
+}
+.preview-toggle[aria-expanded=true] {position: sticky; bottom: 0; padding-bottom: env(safe-area-inset-bottom)}
+.preview-toggle:hover {background: var(--tint)}
+.preview-toggle .ui-icon {transform: rotate(-90deg)}
+.preview-toggle[aria-expanded=true] .ui-icon {transform: rotate(90deg)}
 
 @media (max-width: 1020px) {
     .today-cover {background-size: 58% auto, cover}
@@ -184,6 +209,7 @@
     .desk-panel {padding: 1.2rem}
 }
 @media (max-width: 850px) {
+    .report-difficult ul {grid-template-columns: minmax(0,1fr)}
     .topbar-inner {flex-wrap: wrap; gap: .4rem; padding-top: .65rem; padding-bottom: 0}
     .topbar-inner:not(:has(nav)) {padding-bottom: .65rem}
     .study-nav {order: 3; flex: 1 0 100%; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0}
@@ -196,6 +222,12 @@
     .vocab-filter input[type=search] {width: 100%}
 }
 @media (max-width: 620px) {
+    .study-report .desk-head h2 {font-size: 1.04rem}
+    .report-summary {font-size: .82rem; column-gap: .75rem}
+    .report-counts {column-gap: 1.1rem}
+    .report-counts dd {font-size: 1.15rem; gap: .3rem}
+    .report-counts dd span {font-size: .78rem}
+    .report-difficult {margin-top: 1rem}
     .study-nav a {flex-direction: column; gap: .18rem; font-size: clamp(.66rem, 2.95vw, .79rem); min-height: 62px}
     .study-nav .ui-icon {display: block}
     .user-actions {gap: .75rem}
