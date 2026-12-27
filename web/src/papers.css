@@ -147,6 +147,25 @@ body:has(.paper-dialog[open]) {
     background: rgb(13 36 30 / 40%);
 }
 
+.private-editor {
+    --pad: clamp(1rem, 2vw, 1.55rem);
+    --canvas: #f5f6ee;
+    font-size: .92rem;
+    background: var(--paper);
+}
+
+.private-editor h2 {font-size: 1.12rem}
+.private-editor button:not(.button) {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: .45rem .75rem;
+    background: var(--paper);
+    color: var(--green);
+    font-size: .86rem;
+}
+.private-editor button:not(.button):enabled:hover {background: var(--tint)}
+.private-editor .paper-actions button {min-height: 42px}
+
 .paper-editor {
     height: 100%;
     display: flex;

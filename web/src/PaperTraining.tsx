@@ -61,6 +61,7 @@ function PaperTraining({owner,path,revision,sheet,attempt,onAttempt,drill,paperI
     const {draft,change,seconds,status,error,conflict,submitting,retry,submit} = usePaperAttempt(owner,path,revision,attempt,onAttempt);
     const [review,setReview] = useState(0);
     const {score} = attempt;
+    const base = sheet.private ? '/exams?library=private&' : '/exams?';
     const {responses} = draft;
     const locked = !!score || submitting || seconds<=0 || conflict;
     const questions = sheet.sections.flatMap((s,i)=>s.questions.map(q=>({number:q.number,label:q.label,section:i})));
@@ -99,8 +100,8 @@ function PaperTraining({owner,path,revision,sheet,attempt,onAttempt,drill,paperI
             <div className="exam-review-actions">
                 {reference && <button className="button subtle" onClick={()=>jump(reference.section,reference.number)}>查看参考译文</button>}
                 {!!wrong.length && <button className="button subtle" onClick={()=>jump(wrong[0].section,wrong[0].number)}>查看错题解析</button>}
-                <a className="button primary" href={'/exams?mistakes='+paperId}>{wrong.length ? '本卷错题复练' : '本卷错题本'}</a>
-                {drill && <a href={'/exams?paper='+paperId+'&v='+revision}>查看原卷成绩</a>}
+                <a className="button primary" href={base+'mistakes='+paperId}>{wrong.length ? '本卷错题复练' : '本卷错题本'}</a>
+                {drill && <a href={base+'paper='+paperId+'&v='+revision}>查看原卷成绩</a>}
             </div>
             {!drill && <Start {...{path,revision,attempt,onAttempt,sheet}}/>}
         </> : <div className="exam-bar">

@@ -16,7 +16,7 @@ import {useResource} from './useResource';
 import {UpdateNotice} from './Updates';
 import {useGlobalJob, useResumeTodayJob} from './useGenerationJob';
 import {useTodaySnapshot} from './useTodaySnapshot';
-import {ExamPapers} from './ExamPapers';
+import {ExamLibraryLink, ExamPapers} from './ExamPapers';
 import {MaimemoProgress} from './MaimemoProgress';
 
 const dayLabel = new Intl.DateTimeFormat('zh-CN', {
@@ -198,6 +198,7 @@ export function Platform({section, session, onGoalSave}: {
     return <div className="study-desk">
         {path === '/' ? <Today key={today} session={session} today={today} onGoalSave={onGoalSave}/> : <>
             <header className="desk-intro"><Icon name={icon} size={30}/><h1>{title}</h1>
+                {path === '/exams' && <ExamLibraryLink/>}
                 {path === '/vocabulary' && <a className="button subtle import-reading" href="/study/today">选词练习 <Icon name="arrow" size={16}/></a>}
                 {path === '/reading' && <a className="button subtle import-reading" href="/study/today?start=import">
                     <Icon name="plus" size={16}/>导入文章</a>}

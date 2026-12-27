@@ -11,7 +11,7 @@ type Miss = {
 };
 type Group = {
     _id:string; revision:number; title:string; exam:keyof typeof examNames|'personal'; year:number; edition:string;
-    active:boolean; run:number; training:boolean; questions:Miss[];
+    active:boolean; run:number; training:boolean; questions:Miss[]; private?:boolean;
 };
 export type Mistake = Pick<Miss,'number'|'wrong_count'|'resolved'> & {selected:string; key:string; solution?:PaperSolution};
 
@@ -50,7 +50,7 @@ function MistakeGroup({group,questions,search}: {group:Group;questions:Miss[];se
     }
     return <section className="desk-panel mistake-group">
         <h3>{group.title}</h3>
-        <small>{group.exam==='personal'?'个人短文':examNames[group.exam]} · {group.year} 年 {group.edition} · {questions.length} 道错题</small>
+        <small>{group.private && '私密试卷 · '}{group.exam==='personal'?'个人短文':examNames[group.exam]} · {group.year} 年 {group.edition} · {questions.length} 道错题</small>
         <div className="mistake-actions">
             {active ? <a href={base+'&drill=1'} className="button primary">继续复练</a> :
                 training ? <a href={base} className="button primary">继续整卷作答</a> : <>
@@ -88,7 +88,8 @@ export function PaperMistakes({params,version}: {params:URLSearchParams;version:
     const paper = params.get('mistakes');
     const exam = params.get('exam') ?? '';
     const state = params.get('state') ?? 'all';
-    const groups = (value?.items ?? []).filter(g=>(paper==='all'||g._id===paper) && (!exam || g.exam===exam));
+    const mine = params.get('library')==='private';
+    const groups = (value?.items ?? []).filter(g=>(!mine || g.private) && (paper==='all'||g._id===paper) && (!exam || g.exam===exam));
     const all = groups.flatMap(g=>g.questions);
     const pending = all.filter(q=>!q.resolved).length;
     const visible = groups.map(group=>({group,questions:group.questions.filter(q=>
@@ -102,8 +103,8 @@ export function PaperMistakes({params,version}: {params:URLSearchParams;version:
     return <>
         <section className="desk-panel exam-library">
             <div className="desk-head">
-                <h2><Icon name="paper" size={21}/>个人错题本</h2>
-                <a href="/exams">返回试卷库</a>
+                <h2><Icon name="paper" size={21}/>{mine?'私密试卷错题本':'个人错题本'}</h2>
+                {mine ? <a href="/exams?library=private">返回私密题库</a> : <a href="/exams">返回试卷库</a>}
             </div>
             <p className="muted small">只收录答错的客观题。再次答对后标记为已订正，未答不改变状态。复练保留原卷成绩。</p>
             <div className="mistake-filters">
@@ -112,10 +113,10 @@ export function PaperMistakes({params,version}: {params:URLSearchParams;version:
                         .map(([key,label,count])=><button key={key} aria-pressed={state===key} onClick={()=>change('state',key)}>
                             {label} {count}</button>)}
                 </div>
-                {paper!=='all' ? <a href="/exams?mistakes=all">查看全部试卷的错题</a> :
+                {paper!=='all' ? <a href={mine?'/exams?library=private&mistakes=all':'/exams?mistakes=all'}>{mine?'查看全部私密试卷的错题':'查看全部试卷的错题'}</a> :
                     <select aria-label="筛选错题考试" value={exam} onChange={e=>change('exam',e.target.value)}>
                         <option value="">全部考试</option>
-                        <option value="personal">个人短文</option>
+                        {!mine && <option value="personal">个人短文</option>}
                         {Object.entries(examNames).map(([k,v])=><option key={k} value={k}>{v}</option>)}
                     </select>}
             </div>
