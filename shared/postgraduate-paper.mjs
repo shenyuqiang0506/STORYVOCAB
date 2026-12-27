@@ -1,7 +1,13 @@
-// Normalize only for preview. The original page markers, layout and OCR remain editable.
+// Some PDF fonts encode ordinary Han characters as look-alike radical glyphs.
+// Normalize just those glyphs. Keep punctuation and the editable source intact.
+const pdfRadicals = {'⻓':'长','⺠':'民','⻔':'门','⻋':'车','⻚':'页','⻅':'见','⻛':'风','⻥':'鱼','⻦':'鸟','⻢':'马'};
+function normalizeGlyphs(line) {
+    return line.replace(/[\u2e80-\u2fd5]/gu,c=>pdfRadicals[c] ?? c.normalize('NFKC'));
+}
+
 export function paperLines(text, lineNumbers) {
     return text.replace(/[\u200b\ufeff]/g, '').split(/\r\n?|\n/)
-        .map(line => line.trim().replace(/^#{1,6}\s+/, ''))
+        .map(line => normalizeGlyphs(line.trim().replace(/^#{1,6}\s+/, '')))
         .filter((line, index) => {
             if (!line || /^(?:<!--\s*page\s*\d+\s*-->|-{3,}|\[\]:)$/i.test(line)) return false;
             lineNumbers?.push(index);
@@ -16,7 +22,7 @@ const readingStart = /^Section\s+(?:II|Ⅱ|2)\s+Reading Comprehension\b/i;
 const translationStart = /^Section\s*(?:III|Ⅲ|3)\s*[:：.-]?\s*Translation\b/i;
 const writingStart = /^Section\s*(?:IV|Ⅳ|4)\s*[:：.-]?\s*Writing\b/i;
 const subjectiveNumber = /^(?:[（(](4[6-9]|5[0-2])[）)]|(4[6-9]|5[0-2])(?:[.．、:：)）]|\s+(?=Directions)|$))\s*/i;
-export const answerHeading = /^(?:.{0,75}试题答案|(?:.{0,65}英语\s*[（(]?[一二12][）)]?\s*(?:试题)?)?参考答案(?:及解析)?|答案与解析)[：:]?$/;
+export const answerHeading = /^(?:.{0,75}(?:试题|真题)答案|(?:.{0,65}(?:英语\s*(?:[（(]?[一二12][）)]?|[四六]级)|CET-?[46])(?:考试)?\s*(?:试题|真题)?)?参考答案(?:及解析|与解析)?|【参考答案】|答案与解析|Answer Key)[：:]?$/i;
 
 // The reference can span several pages. Stop on unexpected labels so that
 // model essays or a second set of answers never become part of the translation.
@@ -56,7 +62,7 @@ export function splitExamDocument(input) {
     let exam = label === '一' || label === '1' ? 'postgraduate1' : label ? 'postgraduate2' :
         /英语四级|CET-?4/i.test(cover) ? 'cet4' : /英语六级|CET-?6/i.test(cover) ? 'cet6' : undefined;
     const year = cover.match(/(?:19|20)\d{2}年/)?.[0].slice(0, 4);
-    let index = lines.findIndex(line => answerHeading.test(line.replace(/^[#\s]+/, '').trim()));
+    let index = lines.findIndex(line => answerHeading.test(normalizeGlyphs(line.replace(/^[#\s]+/, '').trim())));
     if (!exam) {
         const body = lines.slice(0,index<0 ? lines.length : index).map(s=>s.replace(/^[#\s]+/,''));
         if (body.some(s=>readingStart.test(s)) && body.some(s=>translationStart.test(s) || writingStart.test(s) ||

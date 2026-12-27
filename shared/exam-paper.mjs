@@ -1,4 +1,4 @@
-import {parseCetPaper} from './cet-paper.mjs';
+import {parseCetPaper, parseCetWhole, cetKeys, cetTranslation} from './cet-paper.mjs';
 import {parseFullPaper, paperLines, splitExamDocument, englishTwoKeys, answerHeading} from './postgraduate-paper.mjs';
 
 export {splitExamDocument};
@@ -11,17 +11,17 @@ export const paperStates = {draft: '草稿', reviewed: '已校对', published: '
 export function studentSections(sections, indices) {
     return sections.filter((_, i) => indices.includes(i)).map(({title, kind, passage, questions, choices, mode, order}) => ({
         title, kind: kind ?? 'reading', passage, ...(choices && {choices}), ...(mode && {mode}), ...(order && {order}),
-        questions: questions.map(({number, stem, options}) => ({number, stem, options}))
+        questions: questions.map(({number, stem, options, label}) => ({number, stem, options, ...(label && {label})}))
     }));
 }
 
 // OCR can append an answer line to the last option. Flag common markers for human review.
 export function hasAnswerMarker(value) {
-    return /(?:答案|解析|译文|范文)\s*[:：]|【(?:参考答案|答案|解析|参考译文|参考范文)】|^(?:参考)?(?:译文|范文)\s*$|\b(?:answer key|correct answer)\s*:|\banswer\s*:\s*(?:\[[A-Z]\]|[A-Z](?=[.,;，。；]|$)|$)/im.test(value);
+    return /(?:答案|解析|译文|范文)\s*[:：]|【(?:参考答案|答案|解析|参考译文|参考范文)】|^(?:参考)?(?:译文|范文)\s*$|^(?:sample|model|reference)\s+(?:translation|essay|answer)\s*(?:[:：]|$)|\b(?:answer key|correct answer)\s*:|\banswer\s*:\s*(?:\[[A-Z]\]|[A-Z](?=[.,;，。；]|$)|$)/im.test(value);
 }
 export const paperImageLimits = {perFile: 4 * 1024 ** 2, total: 6 * 1024 ** 2, pixels: 24_000_000};
 
-function parseKeys(raw, issues, full) {
+function parseKeys(raw, issues, full, cet) {
     const keys = new Map();
     function add(id, answer, explanation = '') {
         if (keys.has(id)) {
@@ -31,8 +31,9 @@ function parseKeys(raw, issues, full) {
     }
     const lines = paperLines(raw);
     const singleTranslation = full?.some(s=>s.kind==='translation' && s.questions.length===1);
-    const {objective,translation:reference} = singleTranslation ? englishTwoKeys(lines,issues) : {objective:lines};
-    if (reference) add(46,reference);
+    const {objective,translation:reference} = cet ? cetKeys(lines,issues) :
+        singleTranslation ? englishTwoKeys(lines,issues) : {objective:lines};
+    if (reference) add(cet ? cetTranslation : 46,reference);
     for (const original of objective) {
         if (answerHeading.test(original)) continue;
         if (full && /^(?:Section\s+(?:I+|Ⅰ|Ⅱ|[12])\s+.+|Part [ABC]|\d{4}\s*年.*考试)$/i.test(original)) continue;
@@ -108,15 +109,18 @@ export function parsePaper(source, answers = '', imageNumbers = [], exam) {
     const doc = splitExamDocument(source);
     const lineNumbers = [];
     const lines = paperLines(doc.source, lineNumbers);
-    const full = parseFullPaper(lines, lineNumbers, doc.exam ?? exam, parseReading, issues, imageNumbers);
-    if (full && exam && doc.exam && doc.exam!==exam) issues.push('题面与所选考试类型不一致，请核对卷别。');
-    const sections = full ?? parseCetPaper(lines,lineNumbers,parseReading,issues) ?? parseReading(lines.join('\n'), issues);
+    const cet = parseCetWhole(lines,lineNumbers,parseReading,issues,imageNumbers);
+    const full = cet ? null : parseFullPaper(lines, lineNumbers, doc.exam ?? exam, parseReading, issues, imageNumbers);
+    if (((full || cet) && exam && doc.exam && doc.exam!==exam) || (cet && (exam ?? doc.exam)?.startsWith('postgraduate'))) {
+        issues.push('题面与所选考试类型不一致，请核对卷别。');
+    }
+    const sections = cet ?? full ?? parseCetPaper(lines,lineNumbers,parseReading,issues) ?? parseReading(lines.join('\n'), issues);
     if (doc.answers && answers.trim()) issues.push('原卷和答案栏都有答案，请只保留一份。');
-    const keys = parseKeys(answers.trim() || doc.answers, issues, full);
+    const keys = parseKeys(answers.trim() || doc.answers, issues, full, cet);
     const numbers = new Set();
     let last, answered = 0;
     const count = sections.reduce((total, s) => total + s.questions.length, 0);
-    if (!count && !full && source.trim()) issues.push('未识别到题目，请将题号和题干放在行首，如 21. What …');
+    if (!count && !full && !cet && source.trim()) issues.push('未识别到题目，请将题号和题干放在行首，如 21. What …');
     for (const group of sections) {
         if (!group.passage) issues.push(group.title + ' 缺少原文。');
         if (hasAnswerMarker(group.passage)) issues.push(group.title + ' 原文中疑似包含答案，请移至参考答案栏。');
@@ -124,22 +128,23 @@ export function parsePaper(source, answers = '', imageNumbers = [], exam) {
         const used = new Set(group.order?.filter(v=>typeof v==='string'));
         for (const item of group.questions) {
             const {number} = item;
-            const label = '第 ' + number + ' 题';
+            const unnumbered = cet && (group.kind==='writing' || group.kind==='translation');
+            const label = unnumbered ? group.title : '第 ' + number + ' 题';
             if ([item.stem, ...Object.values(item.options)].some(hasAnswerMarker)) {
                 issues.push(label + ' 题面中疑似包含答案，请移至参考答案栏。');
             }
             if (!number || numbers.has(number)) issues.push('题号无效或重复，请检查' + label + '。');
-            else if (last !== undefined && number !== last + 1) {
+            else if (!unnumbered && last !== undefined && number !== last + 1) {
                 issues.push('第 ' + last + ' 题之后应为第 ' + (last + 1) + ' 题，请核对题号。');
             }
-            last = number;
+            if (!unnumbered) last = number;
             numbers.add(number);
             if (group.kind === 'writing') {
                 if (keys.has(number)) issues.push(label + ' 为写作题，请单独保留范文。');
                 continue;
             }
             if (!item.stem) issues.push(label + ' 缺少题干。');
-            if (!group.kind || group.kind === 'cloze') {
+            if (!group.kind || group.kind === 'cloze' || group.kind==='listening') {
                 const missing = [...'ABCD'].filter(k => !item.options[k]);
                 if (missing.length) issues.push(label + ' 缺少选项 ' + missing.join('、') + '。');
             }
@@ -152,7 +157,9 @@ export function parsePaper(source, answers = '', imageNumbers = [], exam) {
                 if (group.kind==='matching' && used.has(key.answer)) issues.push(label + ' 与已给段落或其他题答案重复。');
                 used.add(key.answer);
             } else if (group.kind === 'translation') {
-                if (/^[A-Z]$/i.test(key.answer) || (group.questions.length===1 && !/\p{Script=Han}/u.test(key.answer))) {
+                if (cet && !/[A-Za-z]{2,}/.test(key.answer)) {
+                    issues.push('汉译英请填写英文参考译文。');
+                } else if (!cet && (/^[A-Z]$/i.test(key.answer) || (group.questions.length===1 && !/\p{Script=Han}/u.test(key.answer)))) {
                     issues.push(label + ' 请填写中文参考译文。');
                 }
             } else if (!item.options[key.answer]) {
