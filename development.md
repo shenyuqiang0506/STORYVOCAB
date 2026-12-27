@@ -117,9 +117,23 @@ docker compose run --rm --no-deps -T -e TEST_MONGODB_URI=mongodb://mongo:27017 a
 | `GET /api/admin/papers/:id` | 获取管理员校对所需的完整文本、文件名、元数据与修订号。 |
 | `POST /api/admin/papers` | `action` 为 `create`、`save`、`review`、`publish`、`unpublish`、`archive`、`reopen` 或 `delete`。除新建外均需 `id` 和 `revision`。仅草稿允许编辑与删除，删除需 `confirmed: true`。 |
 
-草稿写入可带 `images` 数组，每项包含 `number`（题号）、`filename` 和 `data`（PNG 或 JPEG 的 Base64 数据 URL）。省略数组可保留已有附件，传空数组清空。附件与题面同文档写入，列表只返回 `image_count`。仅题库保存接口在管理员鉴权后使用 9 MB 请求限制，Nginx 同步配置，其他 API 仍为 256 KB。
+草稿写入可带 `images` 数组，每项包含 `number`（题号）、`filename` 和 `data`（PNG 或 JPEG 的 Base64 数据 URL）。省略数组可保留已有附件，传空数组清空。附件与题面同文档写入，列表只返回 `image_count`。管理题库与私密题库的保存接口分别在管理员和学生鉴权后按 9 MB 限制解析请求，Nginx 同步配置，其他 API 仍为 256 KB。
 
 以上三条路由均复用 `requireAdmin`。MongoDB 的 `exam_papers` 集合按规范化原文摘要去重。前后端共用 `shared/exam-paper.mjs`，后台根据已存原文与答案重新校验后才能标记已校对。已校对或归档的试卷需先恢复草稿才能编辑。修订号用于并发保护，不保存历史版本。摘要重复和修订冲突返回 409。审计记录包含操作类型、试卷 ID、修订号和时间，发布时另存篇章序号和题数，下架时记录原因。
+
+#### 学生私密题库
+
+入口为 `/exams?library=private`。私密试卷和管理员供卷共用编辑器、文件读取、预览及服务端校验。提取文字和预览在浏览器完成。只有用户点击保存才提交表单、文件名与附图。数据库使用独立的 `private_papers` 集合，按 `user_id` 和 `history_version` 隔离及去重，不进入公开列表、管理员题库或全站词频统计。
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /api/private-papers` | 按 `exam`、`year`、`kind`、`q` 检索，按最近更新倒序，每页 15 份。列表只返回元数据、题型、校对数量和进度。整卷也可按其中任一题型检索。 |
+| `GET /api/private-papers/:id` | 仅本人可读取可编辑的原稿和答案。作答或复练中返回 409，其他账号访问返回 404。 |
+| `POST /api/private-papers` | `action` 支持 `create`、`save` 和 `delete`。更新和删除均需 `id` 及当前 `version`，删除还需 `confirmed: true`。保存草稿用 `ready: false`，校对通过后用 `ready: true` 保存为可练习试卷。 |
+
+- 每次更新递增编辑版本 `version`。题面、考试类型、答案、附图或练习状态有变化时才递增练习版本 `revision`，避免改名、改年份或卷别时丢失成绩。版本过期后无法继续打开旧题面和旧成绩。
+- 练习共用 `/api/papers/:id` 及其作答和复练接口，交卷前不会下发答案、原文件名、解析或译文。交卷后展示本次练习范围内本人提供的内容。私密错题入口为 `/exams?library=private&mistakes=all`。
+- 删除试卷会清理本卷所有版本的作答与复练记录。清空账号学习数据会清理私密题库、附图和练习记录。
 
 #### 题库发布与学生端试卷库
 
@@ -176,7 +190,7 @@ docker compose run --rm --no-deps -T -e TEST_MONGODB_URI=mongodb://mongo:27017 a
 
 - 管理员可在答案栏按题号填写，例如 `21B | 说明地点 | 依据: A garden opened beside the library. | A: 未提到车站 | B: 地点与原文一致`。原有自由文本解析继续可用。只有逐字匹配本篇原文的依据才能定位，其他内容按普通文字显示。没有解析时不推测理由。
 - 发布时 `share_explanations`、`share_translations` 分别控制客观题解析和参考译文。只有显式传入布尔值 `true` 才会选取对应内容。学生题面不含解析，交卷后仅在本次作答范围内提供 `solutions`。下架会撤销访问并清除已发布解析。重新发布需要重新确认。
-- `GET /api/paper-mistakes` 读取本账号当前学习数据版本下的整卷与错题复练记录，只展示仍在架且发布版本匹配的试卷。按原题号合并客观题作答，保留累计错误次数、最近一次错选时间及订正状态。空白和主观题不参与统计，最近一次非空作答决定是否已订正。列表不含答案。
+- `GET /api/paper-mistakes` 读取本账号当前学习数据版本下的整卷与错题复练记录，只展示当前仍可访问且版本匹配的试卷、专项和个人练习。按原题号合并客观题作答，保留累计错误次数、最近一次错选时间及订正状态。空白和主观题不参与统计，最近一次非空作答决定是否已订正。列表不含答案。
 - 学生从 `/exams?mistakes=all` 进入。用 `GET /api/papers/:id?revision=修订号&mistake=题号` 查看对应原文、单题、最近一次错选与解析。只可查看本人答错过的题。本卷有未交卷记录时不能用旧链接查看答案。
 - `POST /api/papers/:id/drills` 提交 `revision`、`previous`（上一复练轮次）、`minutes: 0` 和不重复的错题号数组 `numbers`。服务端重新核对可复练范围。用 `GET /api/papers/:id?revision=修订号&drill=1` 打开最近一次复练，只含相关篇章、选中题目及配图。`POST /api/papers/:id/drills/:attempt` 使用与整卷相同的草稿版本及判分规则。复练写入独立集合，不覆盖原卷成绩。
 
@@ -189,7 +203,7 @@ docker compose run --rm --no-deps -T -e TEST_MONGODB_URI=mongodb://mongo:27017 a
 | 使用场景 | 识别位置与流程 | 哪些资料离开设备 |
 | --- | --- | --- |
 | 管理员长期供卷 | Mac 选择多份 PDF，逐卷识别，导出可编辑的 Markdown 和题图。管理员预览、修订后保存到题库草稿。 | 首版沿用现有保存接口，仅提交确认过的题面、答案、文件名、元数据及所选附件。原始 PDF 留在 Mac。 |
-| 用户私密导入 | 浏览器选择文件和页码，逐页识别、对照和编辑，可导出文字或将选中段落填入「粘贴短文」。 | 识别期间不上传 PDF、页面图像或识别内容。用户主动提交练习时才发送所选内容。后续个人试卷保存需单独确认，按账号隔离。 |
+| 用户私密导入 | 浏览器选择文件和页码，逐页识别、对照和编辑，可导出文字或将选中段落填入「粘贴短文」。 | 识别期间不上传 PDF、页面图像或识别内容。用户主动提交练习时才发送所选内容。个人试卷需主动保存，按账号隔离。 |
 | 可选的远程任务 | 有异地供卷需求时再增加管理端队列。管理员可选择暂存原卷，由已授权的 Mac 主动领取。 | 需事先说明传输路径、保存期限和删除方式。默认仅接收管理员供卷，普通用户的私密文件不进入该队列。 |
 
 #### 第一步　先验证一份试卷
