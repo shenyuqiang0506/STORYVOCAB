@@ -1,7 +1,7 @@
 import {useState} from 'react';
 import type {PaperImage, StudentSection, PaperSolution} from '../../shared/exam-paper.mjs';
 import {PostgraduateSheet} from './PostgraduateSheet';
-import {WordBank, LongMatch} from './CetSheet';
+import {WordBank, LongMatch, ListeningAudio} from './CetSheet';
 import './exam-papers.css';
 
 export type Sheet = {exam?:string; minutes?:number; sections: StudentSection[]; images: Pick<PaperImage, 'number' | 'data'>[]};
@@ -71,17 +71,19 @@ function Question({question,section,work,locate}: {
     const note = work.solutions?.[number];
     if (kind === 'translation' || kind === 'writing') {
         const writing = kind==='writing';
-        const words = writing ? value.match(/[A-Za-z]+(?:[-'’][A-Za-z]+)*/g)?.length ?? 0 : 0;
+        const english = writing || question.label==='翻译';
+        const words = english ? value.match(/[A-Za-z]+(?:[-'’][A-Za-z]+)*/g)?.length ?? 0 : 0;
         return <div className="exam-text">
             {work.score ? <>
                 <strong>{writing ? '我的作文' : '我的译文'}</strong>
                 <div className="exam-response">{value.trim() ? value : '未作答'}</div>
             </> :
-                <textarea aria-label={'第 '+number+' 题作答'} value={value} maxLength={5000}
+                <textarea aria-label={(question.label ?? '第 '+number+' 题')+'作答'} value={value} maxLength={5000}
+                    lang={english?'en':'zh-CN'}
                     rows={writing || section.questions.length===1 ? 12 : 4} disabled={work.locked}
-                    placeholder={writing ? '在这里写下你的作文…' : '在这里输入译文…'}
+                    placeholder={writing ? '在这里写下你的作文…' : english ? '在这里输入英文译文…' : '在这里输入译文…'}
                     onChange={e=>work.answer(number,e.target.value)}/>}
-            <small>主观题 · 不自动判分 · {writing && '约 '+words+' 词 · '}{value.length} / 5000 字符</small>
+            <small>主观题 · 不自动判分 · {english && '约 '+words+' 词 · '}{value.length} / 5000 字符</small>
             {work.score && !writing && (note?.translation ? <Solution note={note}/> :
                 <small className="exam-no-note">本题未公开参考译文。</small>)}
         </div>;
@@ -125,7 +127,8 @@ export function PaperSheet({sections, images, work, exam}: Sheet & {work?:Work})
     const section = sections[index] ?? sections[0];
     const start = quote ? section.passage.indexOf(quote) : -1;
     const focused = section.kind==='cloze' || (section.kind==='matching' && section.choices) ||
-        (section.kind==='reading' && exam?.startsWith('postgraduate'));
+        section.kind==='listening' || (section.kind==='reading' &&
+            (exam?.startsWith('postgraduate') || sections.some(s=>s.kind==='bank' || s.kind==='listening')));
     const pictures = new Map(images.map(image => [image.number, image.data]));
     function select(i:number) {
         setQuote('');
@@ -139,6 +142,7 @@ export function PaperSheet({sections, images, work, exam}: Sheet & {work?:Work})
             </select> : <h3>{section.title}</h3>}
             <span>{sections.length > 1 ? `第 ${index+1} / ${sections.length} 部分` : `共 ${section.questions.length} 题`}</span>
         </div>
+        {work && sections.some(s=>s.kind==='listening') && <ListeningAudio visible={section.kind==='listening'}/>}
         {section.order && work?.score && <div className="pg-order" aria-label="段落顺序核对">
             <strong>{section.questions.length===5?'正确顺序':'本题位置'}</strong>
             {section.order.map(pos=>typeof pos==='string' ? <span key={pos}>{pos} <small>固定</small></span> :
@@ -149,7 +153,7 @@ export function PaperSheet({sections, images, work, exam}: Sheet & {work?:Work})
         work && !work.score && section.kind==='bank' ? <WordBank key={index} section={section} work={work} pictures={pictures}/> :
         work && !work.score && section.kind==='longMatch' ? <LongMatch key={index} section={section} work={work} pictures={pictures}/> :
         <div className="exam-columns">
-            <article lang="en" key={index}>{start<0 ? section.passage : <>
+            <article lang={section.kind==='translation' && exam?.startsWith('cet') ? 'zh-CN' : 'en'} key={index}>{start<0 ? section.passage : <>
                 {section.passage.slice(0,start)}<mark id="exam-evidence">{quote}</mark>{section.passage.slice(start+quote.length)}
             </>}</article>
             {!work && section.kind==='bank' ? <div>
@@ -159,8 +163,8 @@ export function PaperSheet({sections, images, work, exam}: Sheet & {work?:Work})
                 {section.questions.map(q=>pictures.has(q.number) && <img key={q.number} alt={'第 '+q.number+' 题配图'} src={pictures.get(q.number)}/>)}
             </div> : <div>{!work && section.kind==='longMatch' && <p>匹配下列陈述与原文段落。同一段可多次使用。</p>}
             {section.questions.map(q => <section className="exam-question" id={'exam-q-'+q.number} key={q.number}>
-                <h4>{section.kind==='bank' || section.kind==='cloze' || (section.kind==='matching' && section.mode!=='correspondence') ? <b>第 {q.number} 空</b> : <><b>{q.number}.</b> {q.stem}</>}</h4>
-                {pictures.has(q.number) && <img alt={'第 ' + q.number + ' 题配图'} src={pictures.get(q.number)}/>}
+                <h4>{section.kind==='bank' || section.kind==='cloze' || (section.kind==='matching' && section.mode!=='correspondence') ? <b>第 {q.number} 空</b> : <><b>{q.label ?? q.number+'.'}</b> {q.stem}</>}</h4>
+                {pictures.has(q.number) && <img alt={(q.label ?? '第 '+q.number+' 题')+'配图'} src={pictures.get(q.number)}/>}
                 {work ? <Question locate={locate} question={q} section={section} work={work}/> :
                     Object.entries(q.options).map(([letter, option]) =>
                         <p key={letter} lang="en"><span>{letter}</span>{option}</p>)}

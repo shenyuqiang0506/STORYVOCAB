@@ -1,5 +1,34 @@
-import {useLayoutEffect, useRef, useState} from 'react';
+import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {initialQuestion, reveal, type SheetProps as Props} from './sheetNavigation';
+
+// A recording belongs only to the current page. Never include it in a draft.
+export function ListeningAudio({visible}:{visible:boolean}) {
+    const player = useRef<HTMLAudioElement>(null);
+    const picker = useRef<HTMLInputElement>(null);
+    const [recording,setRecording] = useState<{url:string;name:string}>();
+    const [error,setError] = useState(false);
+    useEffect(()=>()=>{
+        if (recording) URL.revokeObjectURL(recording.url);
+    },[recording]);
+    useEffect(()=>{
+        if (!visible) player.current?.pause();
+    },[visible]);
+    return <div className="cet-recording" hidden={!visible}>
+        <input ref={picker} type="file" accept="audio/*" hidden aria-label="听力音频" onChange={e=>{
+            const file = e.target.files?.[0];
+            e.target.value='';
+            if (!file) return;
+            setError(false);
+            setRecording({url:URL.createObjectURL(file),name:file.name});
+        }}/>
+        <button type="button" className="button subtle" onClick={()=>picker.current?.click()}>
+            {recording ? '更换音频' : '选择本机听力音频'}</button>
+        <small>{recording?.name ?? '也可用其他设备播放。音频只在本机使用，刷新后需重新选择。'}</small>
+        {recording && <audio ref={player} controls preload="metadata" src={recording.url}
+            aria-label="听力播放" onError={()=>setError(true)}/>}
+        {error && <p role="alert" className="error">无法播放，请改用浏览器支持的音频文件。</p>}
+    </div>;
+}
 
 export function WordBank({section,work,pictures}:Props) {
     const {questions,choices,passage} = section;

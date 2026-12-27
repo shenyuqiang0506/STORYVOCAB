@@ -12,10 +12,21 @@ function duration(seconds:number) {
     return parts.map(n=>String(n).padStart(2,'0')).join(':');
 }
 
+function suggestedMinutes({exam,sections,minutes}:Sheet) {
+    if (minutes) return minutes;
+    if (exam==='postgraduate2' && sections.length===9 && sections[6].kind==='translation') return 180;
+    if (exam?.startsWith('cet') && sections.some(s=>s.kind!=='reading')) {
+        const byKind:Partial<Record<Sheet['sections'][number]['kind'],number>> = {
+            bank:10,longMatch:15,reading:7.5,listening:exam==='cet4'?25:30,writing:30,translation:30
+        };
+        return Math.ceil(sections.reduce((n,s)=>n+(byKind[s.kind] ?? 0),0)) || 30;
+    }
+    return 30;
+}
+
 function Start({path,revision,attempt,onAttempt,sheet}: Pick<Training,'sheet'|'path'|'revision'|'attempt'|'onAttempt'>) {
+    const suggested = suggestedMinutes(sheet);
     const cet = sheet.sections.every(s=>s.kind==='bank' || s.kind==='longMatch');
-    const fullEnglishTwo = sheet.exam==='postgraduate2' && sheet.sections.length===9 && sheet.sections[6].kind==='translation';
-    const suggested = sheet.minutes ?? (cet ? sheet.sections.reduce((n,s)=>n+(s.kind==='bank'?10:15),0) : fullEnglishTwo ? 180 : 30);
     const [timed,setTimed] = useState(attempt ? !!attempt.deadline : cet || !!sheet.minutes);
     const [minutes,setMinutes] = useState(attempt?.deadline ?
         String((Date.parse(attempt.deadline)-Date.parse(attempt.started_at))/60000) : String(Math.min(240,suggested)));
@@ -40,7 +51,8 @@ function Start({path,revision,attempt,onAttempt,sheet}: Pick<Training,'sheet'|'p
             value={minutes} onChange={e=>setMinutes(e.target.value)}/> 分钟</label>}
         <button className="button primary" disabled={busy}>{busy ? '正在打开…' : attempt ? '再练一次' : '开始作答'}</button>
         <small>{timed ? '可设 1–240 分钟。离开页面仍计时，到时按已保存的答案自动交卷。' :
-            '不限时，自动保存作答和当前篇章，可随时回来继续。'}交卷后仅客观题自动判分。</small>
+            '不限时，自动保存作答和当前篇章，可随时回来继续。'}交卷后仅客观题自动判分。
+            {sheet.sections.some(s=>s.kind==='listening') && '听力音频需自备，可在听力部分选择本机文件。'}</small>
         {error && <p className="error" role="alert">{error}</p>}
     </form>;
 }
@@ -51,7 +63,7 @@ function PaperTraining({owner,path,revision,sheet,attempt,onAttempt,drill,paperI
     const {score} = attempt;
     const {responses} = draft;
     const locked = !!score || submitting || seconds<=0 || conflict;
-    const questions = sheet.sections.flatMap((s,i)=>s.questions.map(q=>({number:q.number,section:i})));
+    const questions = sheet.sections.flatMap((s,i)=>s.questions.map(q=>({number:q.number,label:q.label,section:i})));
     const wrong = questions.filter(({number})=>score?.keys[number] && responses[number] && responses[number]!==score.keys[number]);
     const reference = questions.find(q=>attempt.solutions?.[q.number]?.translation);
     const done = questions.filter(q=>responses[q.number]?.trim()).length;
@@ -106,12 +118,12 @@ function PaperTraining({owner,path,revision,sheet,attempt,onAttempt,drill,paperI
         </div>}
         <details className="exam-card" ref={card} open={!!score}>
             <summary>答题卡 · {score ? '按题号核对答案' : '还剩 '+(questions.length-done)+' 题'}</summary>
-            <div>{questions.map(({number,section})=>{
+            <div>{questions.map(({number,section,label})=>{
                 const key = score?.keys[number];
                 const value = responses[number]?.trim();
                 const mark = !value ? '未答' : !key ? '已答' : value===key ? '答对' : '答错';
-                return <button key={number} aria-label={'第 '+number+' 题，'+mark} data-mark={mark}
-                    onClick={()=>jump(section,number)}>{number}{key && value ? value===key ? ' ✓' : ' ×' : ''}</button>;
+                return <button key={number} aria-label={(label ?? '第 '+number+' 题')+'，'+mark} data-mark={mark}
+                    onClick={()=>jump(section,number)}>{label ?? number}{key && value ? value===key ? ' ✓' : ' ×' : ''}</button>;
             })}</div>
         </details>
         <PaperSheet {...sheet} work={{responses,section:score ? review : draft.section,score,solutions:attempt.solutions,locked,select:jump,

@@ -14,7 +14,7 @@ export function PostgraduateSheet({section,work,pictures,options}:Props) {
     const pool = useRef<HTMLDivElement>(null);
     const selected = responses[current];
     const matching = kind==='matching';
-    const reading = kind==='reading';
+    const reading = kind==='reading' || kind==='listening';
     const slots = new Set(questions.map(q=>q.number));
     const fixed = new Set(order?.filter(p=>typeof p==='string'));
     const prompts = matching ? passage.split(/(?:^|\n)\[[A-G]\] /,1)[0] : passage;

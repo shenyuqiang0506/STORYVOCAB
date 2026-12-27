@@ -84,7 +84,7 @@ function Preview({paper, images, locate}: { paper: ParsedPaper; images: PaperIma
                 {section.kind==='bank' && <p lang="en">{Object.entries(section.choices ?? {})
                     .map(([k,v])=>'['+k+'] '+v).join('　')}</p>}
                 {section.questions.map((question, index) => <div className="paper-question" key={index}>
-                    <strong>{question.number}. {question.stem}</strong>
+                    <strong>{question.label ?? question.number+'.'} {question.stem}</strong>
                     {originals.has(question.number) && <OriginalFigure image={originals.get(question.number)!}/>}
                     {Object.entries(question.options).map(([letter, option]) =>
                         <div key={letter} data-answer={show && question.answer === letter}>
@@ -393,7 +393,7 @@ function PaperEditor({initial, close, refresh}: {
                     {!live && Object.keys(shared).length>0 && <details className="paper-after-preview">
                         <summary>核对交卷后公开的内容（{Object.keys(shared).length} 题）</summary>
                         {Object.entries(shared).map(([number,note])=><div key={number}>
-                            <strong>第 {number} 题</strong><Solution note={note}/></div>)}
+                            <strong>{note.translation && fields.exam.startsWith('cet') ? '汉译英' : '第 '+number+' 题'}</strong><Solution note={note}/></div>)}
                     </details>}
                     {sheet.length ? <PaperSheet key={indices.join(',')} sections={sheet} images={fields.images}/> :
                         <p className="paper-help">请选择要发布的篇章。</p>}
@@ -430,14 +430,14 @@ function PaperEditor({initial, close, refresh}: {
                                   const input = e.currentTarget;
                                   if (input.selectionStart || input.selectionEnd !== input.value.length) return;
                                   const raw = e.clipboardData.getData('text/plain');
-                                  if (!splitExamDocument(raw).answers && !/Section\s+(?:I|Ⅰ|1)\s+Use of English/i.test(raw)) return;
+                                  if (!splitExamDocument(raw).answers && !/Section\s+(?:I|Ⅰ|1)\s+Use of English|Part\s*(?:I|Ⅰ|1)\s*(Writing|写作)/i.test(raw)) return;
                                   e.preventDefault();
                                   importSource(raw);
                               }}
                               placeholder={'粘贴阅读原文，每道题另起一行。\n\n21. What is the main idea?\n[A] …\n[B] …\n[C] …\n[D] …'}
                               onChange={e => update({source: e.target.value})}/>
                     <p className="paper-help">支持 Markdown、文字版 PDF 和
-                        TXT。考研英语一、英语二整卷可连同答案一起导入，配图请单独添加。</p>
+                        TXT。四六级、考研英语一和英语二整卷可连同答案一起导入，配图请单独添加。</p>
                     {fields.exam.startsWith('postgraduate') && <p className="paper-help">
                         专项首行写「完形填空」「新题型 · 小标题匹配」等题型名，阅读以 Text 1 开始。
                         完形标【1】至【20】，下方逐行列题号和四个选项。新题型标 (41) 至 (45)，文末列 [A] 至 [G]。
@@ -446,8 +446,10 @@ function PaperEditor({initial, close, refresh}: {
                         英语二整卷在 Section III Translation 下录入第 46 题英文短文，在 Section IV Writing 下以
                         47. Directions 和 48. Directions 分别引出小作文和大作文。图表题请附图或另起一行写「图示：」及图表内容。</p>}
                     {(fields.exam==='cet4' || fields.exam==='cet6') && <p className="paper-help">
-                        选词填空用 Section A 起行，原文标 10 空（如【26】），文末列 [A] 至 [O] 共 15 词。
-                        长篇匹配用 Section B 起行，段落从 [A] 连续编号，文末列 10 条带题号的陈述。段落可重复匹配。</p>}
+                        整卷保留 Part I Writing、Part II Listening、Part III Reading 和 Part IV Translation，标题各占一行。
+                        听力 1–25 题列四个选项，学生可选本机音频。无听力材料可省略 Part II 及对应答案。
+                        阅读 Section A 标【26】至【35】并列 [A] 至 [O] 备选词，Section B 标 [A] 起的段落和 36–45 题，
+                        Section C 用 Passage One、Passage Two 分隔两篇仔细阅读。翻译下方填写中文原文。</p>}
                     <PaperImages paper={parsed} images={fields.images} editable={editable} add={addImage}
                         remove={number => {
                             if (window.confirm('移除第 ' + number + ' 题原图？保存草稿后生效。')) {
@@ -465,6 +467,8 @@ function PaperEditor({initial, close, refresh}: {
                     <p className="paper-help">支持 21–25 ABCDA 或 21C 22B。带解析时每题一行，例如 21B | 总体解析 | 依据: 原文摘录 | A: 排除理由 | B: 正确理由。依据须逐字匹配原文才能定位。</p>
                     {fields.exam==='postgraduate2' && <p className="paper-help">
                         整卷请在客观题答案后另起一行，以「46. 」开头填写中文参考译文，可分段。两道写作题无需范文。发布时可单独授权学生交卷后查看译文。</p>}
+                    {fields.exam.startsWith('cet') && <p className="paper-help">
+                        整卷的客观题答案后另起一行，用「参考译文：」引出英文译文，可分段。写作无需范文。发布时可单独授权交卷后查看译文。</p>}
                 </fieldset>
                 <Preview paper={parsed} images={fields.images} locate={editable && !busy ? locate : undefined}/>
             </div>
@@ -551,10 +555,11 @@ export function AdminPapers() {
             if (id==='cet') {
                 const sample = await api<Pick<Fields,'source'|'answers'>>('/admin/cet-example');
                 setEditor({...blank,...sample,exam:'cet4',title:'四级阅读专项（原创示例）'});
-            } else if (id.startsWith('postgraduate')) {
+            } else if (id.startsWith('cet') || id.startsWith('postgraduate')) {
                 const [exam,type] = id.split('/');
+                const endpoint = exam.startsWith('cet') ? '/admin/cet-example' : '/admin/postgraduate-example';
                 const sample = await api<Pick<Fields,'source'|'answers'|'title'|'exam'>>(
-                    '/admin/postgraduate-example?'+new URLSearchParams({exam,type}));
+                    endpoint+'?'+new URLSearchParams({exam,type}));
                 setEditor({...blank,...sample,edition:type==='whole' ? '原创整卷' : '原创专项 · '+postgraduateTypes[type as keyof typeof postgraduateTypes]});
             } else setEditor(await api<Paper>(endpoint + '/' + id));
         } catch (err) {
@@ -582,7 +587,12 @@ export function AdminPapers() {
                             {types.map(type=><option key={type} value={exam+'/'+type}>{postgraduateTypes[type]}</option>)}
                         </optgroup>)}
                 </select>
-                <button disabled={opening} onClick={()=>void open('cet')}>四六级录入示例</button>
+                <select aria-label="四六级录入示例" value="" disabled={opening} onChange={e=>void open(e.target.value)}>
+                    <option value="" disabled>四六级录入示例</option>
+                    <option value="cet4/whole">四级整卷（57 题）</option>
+                    <option value="cet6/whole">六级整卷（57 题）</option>
+                    <option value="cet">四级阅读专项</option>
+                </select>
                 <button disabled={opening} onClick={() => setEditor(example)}>查看录入示例</button>
             </div>
             <div className="paper-filters">
@@ -628,7 +638,7 @@ export function AdminPapers() {
                 <Icon name="paper" size={24}/>
                 <h2>{filtered ? '没有匹配的试卷' : '还没有试卷'}</h2>
                 {filtered ? <button onClick={() => change({q: '', exam: '', year: '', state: ''})}>清空筛选</button> :
-                    <><p>导入四六级或考研专项、考研英语一和英语二整卷或单篇阅读。支持 Markdown、文字版 PDF、TXT 和直接粘贴。</p>
+                    <><p>导入四六级、考研英语一和英语二的整卷、专项或单篇阅读。支持 Markdown、文字版 PDF、TXT 和直接粘贴。</p>
                         <button className="admin-primary-btn" onClick={() => setEditor(blank)}>导入第一份试卷</button>
                     </>}
             </div>)}

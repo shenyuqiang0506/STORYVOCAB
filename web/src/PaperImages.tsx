@@ -36,8 +36,9 @@ export function PaperImages({paper, images, editable, add, remove}: {
 }) {
     const input = useRef<HTMLInputElement>(null);
     const [selected, setSelected] = useState(0);
-    const questions = new Map(paper.sections.flatMap(s => s.questions.map(q => [q.number, s.title] as const)));
-    const essay = paper.sections.find(s=>s.kind==='writing' && s.title==='大作文');
+    const questions = new Map(paper.sections.flatMap(s => s.questions.map(q =>
+        [q.number, q.label ?? '第 '+q.number+' 题 · '+s.title] as const)));
+    const essay = paper.sections.find(s=>s.kind==='writing' && (s.title==='大作文' || s.questions[0]?.label));
     const number = questions.has(selected) ? selected : essay?.questions[0]?.number ?? questions.keys().next().value;
     if (!images.length && (!editable || !number)) return null;
     return <section className="paper-images" aria-label="原图附件">
@@ -45,7 +46,7 @@ export function PaperImages({paper, images, editable, add, remove}: {
             <strong>原图附件</strong>
             {editable && !!number && <>
                 <select aria-label="原图题号" value={number} onChange={e => setSelected(Number(e.target.value))}>
-                    {Array.from(questions, ([n, title]) => <option key={n} value={n}>第 {n} 题 · {title}</option>)}
+                    {Array.from(questions, ([n, title]) => <option key={n} value={n}>{title}</option>)}
                 </select>
                 <input ref={input} hidden type="file" id="paper-image-file" accept="image/png,image/jpeg" onChange={e => {
                     const file = e.target.files?.[0];
@@ -59,9 +60,9 @@ export function PaperImages({paper, images, editable, add, remove}: {
         </div>
         {editable && <p className="paper-help">PNG 或 JPG，每题一张，单张最多 4 MB，每卷最多 6 MB。</p>}
         {images.map(image => <div key={image.number} className="paper-original">
-            <img src={image.data} alt={'第 ' + image.number + ' 题缩略图'}/>
+            <img src={image.data} alt={(questions.get(image.number) ?? '第 '+image.number+' 题')+'缩略图'}/>
             <div>
-                <strong>第 {image.number} 题{!questions.has(image.number) && ' · 未找到题号'}</strong>
+                <strong>{questions.get(image.number) ?? '第 '+image.number+' 题 · 未找到题号'}</strong>
                 <a href={image.data} download={image.filename}>{image.filename}</a>
             </div>
             {editable && <button type="button" onClick={() => remove(image.number)}>移除</button>}
