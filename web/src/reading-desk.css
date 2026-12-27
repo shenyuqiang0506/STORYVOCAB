@@ -9,7 +9,11 @@
 .journal-tabs a {padding: .55rem 0; color: var(--muted); font-weight: 550; border-bottom: 3px solid transparent}
 .journal-tabs a[aria-current] {border-color: var(--green); color: var(--green); font-weight: 700}
 .daily-reading {display: grid; gap: .65rem; color: var(--green); grid-template-columns: minmax(0,1fr)}
-.daily-reading strong {font-size: 1.3rem; color: var(--ink)}
+.daily-reading strong {font: 600 clamp(1.25rem, 2vw, 1.65rem)/1.4 Georgia, 'Songti SC', serif; color: var(--ink)}
+.daily-reading:hover strong {color: var(--green)}
+.daily-match {display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem 1rem; font-size: .85rem}
+.daily-match span {font: 1rem/1.4 Georgia, serif; color: var(--muted)}
+.daily-reading .edition-stats {margin: 0}
 .daily-link {margin-left: auto; color: var(--green); font-weight: 600; gap: .25rem}
 .daily-reading .edition-meta b {font-size: 1rem}
 .edition-stats, .match-counts, .word-group, .reading-filters, .edition-save, .journal-info {
@@ -42,7 +46,7 @@
 .editorial-list > p, .editorial.featured {grid-column: 1 / -1}
 .editorial {display: flex; flex-direction: column; gap: .85rem}
 .editorial.featured {
-    background: linear-gradient(110deg,#e9f1e5,#f6f1dc);
+    background: var(--tint);
     border-color: #d6deca;
     padding: clamp(1.3rem, 3vw, 2.1rem);
 }

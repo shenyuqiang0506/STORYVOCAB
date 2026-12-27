@@ -61,16 +61,15 @@
 .user-menu span {display: block; font-size: .79rem; color: var(--muted)}
 .user-menu a:hover, .user-menu button:hover {background: var(--tint); color: var(--green)}
 .wrap:has(.study-desk) {padding-top: 2rem}
-.study-desk, .revision {display: grid; gap: 1.35rem; min-width: 0; grid-template-columns: minmax(0,1fr)}
+.study-desk, .daily-feed, .revision {display: grid; gap: 1.35rem; min-width: 0; grid-template-columns: minmax(0,1fr)}
 .study-desk {font-variant-numeric: tabular-nums}
 .study-desk .button {gap: .55rem; min-height: 44px; font-size: .94rem}
 .study-desk a:not(.button) {text-decoration: none}
-.study-desk a:not(.button, .recent-story):hover {text-decoration: underline}
+.study-desk a:not(.button, .recent-story, .daily-reading, .training-row):hover {text-decoration: underline}
 .today-cover {
-    background: url('/reading-hills.svg') right bottom / auto 100% no-repeat,
-        linear-gradient(110deg, #e1ecdf, #f0f1dd 65%, #faf0d9);
-    padding: 2.1rem clamp(1.5rem, 4vw, 3.1rem) 2.4rem;
-    border-radius: 20px;
+    background: #e8efdf url('/reading-hills.svg') right bottom / min(57%, 40rem) auto no-repeat;
+    padding: 1.7rem clamp(1.5rem, 4vw, 3rem) 1.9rem;
+    border-radius: 16px;
     color: #1d4838;
     overflow: hidden;
 }
@@ -100,14 +99,21 @@
 }
 .goal-dialog::backdrop {background: #112e2566}
 .goal-dialog .form-stack {gap: 1rem}
-.today-cover h1 {font-size: clamp(2.4rem, 4vw, 3.1rem); margin: 1rem 0 .7rem; letter-spacing: -.035em}
-.today-summary {color: #3a5d50; max-width: 47%; text-wrap: pretty}
-.today-summary span {display: inline-block; margin-left: .9rem}
+.today-cover h1 {font-size: clamp(2.4rem, 4vw, 3.1rem); margin: .85rem 0 .5rem; letter-spacing: -.035em}
+.today-summary {color: #3a5d50; max-width: min(53%, 28rem); text-wrap: pretty; overflow-wrap: anywhere}
+.today-feedback, .today-feedback p, .today-feedback button {
+    display: flex; align-items: center; flex-wrap: wrap; gap: .15rem 1rem;
+}
+.today-feedback button {gap: .3rem; text-decoration: none}
+.today-feedback button:hover {text-decoration: underline}
+.today-summary .memo-progress {margin-block: .4rem 0}
+.today-summary .memo-progress progress {width: min(100%, 23rem)}
 .today-summary b {color: #173c30; font-size: 1.16em}
 .today-summary a {font-weight: 700}
-.today-cover > .button-row {margin-top: 1.45rem; gap: .7rem}
+.today-cover > .button-row {margin-top: 1.1rem; gap: .7rem}
 .today-cover > .button-row .button {padding-inline: 1.2rem}
 .today-cover > .button-row .subtle {border-color: #b6c7b5; background: #fffdf7cc}
+.study-desk > .update-notice {margin-block: -.45rem; border: 0; background: transparent}
 .desk-columns {
     display: grid;
     grid-template-columns: minmax(0, 1.6fr) minmax(21rem, 1fr);
@@ -127,13 +133,17 @@
 .desk-head a, .desk-head span {color: var(--muted); font-size: .86rem}
 .desk-head b, .desk-head .ui-icon {color: var(--green)}
 .recent-stories .desk-head {margin-bottom: .5rem}
+.recent-stories > p {padding-top: .5rem}
+.daily-feed {align-content: start}
+.daily-feed .recent-stories {padding-block: .5rem; background: none; border: 0}
+.daily-feed .recent-stories .desk-head h2 {font-size: 1.1rem}
 .recent-story {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
     gap: 1rem;
     color: var(--ink);
-    padding: 1.12rem 0;
+    padding: .9rem 0;
 }
 .recent-story + .recent-story {border-top: 1px solid #e6e6da}
 .recent-story:last-child {padding-bottom: .3rem}
@@ -149,13 +159,15 @@
 .recent-story > .ui-icon {transform: rotate(180deg); color: #73887e}
 .story-symbol {display: grid; place-items: center; width: 44px; height: 50px; background: var(--tint); border-radius: 9px; color: var(--green)}
 .story-symbol {border-left: 3px solid #97b399}
-.first-story {text-align: center; padding: 2rem .5rem; color: var(--muted)}
-.first-story h3 {margin: .7rem 0 .3rem; color: var(--ink)}
-.first-story .button {margin-top: 1.4rem}
-.revision .button {margin-top: 1.15rem; width: 100%}
+.revision > section + section {border-top: 1px solid var(--line); padding-top: 1.2rem}
+.revision .desk-head {margin-bottom: .65rem}
+.revision .desk-head h2 {font-size: 1.08rem}
+.revision .button {margin-top: .85rem; width: 100%}
+.revision .due-preview span {font-size: .98rem; padding: .15rem .42rem}
+.revision .level-strip {margin-block: .85rem}
 .due-preview {display: flex; gap: .45rem; flex-wrap: wrap; align-items: center}
 .due-preview span {padding: .25rem .62rem; background: #f4f1e6; border-radius: 6px; font: 1.04rem/1.5 Georgia, serif}
-.revision p, .level-links, .first-story p {font-size: .9rem}
+.revision p, .level-links {font-size: .9rem}
 .level-strip {border-radius: 5px; overflow: hidden; display: flex; gap: 2px; margin: 1.25rem 0 1rem}
 .level-strip .mastery-dot {border-radius: 0; height: .56rem; width: auto; flex-basis: 0}
 .level-links {display: grid; grid-template-columns: 1fr 1fr; gap: .65rem 1.6rem}
@@ -167,7 +179,7 @@
 .study-desk .mastery-dot[data-level=mastered] {color: #29624c}
 .desk-intro {gap: .9rem; color: var(--green); margin-top: .6rem}
 .desk-intro h1 {font-size: clamp(2rem, 4vw, 2.6rem)}
-.module-intro {display: grid; gap: 1rem; background: linear-gradient(110deg, #e1ecdf, #f6f4e5); border: 0}
+.module-intro {display: grid; gap: 1rem; background: var(--tint); border: 0}
 .module-intro small, .module-intro p, .report-word span {color: var(--muted)}
 .vocab-filter {display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; margin-bottom: 1.3rem}
 .vocab-filter a {border-radius: 8px; font-size: .91rem; padding: .5rem .7rem}
@@ -203,7 +215,6 @@
 .preview-toggle[aria-expanded=true] .ui-icon {transform: rotate(90deg)}
 
 @media (max-width: 1020px) {
-    .today-cover {background-size: 58% auto, cover}
     .study-nav {gap: .75rem}
     .study-nav a {font-size: .86rem}
     .desk-panel {padding: 1.2rem}
@@ -216,9 +227,11 @@
     .study-nav a {min-height: 56px; font-size: .84rem}
     .study-nav a[aria-current]::after {inset-inline: 20%}
     .today-cover {padding: 1.6rem}
-    .desk-columns {grid-template-columns: 1fr}
-    .revision {grid-row: 1; grid-template-columns: repeat(2,minmax(0,1fr))}
-    .today-summary {max-width: 54%}
+    .desk-columns {grid-template-columns: minmax(0,1fr)}
+    .daily-feed {display: contents}
+    .daily-feed .recent-stories {order: 1}
+    .today-summary {max-width: 61%}
+    .today-cover {background-size: 47% auto}
     .vocab-filter input[type=search] {width: 100%}
 }
 @media (max-width: 620px) {
@@ -233,17 +246,16 @@
     .user-actions {gap: .75rem}
     .wrap:has(.study-desk) {padding-top: 1rem}
     .study-desk, .desk-columns, .revision {gap: .9rem}
-    .today-cover {padding: 1.15rem; border-radius: 15px; background-size: 55% auto, cover; background-position: right bottom, center}
+    .today-cover {padding: 1.15rem; background-image: none}
     .today-cover h1 {font-size: 2rem; margin-block: .8rem .6rem}
     .today-summary {font-size: .84rem; max-width: 100%}
-    .today-summary span {margin-left: .65rem}
+    .today-feedback, .today-feedback p {column-gap: .6rem}
+    .today-feedback {justify-content: space-between}
     .today-date {gap: .4rem .7rem; font-size: .81rem}
     .goal-trigger {padding: .28rem .4rem; font-size: .75rem}
-    .today-cover > .button-row {margin-top: 1rem; align-items: start; flex-direction: column; gap: .38rem}
-    .today-cover > .button-row .button {font-size: .85rem; min-height: 40px; padding: .46rem .8rem}
+    .today-cover > .button-row {margin-top: 1rem; gap: .5rem}
+    .today-cover > .button-row .button {font-size: .87rem; flex: 1 0 auto; padding: .46rem .3rem; gap: .3rem}
     .desk-panel {padding: 1rem}
-    .revision {grid-template-columns: minmax(0,1fr)}
-    .desk-columns {grid-template-columns: minmax(0,1fr)}
     .desk-head h2 {font-size: 1.12rem}
     .level-links {gap: .65rem 1rem; font-size: .83rem}
     .recent-story {gap: .65rem; grid-template-columns: auto minmax(0,1fr)}

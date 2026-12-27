@@ -40,18 +40,13 @@ function RecentStories() {
                     <small>{item.reading_id ? '外刊精读' : item.source === 'import' ? '导入短文' : '生成短文'} · {item.input_words.length} 个目标词 · {formatTime(item.created_at)}</small>
                 </span>
                 <Icon name="back" size={16}/>
-            </a>) : <div className="first-story">
-                <Icon name="book" size={36}/>
-                <h3>从第一篇短文开始</h3>
-                <p>选两个想复习的词，或粘贴一篇自己的文章。</p>
-                <a className="button subtle" href="/study/today">开始练习 <Icon name="arrow" size={16}/></a>
-            </div>)}
+            </a>) : <p className="muted small">还没有练习记录。<a href="/study/today">选词或粘贴短文，开始第一次练习</a></p>)}
     </section>;
 }
 
 function MasterySummary({reviews}: {reviews: Reviews}) {
     const counts = reviews.mastery_counts;
-    return <section className="desk-panel">
+    return <section>
         <div className="desk-head">
             <h2>词库掌握度</h2>
             <a href="/vocabulary">共 {counts.total} 词 <Icon name="arrow" size={16}/></a>
@@ -64,52 +59,52 @@ function MasterySummary({reviews}: {reviews: Reviews}) {
                 <a key={level} href={'/vocabulary?level=' + level}>
                     <i className="mastery-dot" data-level={level}/>{masteryLabels[level]}<strong>{counts[level]}</strong>
                 </a>)}</div>
-        </> : <p className="muted">完成挖空练习后，这里会显示每个词的掌握情况。</p>}
+        </> : <p className="muted">完成挖空练习后查看掌握度。</p>}
     </section>;
 }
 
 function ExamProgress({id, reviews, snapshot}: {id: ListId; reviews: Reviews; snapshot: Snapshot | null}) {
     const index = useExamWords();
-    if (!index) return <section className="desk-panel"><ListStatus/></section>;
+    if (!index) return <section><ListStatus/></section>;
     const list = lists.find(item => item.id === id)!;
     const {practiced, mastered, total} = listProgress(index, id, reviews.mastery);
     const recommended = recommendWords(index, id, snapshot?.items ?? [], reviews.mastery,
         new Set(snapshot?.recent_words), new Set(), false);
-    return <section className="desk-panel exam-progress">
+    return <section className="exam-progress">
         <div className="desk-head">
             <h2>{list.label}词汇</h2>
             <a href={'/study/today?start=exam&list=' + id}>去选词 <Icon name="arrow" size={16}/></a>
         </div>
         <p className="exam-counts">已练 <strong>{practiced}</strong> / {total.toLocaleString('zh-CN')} 词 · 稳定掌握 <strong>{mastered}</strong> 词</p>
         <progress value={practiced} max={total} aria-label={list.label + '词表练习进度'}/>
-        <div className="exam-recommendation">
-            {recommended.length ? <>
-                <p className="muted small">今天建议复习</p>
-                <div className="due-preview">{recommended.slice(0, 4).map(word => <span lang="en" key={word}>{word}</span>)}</div>
-            </> : <p className="muted small">没有匹配的难词，可以从词表随机抽 10 词练习。</p>}
-        </div>
+        {recommended.length > 0 && <div className="due-preview">
+            <small className="muted">推荐</small>
+            {recommended.slice(0, 4).map(word => <span lang="en" key={word}>{word}</span>)}
+        </div>}
     </section>;
 }
 
-function Revision({value, status}: ReturnType<typeof useResource<Reviews>>) {
-    return <aside className="revision">
-        <section className="desk-panel">
+function Revision({value, status, listId, snapshot}: ReturnType<typeof useResource<Reviews>> & {
+    listId?: ListId; snapshot: Snapshot | null;
+}) {
+    return <aside className="desk-panel revision" aria-label="复练与学习进度">
+        <section>
             <div className="desk-head">
                 <h2><Icon name="bolt" size={21}/>错词闪练</h2>
-                {value && <span>今日待复练 <b>{value.due.length}</b> 词</span>}
+                {value && value.due.length > 0 && <span>待复练 <b>{value.due.length}</b> 词</span>}
             </div>
             {status}
             {value && <>
                 {value.due.length > 0 ? <div className="due-preview">
                     {value.due.slice(0, 3).map(word => <span key={word} lang="en">{word}</span>)}
                     {value.due.length > 3 && <small>+{value.due.length - 3}</small>}
-                </div> : <p className="muted">{value.next_date ? '下次复练在 ' + value.next_date + '。'
-                    : '今天没有待复练的词。答错的词会在这里提醒你复习。'}</p>}
-                {value.flash_available > 0 ? <a className="button primary" href="/study/today?start=flash">
+                </div> : <p className="muted">{value.next_date ? '下次复练 ' + value.next_date : '今天暂无待复练词'}</p>}
+                {value.flash_available > 0 ? <a className="button subtle" href="/study/today?start=flash">
                     开始闪练 <Icon name="arrow" size={16}/></a> :
                     value.due.length > 0 && <a className="button subtle" href="/study/today">去选词复练</a>}
             </>}
         </section>
+        {listId && value && <ExamProgress id={listId} reviews={value} snapshot={snapshot}/>}
         {value && <MasterySummary reviews={value}/>}
     </aside>;
 }
@@ -122,7 +117,7 @@ function Today({session, today, onGoalSave}: {
     const reviews = useResource<Reviews>('/reviews');
     const list = goalList(currentGoal(session)?.exam);
     useResumeTodayJob(owner, today);
-    const connected = session.mode !== 'email';
+    const connected = session.mode !== 'email' && session.mode !== null;
     const {snapshot, loading, syncing, studyError, refresh, refreshVersion} = useTodaySnapshot(connected, version);
     const items = snapshot?.items ?? [];
     const forget = items.filter(item => item.first_response === 'FORGET').length;
@@ -135,17 +130,20 @@ function Today({session, today, onGoalSave}: {
             </div>
             <h1>今日学习</h1>
             <div className="today-summary">
-                {!connected ? <p><a href="/account">连接墨墨</a> 同步今日词汇，也可以手动选词练习。</p>
-                    : !snapshot && (loading || syncing) ? <p role="status">正在同步今日词汇…</p>
-                    : items.length ? <p>{session.mode === 'fixture' ? '模拟反馈' : '墨墨已同步'} <b>{items.length}</b> 词
-                        <span>忘记 <b>{forget}</b></span><span>模糊 <b>{vague}</b></span></p>
-                    : !studyError && <p>今日暂无词汇。去选词页看看近期难词，或手动添加。</p>}
+                <div className="today-feedback">
+                    {!connected ? <p><a href="/account">连接墨墨</a> 同步今日词汇，或手动选词练习。</p>
+                        : !snapshot && (loading || syncing) ? <p role="status">正在同步今日词汇…</p>
+                        : items.length ? <p>
+                            <span>{session.mode === 'fixture' ? '模拟反馈' : '墨墨已同步'} <b>{items.length}</b> 词</span>
+                            <span>忘记 <b>{forget}</b></span><span>模糊 <b>{vague}</b></span>
+                        </p> : !studyError && <p>今日暂无词汇，可选近期难词或手动添加。</p>}
+                    {connected && <button type="button" className="text-button small" disabled={loading || syncing}
+                        aria-label="刷新墨墨数据" onClick={refresh}>
+                        <Icon name="refresh" size={15}/>{syncing ? '同步中…' : '刷新'}
+                    </button>}
+                </div>
                 {studyError && <p role="alert">{studyError} <a href="/account">管理连接</a></p>}
-                {connected && <>
-                    <MaimemoProgress key={refreshVersion} snapshot={snapshot}/>
-                    <button type="button" className="text-button small" disabled={loading || syncing} onClick={refresh}>
-                        {syncing ? '同步中…' : '刷新墨墨数据'}</button>
-                </>}
+                {connected && <MaimemoProgress key={refreshVersion} snapshot={snapshot}/>}
             </div>
             <div className="button-row">
                 <a href="/study/today" className="button primary">选词练习 <Icon name="arrow" size={18}/></a>
@@ -153,9 +151,13 @@ function Today({session, today, onGoalSave}: {
             </div>
         </header>
         <UpdateNotice/>
-        {list && reviews.value && <ExamProgress id={list.id} reviews={reviews.value} snapshot={snapshot}/>}
-        <DailyReading key={today + ':' + (snapshot?.synced_at ?? '') + ':' + session.goal_version}/>
-        <div className="desk-columns"><RecentStories/><Revision {...reviews}/></div>
+        <div className="desk-columns">
+            <div className="daily-feed">
+                <DailyReading key={today + ':' + (snapshot?.synced_at ?? '') + ':' + session.goal_version}/>
+                <RecentStories/>
+            </div>
+            <Revision {...reviews} listId={list?.id} snapshot={snapshot}/>
+        </div>
     </>;
 }
 
