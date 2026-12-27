@@ -41,6 +41,7 @@ import {
 const Dictionary = lazyWithRetry(() => import('./Dictionary').then(mod => ({default: mod.Dictionary})));
 const FlashPractice = lazyWithRetry(() => import('./FlashPractice').then(mod => ({default: mod.FlashPractice})));
 
+const levels = ['初级', '中级', '高级'];
 const filters = [
     ['focus', '需要复习'], ['FORGET', '忘记'], ['VAGUE', '模糊'], ['all', '全部'],
 ] as const;
@@ -168,7 +169,7 @@ function ReviewQueue({queue, failed, onRetry, selected, busy, add, toggle, onOpe
                                         onClick={() => setExpanded(!expanded)}>{expanded ? '收起' : '查看全部'}</button>}
         </div>
         {due.length === 1 && selected.size === 1 && selected.has(normalizeWord(due[0])) &&
-            <p className="muted small" role="status">已选入今日待复练词，再选至少 1 个词即可开始练习。</p>}
+            <p className="muted small" role="status">再选 1 个词即可练习。</p>}
     </section>;
 }
 
@@ -327,10 +328,12 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
     const [reviewsReload, setReviewsReload] = useState(0);
     const [flashOpen, setFlashOpen] = useState(false);
     const [manual, setManual] = useState('');
+    const [wordError, setWordError] = useState('');
     const [title, setTitle] = useState(() => initialDraft.title ?? '');
     const [en, setEn] = useState(() => initialDraft.en ?? '');
     const [zh, setZh] = useState(() => initialDraft.zh ?? '');
-    const [level, setLevel] = useState(() => initialDraft.level ?? '中级');
+    const [showExtras, setShowExtras] = useState(() => Boolean(initialDraft.title || initialDraft.zh));
+    const [level, setLevel] = useState(() => levels.find(item => item === initialDraft.level) ?? '中级');
     const [style, setStyle] = useState(() => initialDraft.style ?? preferred?.style ?? '生活故事');
     const reading = lists.find(item => item.style === style);
     const [deepThinking, setDeepThinking] = useState(() => !!deepThinkingModel && initialDraft.deepThinking === true);
@@ -439,7 +442,8 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
         return detected.length ? [`${entry.word} → ${detected.join('/')}`] : [];
     }), [importVocabulary, words]);
     const missing = useMemo(() => missingWords(importParagraphObjects, importVocabulary), [importParagraphObjects, importVocabulary]);
-    const canImport = englishParagraphs.length > 0 && deferredEnglishParagraphs.length > 0 && missing.length === 0;
+    const checkingImport = deferredEn !== en;
+    const canImport = !checkingImport && englishParagraphs.length > 0 && missing.length === 0;
     const canSubmit = !busy && words.length >= 2 && (form === 'import' ? canImport : canGenerate);
     const translationDifference = chineseParagraphs.length - englishParagraphs.length;
 
@@ -447,16 +451,17 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
         setSelectionNote('');
         const invalid = values.find(word => !selectable(word));
         if (invalid) {
-            setError(`「${invalid}」须为单个英文词。`);
+            setWordError(`「${invalid}」须为单个英文词。`);
             return false;
         }
         const next = new Map(words.map(item => [normalizeWord(item.word), item]));
         for (const word of values) if (!next.has(normalizeWord(word))) next.set(normalizeWord(word), {word});
         if (next.size > maxTargetWords) {
-            setError(`最多选择 ${maxTargetWords} 个目标词。`);
+            setWordError(`最多选择 ${maxTargetWords} 个目标词。`);
             return false;
         }
         setWords([...next.values()]);
+        setWordError('');
         setError('');
         return true;
     }
@@ -493,6 +498,7 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
 
     function toggleWord(word: string) {
         setSelectionNote('');
+        setWordError('');
         setError('');
         const key = normalizeWord(word);
         if (selected.has(key)) setWords(words.filter(item => normalizeWord(item.word) !== key));
@@ -560,6 +566,7 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
     const clearSelection = <button className="text-button small" type="button" disabled={busy || !words.length}
                                    onClick={() => {
                                        setWords([]);
+                                       setWordError('');
                                        setError('');
                                        setSelectionNote('');
                                    }}>清空已选</button>;
@@ -567,7 +574,6 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
     return <>
         <header className="page-header study-intro">
             <h1>{review ? '错词复练' : '今日选词'}</h1>
-            {review && <p>用本轮错词再练一篇，也可以从今日反馈中补充目标词。</p>}
             {!review && !flashOpen && !job.busy && <UpdateNotice/>}
         </header>
         {job.busy && <div className="notice job-banner">
@@ -654,8 +660,7 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                 </div>
                 {session.mode === 'fixture' && <p className="notice">当前显示模拟墨墨反馈。</p>}
                 {!connected &&
-                    <p className="empty">可在「准备练习」中手动添加词汇。<a
-                        href="/account">{session.email ? '连接墨墨' : '绑定邮箱'}</a>后可同步每日反馈。</p>}
+                    <p className="muted small"><a href="/account">{session.email ? '连接墨墨' : '绑定邮箱'}</a>后可同步每日反馈。</p>}
                 {studyError && <p className="error" role="alert">{studyError}{session.email && <> <a
                     href="/account">管理墨墨连接</a></>}</p>}
                 {connected && <>
@@ -773,35 +778,38 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                         <span className="count">{words.length} / {maxTargetWords}</span>
                     </div>
                 </div>
-                {review && <div className="notice">
-                    <p>本轮错词 {review.words.length} 个。{words.length < 2
-                        ? `再选 ${2 - words.length} 个词就能开始练习。`
-                        : form === 'ai' ? '确认选词后再生成新短文。' : '可粘贴包含这些词的新短文。'}</p>
+                {review && <div className="section-head small">
+                    <span>本轮错词 {review.words.length} 个</span>
                     <a href="/study/today">返回原选词草稿</a>
                 </div>}
                 <form className="inline-form" onSubmit={addManual}>
-                    <label><span>手动补词</span><input placeholder="例如 art, recall" value={manual} disabled={busy}
-                                                       onChange={event => setManual(event.target.value)}/></label>
-                    <button className="button subtle" type="submit" disabled={busy}>添加</button>
+                    <input aria-label="手动补词" placeholder="补词，如 art, recall" value={manual} disabled={busy}
+                           aria-invalid={!!wordError} aria-describedby={wordError ? 'word-error' : undefined}
+                           onChange={event => {
+                               setManual(event.target.value);
+                               setWordError('');
+                           }}/>
+                    <button className="button subtle" type="submit" disabled={busy || !manual.trim()}>添加</button>
                 </form>
-                <div className="word-tray" aria-label="已选目标词">
-                    {words.length === 0 && <span className="muted small">选择 2–{maxTargetWords} 个目标词</span>}
+                {wordError && <p className="error" id="word-error" role="alert">{wordError}</p>}
+                <div className="word-tray" role="group" aria-label="已选目标词">
                     {words.map(({word}) => <span key={word} className="word-chip">
                         <button type="button" className="word-lookup" onClick={() => setLookup({word})}
                                 aria-label={`查询 ${word}`}>{word}</button>
                         <button type="button" className="word-remove" disabled={busy} onClick={() => toggleWord(word)}
                                 aria-label={`移除 ${word}`}><Icon name="close" size={16}/></button>
                     </span>)}
+                    {words.length < 2 && <span className="muted small" role="status">
+                        {words.length ? '再选 1 个目标词' : `请选择 2–${maxTargetWords} 个目标词`}
+                    </span>}
                 </div>
-                {!review && words.length === 1 &&
-                    <p className="notice" role="status">已选 1 个目标词，再选至少 1 个词即可开始练习。</p>}
                 {lookup && <ChunkBoundary key={lookup.word} onDismiss={() => setLookup(null)}>
                     <Suspense fallback={null}>
                         <Dictionary key={lookup.word} word={lookup.word} context={lookup.meaning}
                                     close={() => setLookup(null)}/>
                     </Suspense>
                 </ChunkBoundary>}
-                <div className="switches" aria-label="短文来源">
+                <div className="switches story-source" role="group" aria-label="短文来源">
                     <button type="button" aria-pressed={form === 'ai'}
                             disabled={generation.mode === 'unavailable' || busy}
                             onClick={() => {
@@ -815,24 +823,24 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                             }}>粘贴短文
                     </button>
                 </div>
-                {generation.mode === 'unavailable' &&
-                    <p className="notice">{generation.paused
-                        ? 'AI 生成已暂停，你可以粘贴短文继续练习。'
-                        : 'AI 生成暂不可用，你可以粘贴短文继续练习。'}</p>}
-                <form className="form-stack" onSubmit={create}>
+                {generation.mode === 'unavailable' && <p className="muted small">
+                    {generation.paused ? 'AI 生成已暂停' : 'AI 生成暂不可用'}，可粘贴短文练习。
+                </p>}
+                <form className="form-stack story-form" onSubmit={create}>
                     {form === 'ai' && sample && <>
-                        <p className="notice">样例短文使用 {sample.join(' 和 ')}。你可以切到「粘贴短文」，用当前选词练习。</p>
+                        <p className="muted small">样例词为 {sample.join(' 和 ')}。{!onlySampleWords && '其他词可用「粘贴短文」练习。'}</p>
                         {onlySampleWords && !canGenerate && <button className="button subtle" type="button"
-                                                                    onClick={() => addWords(sample)}>选入样例词</button>}
+                            disabled={busy} onClick={() => addWords(sample)}>选入样例词</button>}
                     </>}
                     {form === 'ai' && !sample && <>
-                        <div className="field-grid">
-                            <label>难度<select value={level} disabled={busy}
-                                               onChange={event => setLevel(event.target.value)}>
-                                <option>初级</option>
-                                <option>中级</option>
-                                <option>高级</option>
-                            </select></label>
+                        <div className="field-grid story-options">
+                            <div className="story-level">
+                                <span id="level-label">难度</span>
+                                <div className="switches" role="group" aria-labelledby="level-label">
+                                    {levels.map(item => <button key={item} type="button" disabled={busy}
+                                        aria-pressed={item === level} onClick={() => setLevel(item)}>{item}</button>)}
+                                </div>
+                            </div>
                             <label>风格<select value={style} disabled={busy}
                                                onChange={event => setStyle(event.target.value)}>
                                 <option>生活故事</option>
@@ -845,43 +853,43 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                             {[reading && `目标篇幅 ${reading.length} 词`, goal?.topics.length && '兴趣主题 ' + goal.topics.join('、')]
                                 .filter(Boolean).join(' · ')}
                         </p>}
-                        <div className="button-row">
-                            <div className="switches">
-                                <button type="button" aria-pressed={deepThinking} aria-describedby="deep-thinking-model"
-                                        disabled={!deepThinkingModel || busy}
-                                        onClick={() => setDeepThinking(value => !value)}>深度思考
-                                </button>
-                            </div>
-                            <span id="deep-thinking-model" className="muted small">{deepThinkingModel
-                                ? deepThinking ? '已开启，生成可能需要更长时间' : '开启后生成可能需要更长时间'
-                                : '暂不可用'}</span>
-                        </div>
+                        {deepThinkingModel && <label className="check-row">
+                            <input type="checkbox" checked={deepThinking} disabled={busy}
+                                   onChange={event => setDeepThinking(event.target.checked)}/>
+                            深度思考 <span className="muted small">生成时间较长</span>
+                        </label>}
                     </>}
                     {form === 'import' && <>
-                        <label>标题（可选）<input value={title} onChange={event => setTitle(event.target.value)}
-                                                maxLength={150}/></label>
-                        <label>英文原文<textarea ref={importText} required rows={5} value={en}
+                        <label>英文原文<textarea ref={importText} required rows={5} value={en} disabled={busy}
                                                  onChange={event => setEn(event.target.value)}
-                                                 aria-describedby="import-coverage"
-                                                 placeholder="用空行分隔段落。原文需包含所有目标词。"/></label>
-                        {suggestions.length > 0 && <div className="notice import-matches">
+                                                 aria-describedby={englishParagraphs.length && words.length ? "import-coverage" : undefined}
+                                                 placeholder="粘贴包含目标词的英文，用空行分段。"/></label>
+                        {!checkingImport && suggestions.length > 0 && <div className="notice import-matches">
                             <div>
-                                <strong>文中还有 {suggestions.length} 个今日忘记或模糊的词</strong>
+                                <strong>文中待复习词 · {suggestions.length} 个</strong>
                                 <p lang="en">{suggestions.slice(0, 6).join(' · ')}{suggestions.length > 6 && ' …'}</p>
                             </div>
                             {additions.length > 0 ? <button type="button" className="button subtle" disabled={busy}
                                                             onClick={() => addWords(additions)}>选入 {additions.length} 个词</button>
                                 : <span>已选满 {maxTargetWords} 个词</span>}
                         </div>}
-                        <p id="import-coverage"
-                           className={missing.length && englishParagraphs.length ? 'notice' : 'muted small'}
-                           role="status">
-                            {englishParagraphs.length > 0 && words.length > 0
-                                ? <>原文已匹配 {words.length - missing.length} / {words.length} 个目标词。{missing.length > 0 && `缺少 ${missing.join('、')}。`}{inferredForms.length > 0 && `已识别词形变化：${inferredForms.join('、')}。`}</>
-                                : '粘贴英文原文并选择目标词后，这里会显示匹配情况。'}
-                        </p>
-                        <label>中文译文（可选）<textarea rows={3} value={zh} onChange={event => setZh(event.target.value)}
-                                                       placeholder="按英文的段落顺序粘贴译文"/></label>
+                        {englishParagraphs.length > 0 && words.length > 0 &&
+                            <p id="import-coverage" role="status" className={missing.length ? 'notice' : 'muted small'}>
+                                {checkingImport ? '正在匹配…' : <>
+                                    已匹配 {words.length - missing.length} / {words.length} 个目标词
+                                    {missing.length > 0 && ` · 缺少 ${missing.join('、')}`}
+                                    {inferredForms.length > 0 && ` · 词形 ${inferredForms.join('、')}`}
+                                </>}
+                            </p>}
+                        <details open={showExtras} onToggle={event => setShowExtras(event.currentTarget.open)}>
+                            <summary>标题与译文{title || zh ? '（已填写）' : '（可选）'}</summary>
+                            <div className="form-stack inset">
+                                <label>标题<input value={title} onChange={event => setTitle(event.target.value)}
+                                                  disabled={busy} maxLength={150}/></label>
+                                <label>中文译文<textarea rows={3} value={zh} disabled={busy}
+                                    onChange={event => setZh(event.target.value)} placeholder="按英文顺序粘贴译文，用空行分段。"/></label>
+                            </div>
+                        </details>
                         {englishParagraphs.length > 0 && chineseParagraphs.length > 0 && translationDifference !== 0 &&
                             <p className="notice" role="status">
                                 {translationDifference < 0 ? `后 ${-translationDifference} 段英文没有对应译文。`
@@ -891,7 +899,7 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                             <summary>添加词义提示</summary>
                             <div className="form-stack inset">
                                 {words.map((item, index) => <label key={item.word}>{item.word}<input
-                                    value={item.meaning ?? ''} maxLength={300}
+                                    value={item.meaning ?? ''} maxLength={300} disabled={busy}
                                     onChange={event => setWords(words.map((word, i) => i === index ? {
                                         ...word,
                                         meaning: event.target.value
@@ -899,12 +907,12 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                             </div>
                         </details>}
                     </>}
-                    {job.busy && <p className="muted small" role="status">可离开此页，完成后短文会保存到练习历史。</p>}
+                    {job.busy && <p className="muted small" role="status">可离开此页，完成后自动保存到练习历史。</p>}
                     {job.notice && <p className="notice" role="status">{job.notice}</p>}
                     {error && <p className="error" role="alert">{error}</p>}
                     <div className="button-row" id="generation-controls">
                         <button className="button primary" type="submit" disabled={!canSubmit}>
-                            {job.busy ? job.progress : importing ? '正在准备…'
+                            {job.busy ? job.progress : importing ? '正在导入…'
                                 : form === 'import' ? '导入并开始练习' : sample ? '开始样例练习' : '生成并开始练习'}
                         </button>
                         {job.busy &&

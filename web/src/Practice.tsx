@@ -510,12 +510,12 @@ export function Practice({id, session}: { id: string; session: Session }) {
                 {quiz ? <ReadingQuiz key={id + String(retry)} retry={retry} onRetry={setRetry} record={record} draftKey={draftKey + ':comprehension'}
                     onScore={comprehension => setRecord(prev => prev?.id === id ? {...prev, comprehension} : prev)}/>
                     : <form onSubmit={check}>
-                    {filling && restored && <p className="muted small" role="status">已恢复上次作答，可以继续填写。</p>}
+                    {filling && restored && <p className="muted small" role="status">已恢复上次作答。</p>}
                     {filling && (!score || score.correct_count < score.total_count) && <p className="muted small">{score
-                        ? '错题旁显示原文答案。「接近」表示只差一个字母，仍计为错题。'
-                        : '按回车跳到下一个未填空格，填完后按回车检查答案。'}</p>}
+                        ? '错题旁为原文答案。「接近」表示差一个字母，仍计错。'
+                        : '回车跳到下一处未填空格，填完后再按回车检查。'}</p>}
                     {filling && story.vocabulary.some(item => item.forms?.length) &&
-                        <p className="muted small">同一编号只需填一次，可填目标词原形或文中对应的词形。</p>}
+                        <p className="muted small">每个编号填一次，原形和文中词形均可。</p>}
                     <div key={mode} ref={reading} className="reading-text" role="region" aria-label="短文正文"
                          data-plain={mode === 'reading' && hideHighlights ? 'true' : undefined}
                          style={journal ? {'--reader-size':reader.options.size ? reader.options.size+'px' : undefined,
