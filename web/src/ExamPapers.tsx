@@ -32,6 +32,7 @@ export function ExamLibraryLink() {
     if (params.has('paper') || params.has('mistakes') || params.has('words')) return null;
     const mine = params.get('library')==='private';
     return <nav className="exam-shortcuts" aria-label="试卷和词汇">
+        {!mine && <a href="/exams?mistakes=all">个人错题本</a>}
         <a href={'/exams?words='+(mine?'private':'public')}>真题词频</a>
         <a href="/exams?words=queue">复练清单</a>
         <a className="button subtle" href={mine?'/exams':privateHome}>
@@ -45,7 +46,7 @@ function PaperDetail({path, back, version, owner, drill}: {drill:boolean; owner:
     // A refreshed publication or cleared history must not inherit the previous tab's answers.
     const attempt = local && local.base===value ? local.result : value?.attempt ?? null;
     return <section className="desk-panel exam-detail">
-        <div className="desk-head"><a data-route-back href={back}><Icon name="previous" size={16}/>{back.includes('mistakes=') ? '返回错题本' : back.includes('library=private') ? '返回私密题库' : '返回试卷库'}</a>
+        <div className="desk-head"><a data-route-back href={back}><Icon name="previous" size={16}/>{back.includes('mistakes=') ? '返回错题本' : back.includes('library=private') ? '返回私密题库' : value?.kind ? '返回专项训练' : '返回试卷库'}</a>
             <span>{value?.mistake ? '错题解析' : drill ? '错题复练' : attempt ? attempt.score ? '作答结果' : '第 '+attempt.run+' 次作答' : '试卷预览'}</span></div>
         {status || (value && <>
             <h2>{value.title}</h2>
@@ -65,67 +66,72 @@ function trainingAction(item:{progress?:Item['progress']}) {
     return item.progress==='active'?'继续作答':item.progress==='drilling'?'继续复练':item.progress==='submitted'?'查看成绩':'开始练习';
 }
 
-function PostgraduateTraining({version,params}:{version:number; params:URLSearchParams}) {
-    type SetItem = Item & {type:keyof typeof postgraduateTypes; minutes:number};
-    const {value,status} = useResource<{items:SetItem[]}>('/postgraduate',String(version));
-    const exam = (params.get('pg') ?? params.get('exam'))==='postgraduate2'?'postgraduate2':'postgraduate1';
-    function switchExam(key:string) {
-        const next = new URLSearchParams(params);
-        next.set('pg',key);
-        navigate('/exams?'+next,{replace:true,scroll:false});
-    }
-    const items = value?.items.filter(p=>p.exam===exam) ?? [];
-    return <section className="desk-panel pg-training">
-        <div className="desk-head">
-            <h2><Icon name="paper" size={21}/>考研英语专项</h2>
-            <div className="exam-modes">
-                <button aria-pressed={exam==='postgraduate1'} onClick={()=>switchExam('postgraduate1')}>英语一</button>
-                <button aria-pressed={exam==='postgraduate2'} onClick={()=>switchExam('postgraduate2')}>英语二</button>
-            </div>
-        </div>
-        {status || <div className="pg-sets">{items.map(item=>{
-            const link = new URLSearchParams(params);
-            link.set('pg',exam);
-            link.set('paper',item._id);
-            link.set('v',String(item.revision));
-            if (item.progress==='drilling') link.set('drill','1');
-            return <a key={item._id} data-type={item.type} href={'/exams?'+link}>
-                <div><strong>{item.kind==='matching' && '新题型 · '}{postgraduateTypes[item.type]}</strong>
-                    <small>{item.kind==='reading' && '4 篇 · '}{item.published_count} 题 · {item.minutes} 分钟</small></div>
-                <span>{item.title}</span>
-                <b>{trainingAction(item)} <Icon name="arrow" size={16}/></b>
-            </a>;
-        })}</div>}
-        <small>原创练习 · 开始前可调整时长或切换自由练习</small>
-    </section>;
+const tracks = [
+    {key:'cet4', label:'四级'}, {key:'cet6', label:'六级'},
+    {key:'postgraduate1', label:'考研英语一'}, {key:'postgraduate2', label:'考研英语二'}
+] as const;
+type TrainingItem = Item & {type: keyof typeof postgraduateTypes | 'bank' | 'longMatch'; minutes?: number};
+
+function trainingTitle(item:TrainingItem) {
+    if (item.type==='bank') return '选词填空 · 15 选 10';
+    if (item.type==='longMatch') return '长篇阅读匹配';
+    return (item.kind==='matching'?'新题型 · ':'') + postgraduateTypes[item.type];
 }
 
-function CetTraining({version,initial}:{version:number; initial:string}) {
-    const {value,status} = useResource<{items:Item[]}>('/cet',String(version));
-    const [exam,setExam] = useState(initial==='cet6'?'cet6':'cet4');
-    const personal = value?.items.filter(item=>item.exam==='personal') ?? [];
-    function link(item:Item) {
-        return '/exams?paper='+item._id+'&v='+item.revision+'&cet='+exam+(item.progress==='drilling'?'&drill=1':'');
+function Training({version, params, goal}: {version:number; params:URLSearchParams; goal?:string}) {
+    const cet = useResource<{items:TrainingItem[]}>('/cet',String(version));
+    const pg = useResource<{items:TrainingItem[]}>('/postgraduate',String(version));
+    const track = tracks.find(t=>t.key===params.get('pg') || t.key===params.get('cet'))
+        ?? tracks.find(t=>t.key===params.get('exam'))
+        ?? tracks.find(t=>goal?.endsWith(t.label))
+        ?? tracks[0];
+    const resource = (key:string)=>key.startsWith('cet') ? cet : pg;
+    const {value,status} = resource(track.key);
+    const items = value?.items.filter(item=>item.exam===track.key) ?? [];
+    const personal = cet.value?.items.filter(item=>item.exam==='personal') ?? [];
+
+    function trackParams(key:string) {
+        const next = new URLSearchParams(params);
+        next.delete('cet');
+        next.delete('pg');
+        next.set(key.startsWith('cet')?'cet':'pg',key);
+        return next;
     }
-    return <section className="desk-panel cet-training">
+    function link(item:Item) {
+        const next = trackParams(track.key);
+        next.set('paper',item._id);
+        next.set('v',String(item.revision));
+        if (item.progress==='drilling') next.set('drill','1');
+        return '/exams?'+next;
+    }
+    return <section className="desk-panel exam-training" aria-labelledby="training-title">
         <div className="desk-head">
-            <h2><Icon name="paper" size={21}/>四六级阅读专项</h2>
-            <div className="exam-modes">
-                <button aria-pressed={exam==='cet4'} onClick={()=>setExam('cet4')}>四级</button>
-                <button aria-pressed={exam==='cet6'} onClick={()=>setExam('cet6')}>六级</button>
+            <h2 id="training-title">专项训练</h2>
+            <div role="group" aria-label="选择专项考试" className="training-menu">
+                {tracks.map(({key,label})=>{
+                    const pending = resource(key).value?.items.some(item=>item.exam===key &&
+                        (item.progress==='active' || item.progress==='drilling'));
+                    return <button key={key} type="button" aria-pressed={track.key===key}
+                        title={pending?'有未完成的练习':undefined}
+                        onClick={()=>navigate('/exams?'+trackParams(key),{replace:true,scroll:false})}>
+                        {label}{pending && <i aria-hidden="true"/>}
+                    </button>;
+                })}
             </div>
         </div>
-        {status || <div className="cet-sets">{value?.items.filter(item=>item.exam===exam).map(item=>
-            <a key={item._id} href={link(item)}>
-                <small>{exam==='cet4'?'CET-4':'CET-6'}　原创训练 · 10 题 · {item.kind==='bank'?10:15} 分钟</small>
-                <strong>{item.kind==='bank'?'选词填空 · 15 选 10':'长篇阅读匹配'}</strong>
+        {status || (items.length ? items.map(item=>
+            <a className="training-row" key={item._id} href={link(item)} data-progress={item.progress}>
+                <div>
+                    <strong>{trainingTitle(item)}</strong>
+                    <small>原创 · {item.kind==='reading' && '4 篇 · '}{item.published_count} 题 · {item.minutes ?? (item.kind==='bank'?10:15)} 分钟</small>
+                </div>
                 <span>{item.title}</span>
                 <b>{trainingAction(item)} <Icon name="arrow" size={16}/></b>
-            </a>)}</div>}
+            </a>) : <p className="muted">暂无{track.label}专项练习。</p>)}
         {!!personal.length && <details className="cet-personal">
-            <summary>最近的个人短文练习（{personal.length}）</summary>
+            <summary>个人短文 · 15 选 10（{personal.length}）</summary>
             {personal.map(item=><a className="exam-row" key={item._id} href={link(item)}>
-                <span>15 选 10</span><strong>{item.title}</strong><span>{trainingAction(item)} <Icon name="arrow" size={16}/></span>
+                <strong>{item.title}</strong><span>{trainingAction(item)} <Icon name="arrow" size={16}/></span>
             </a>)}
         </details>}
     </section>;
@@ -153,6 +159,14 @@ function PrivateRow({item,link,busy,edit,remove}:{
     </article>;
 }
 
+function libraryQuery(params:URLSearchParams) {
+    // Changing the active training track should not reset a paper search in progress.
+    const filters = new URLSearchParams(params);
+    filters.delete('pg');
+    filters.delete('cet');
+    return filters.toString();
+}
+
 function Library({params,version}: {params: URLSearchParams; version:number}) {
     const mine = params.get('library')==='private';
     const page = Number(params.get('page') || 1);
@@ -165,7 +179,7 @@ function Library({params,version}: {params: URLSearchParams; version:number}) {
     const [busy,setBusy] = useState(false);
     const [error,setError] = useState('');
     const [notice,setNotice] = useState('');
-    const {value, status} = useResource<Listing>((mine?'/private-papers?':'/papers?') + params,version+':'+refresh);
+    const {value, status} = useResource<Listing>((mine?'/private-papers?':'/papers?') + libraryQuery(params),version+':'+refresh);
     function change(key: string, field: string) {
         const next = new URLSearchParams(params);
         if (field) next.set(key,field);
@@ -196,14 +210,15 @@ function Library({params,version}: {params: URLSearchParams; version:number}) {
         }
     }
     const filtered = Boolean(exam || year || q || kind || page>1);
+    const reset = new URLSearchParams(params);
+    for (const field of ['exam','year','q','kind','page']) reset.delete(field);
     const years = value?.years ?? [];
     return <section className={'desk-panel exam-library'+(mine?' private-library':'')}>
-        <div className="desk-head"><h2><Icon name="paper" size={21}/>{mine?'我的私密题库':'试卷库'}</h2>
+        <div className="desk-head"><h2>{mine?'我的私密题库':'试卷库'}</h2>
             {value && <span className="library-total">共 {value.total} 份试卷</span>}
-            {mine ? <button className="button primary" disabled={busy} onClick={()=>{
+            {mine && <button className="button primary" disabled={busy} onClick={()=>{
                 setError('');setNotice('');setEditor({});
-            }}><Icon name="plus" size={16}/>导入试卷</button> :
-                <a className="button subtle" href="/exams?mistakes=all">个人错题本 <Icon name="arrow" size={16}/></a>}</div>
+            }}><Icon name="plus" size={16}/>导入试卷</button>}</div>
         {mine && <div className="private-info muted small">
             <span>只有你能看到这些试卷。可以先存草稿，补齐答案后再练习。</span>
             <a href={privateHome+'&mistakes=all'}>私密试卷错题本 <Icon name="arrow" size={15}/></a>
@@ -227,7 +242,7 @@ function Library({params,version}: {params: URLSearchParams; version:number}) {
             </select>}
             <div><input key={q} type="search" name="q" defaultValue={q} maxLength={100} aria-label="试卷名称或卷别" placeholder="搜索名称或卷别"/>
                 <button className="button subtle" aria-label="搜索试卷"><Icon name="search" size={18}/></button></div>
-            {filtered && <a href={mine?privateHome:'/exams'}>清空筛选</a>}
+            {filtered && <a href={'/exams'+(reset.size?'?'+reset:'')}>清空筛选</a>}
         </form>
         {error && <p className="error" role="alert">{error}</p>}
         {notice && <p className="library-notice small" role="status">{notice}</p>}
@@ -254,7 +269,7 @@ function Library({params,version}: {params: URLSearchParams; version:number}) {
             <h3>导入第一份真题</h3>
             <p>粘贴题面，或选择文字版 PDF、Markdown、TXT 文件。可导入整卷、专项或单篇阅读。</p>
             <button className="text-button" onClick={()=>setEditor({sample:true})}>查看录入示例 <Icon name="arrow" size={16}/></button>
-        </div> : <p className="exam-empty">{filtered ? '没有符合条件的试卷，请调整筛选条件。' : '暂无已发布的试卷。你可以先从下方的分级阅读开始练习。'}</p>))}
+        </div> : <p className="exam-empty">{filtered ? '没有符合条件的试卷，请调整筛选条件。' : '暂无已发布的试卷，可先练习上方专项。'}</p>))}
         {mine && editor && <Suspense fallback={<p role="status">正在打开编辑器…</p>}>
             <PrivateEditor {...editor} close={()=>setEditor(undefined)} saved={ready=>{
                 if (!editor.original || page>1) navigate(privateHome,{replace:true,scroll:false});
@@ -266,7 +281,7 @@ function Library({params,version}: {params: URLSearchParams; version:number}) {
     </section>;
 }
 
-export function ExamPapers({children,owner,mode}: {children:ReactNode; owner:string; mode:Session['mode']}) {
+export function ExamPapers({children,owner,mode,goal}: {children:ReactNode; owner:string; mode:Session['mode']; goal?:string}) {
     const {search} = useLocation();
     const [version, setVersion] = useState(0);
     useEffect(() => {
@@ -305,7 +320,9 @@ export function ExamPapers({children,owner,mode}: {children:ReactNode; owner:str
     }
     if (book) return <PaperMistakes key={owner} params={params} version={version}/>;
     if (mine) return <Library key={owner} version={version} params={params}/>;
-    return <><PostgraduateTraining version={version} params={params}/>
-        <CetTraining version={version} initial={params.get('cet') ?? params.get('exam') ?? ''}/>
-        <Library params={params} version={version} key={owner+search}/>{children}</>;
+    return <>
+        <Training version={version} params={params} goal={goal}/>
+        <Library params={params} version={version} key={owner+libraryQuery(params)}/>
+        <div className="exam-extra">{children}</div>
+    </>;
 }

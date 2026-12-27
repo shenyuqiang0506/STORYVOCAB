@@ -84,7 +84,7 @@
 .exam-start input[type=number] {width:5rem; padding:.45rem}
 .exam-modes {background:var(--tint); border-radius:.6rem; padding:.22rem; gap:0}
 .exam-modes button {min-height:38px; border:0; background:transparent; color:var(--muted); padding:.36rem .85rem; border-radius:.45rem}
-.exam-modes button[aria-pressed=true] {background:var(--paper); color:var(--green); font-weight:650; box-shadow:0 1px 4px #23352e26}
+.exam-modes button[aria-pressed=true] {background:var(--paper); color:var(--green); font-weight:650}
 .exam-bar {
     position:sticky; top:0; z-index:3; margin-top:.85rem; padding:.75rem 0;
     background:var(--paper); border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums
@@ -178,16 +178,49 @@
 }
 .exam-question > .exam-evidence, .exam-question .exam-next {font:.92rem/1.6 system-ui; margin-top:.6rem}
 
-.cet-sets {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem}
-.cet-sets a {
-    display:grid; gap:.32rem; border:1px solid #cfddcb; border-radius:.85rem; padding:1.1rem 1.25rem;
-    background:linear-gradient(110deg,#f5f8f0,#e6f0e4); color:var(--ink)
+.exam-training .desk-head {margin-bottom:.7rem}
+.training-menu {display:flex; padding:.25rem; gap:.2rem; background:var(--tint); border-radius:.6rem}
+.training-menu button {
+    position:relative; padding:.45rem 1.05rem; min-height:40px; border:0; border-radius:.42rem;
+    background:transparent; color:var(--green); font-size:.93rem; white-space:nowrap;
 }
-.cet-sets a:nth-child(2) {background:linear-gradient(110deg,#fbf8ef,#f6eedb); border-color:#e6ddc7}
-.cet-sets small,.cet-controls,.cet-panel > small,.cet-words small {font:.86rem/1.5 system-ui; color:var(--muted)}
-.cet-sets strong {font-size:1.18rem; margin-top:.28rem}
-.cet-sets a > span {font-size:.92rem}
-.cet-sets b {display:flex; gap:.35rem; align-items:center; font-size:.9rem; color:var(--green); margin-top:.55rem}
+.training-menu button[aria-pressed=true] {background:var(--green); color:white; font-weight:600}
+.training-menu button[aria-pressed=false]:hover {background:var(--paper)}
+.training-menu i {position:absolute; right:.42rem; top:.42rem; width:.35rem; height:.35rem; background:currentColor; border-radius:50%}
+.training-row {
+    display:grid; grid-template-columns:minmax(13rem, 26%) minmax(0,1fr) auto; gap:1rem;
+    align-items:center; color:var(--ink); padding:1.05rem 0; border-top:1px solid var(--line);
+}
+.training-row:last-child {padding-bottom:.1rem}
+.training-row div {display:grid; gap:.12rem}
+.training-row strong {font-size:1.08rem}
+.training-row small {color:var(--muted); font-size:.85rem}
+.training-row b {display:flex; align-items:center; gap:.38rem; color:var(--green); font-size:.9rem; font-weight:550}
+.training-row[data-progress=active] b, .training-row[data-progress=drilling] b {font-weight:700}
+.training-row:hover strong {color:var(--green); text-decoration:underline; text-underline-offset:.22em}
+.exam-extra {display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.35fr); gap:clamp(2rem,5vw,5rem); padding:1rem 1.65rem}
+.exam-extra .recent-stories {border:0; padding:0; background:none}
+.exam-extra h2, .exam-extra .desk-head h2 {font-size:1.1rem}
+.exam-extra .recent-story {padding:.75rem 0}
+.exam-extra .recent-story strong {font-size:1.04rem}
+.graded-reading p {margin:.6rem 0 1rem}
+@media(max-width:48rem) {
+    .exam-extra {grid-template-columns:minmax(0,1fr); padding:.5rem 1rem}
+    .training-row {grid-template-columns:minmax(0,1fr) auto; gap:.25rem .6rem; padding:.85rem 0}
+    .training-row > span {grid-column:1/-1; color:var(--muted); font-size:.91rem}
+    .training-row b {grid-column:2; grid-row:1; gap:.2rem}
+    .training-row strong {font-size:1rem}
+}
+@media(max-width:39rem) {
+    .training-menu {width:100%; display:grid; grid-template-columns:1fr 1fr 1.65fr 1.65fr; gap:0; padding:.18rem}
+    .training-menu button {padding-inline:0; font-size:clamp(.78rem,3.65vw,.9rem)}
+    .training-menu i {right:.25rem; top:.23rem; width:.28rem; height:.28rem}
+    .training-row small {font-size:.78rem}
+    .training-row b {font-size:.84rem}
+    .exam-filters select {font-size:.87rem; padding-inline:.34rem}
+    .exam-filters select[aria-label="筛选考试"] {flex:1.5}
+}
+.cet-controls,.cet-panel > small,.cet-words small {font:.86rem/1.5 system-ui; color:var(--muted)}
 .cet-personal {margin-top:1rem; color:var(--green); font-size:.94rem}
 .cet-personal summary {cursor:pointer}
 .cet-personal .exam-row {display:flex; flex-wrap:wrap; padding:.75rem 0}
@@ -225,7 +258,7 @@
 .exam-options.cet-letters[data-columns="7"] {grid-template-columns:repeat(7,minmax(0,1fr))}
 .exam-columns img {display:block; max-width:100%; height:auto; margin:.75rem auto}
 @media(hover:hover) {
-    .cet-words button:enabled:hover, .cet-active article button:hover, .cet-sets a:hover, .cet-numbers button:hover {border-color:var(--green)}
+    .cet-words button:enabled:hover, .cet-active article button:hover, .cet-numbers button:hover {border-color:var(--green)}
 }
 @media(min-width:48.01rem) {
     .cet-active {grid-template-columns:minmax(0,1.18fr) minmax(21rem,1fr)}
@@ -242,37 +275,15 @@
     .cet-statement {font-size:1.06rem; margin:.45rem 0}
     .cet-numbers {margin-top:.65rem}
 }
-@media(max-width:37rem) {
-    .cet-sets {grid-template-columns:minmax(0,1fr); gap:.65rem}
-    .cet-sets a {padding:.85rem 1rem; gap:.18rem}
-    .cet-sets b {margin-top:.2rem}
-    .cet-training .desk-head h2 {font-size:1.06rem}
-    .cet-training .exam-modes button {min-height:32px; padding:.2rem .5rem}
-}
-
-.pg-sets a,.pg-sets a > div,.pg-sets b,.pg-tools {display:flex; align-items:center; gap:.65rem}
-.pg-sets a {padding:1rem .15rem; border-top:1px solid var(--line); color:var(--ink); gap:1.2rem}
-.pg-sets a > div {flex:0 0 14rem; align-items:flex-start; gap:.24rem; flex-direction:column}
-.pg-sets a > span {font-size:.98rem}
-.pg-sets b {color:var(--green); margin-left:auto; flex:none; font-size:.9rem; font-weight:550}
-.pg-sets small,.pg-training > small {font-size:.85rem; color:var(--muted)}
-.pg-training > small {display:block; border-top:1px solid var(--line); padding-top:.8rem}
-.pg-sets a:hover strong {color:var(--green)}
+.pg-tools {display:flex; align-items:center; gap:.65rem; justify-content:space-between; margin:.4rem 0; font-size:.87rem}
 .pg-active .pg-given {display:inline-block; font:600 .82rem/1.6 system-ui; color:var(--muted); margin-right:.45rem}
 .pg-active .pg-options {overflow:auto; max-height:min(53dvh,34rem); padding-right:.25rem}
 .pg-options button > span:first-child {min-width:1.9rem; text-align:center}
 .pg-options button > span small {display:block; font:.74rem system-ui; margin-top:.3rem}
 .pg-active .exam-options button [lang] {font:1.07rem/1.48 Georgia,serif}
 .pg-active .pg-options button:disabled {color:var(--muted); background:#f4f3ec}
-.pg-tools {justify-content:space-between; margin:.4rem 0; font-size:.87rem}
 .pg-tools button {min-height:32px}
 @media(max-width:48rem) {
-    .pg-training .desk-head h2 {font-size:1.06rem}
-    .pg-training .exam-modes button {min-height:32px; padding:.2rem .5rem}
-    .pg-sets a {display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.35rem; padding:.85rem 0}
-    .pg-sets a > div {gap:.17rem}
-    .pg-sets a > span {grid-column:1/-1; grid-row:2; color:var(--muted); font-size:.9rem}
-    .pg-sets b {grid-row:1; grid-column:2; gap:.22rem}
     .pg-active .pg-options {max-height:32dvh; gap:.35rem}
     .pg-active .exam-options button {padding:.38rem .55rem; align-items:baseline}
     .pg-active .exam-options button [lang] {font-size:1rem}
@@ -295,6 +306,8 @@
 .exam-shortcuts a {display:flex; gap:.35rem; align-items:center; text-decoration:none; font-weight:600}
 .exam-shortcuts a:not(.button):hover {text-decoration:underline}
 @media(max-width:42rem) {
-    .exam-shortcuts {flex-basis:100%; justify-content:space-between; gap:.45rem; font-size:.9rem}
-    .exam-shortcuts .button {padding:.45rem .65rem}
+    .exam-shortcuts {flex-basis:100%; justify-content:space-between; gap:.4rem; font-size:clamp(.79rem,3.6vw,.92rem)}
+    .exam-shortcuts a {min-height:40px; font-size:inherit}
+    .study-desk .exam-shortcuts .button {padding:0; min-height:40px; border:0; background:none; font-size:inherit}
+    .exam-shortcuts .ui-icon {display:none}
 }

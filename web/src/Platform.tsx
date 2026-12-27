@@ -24,11 +24,11 @@ const dayLabel = new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric', weekday: 'long'
 });
 
-function RecentStories() {
+function RecentStories({title = '最近练习'}: {title?: string}) {
     const {value, status} = useResource<History>('/generations?page=1');
     return <section className="desk-panel recent-stories">
         <div className="desk-head">
-            <h2>最近练习</h2>
+            <h2>{title}</h2>
             <a href="/history">全部历史 <Icon name="arrow" size={16}/></a>
         </div>
         {status}
@@ -187,7 +187,8 @@ export function Platform({section, session, onGoalSave}: {
 }) {
     const today = useBeijingDay();
     const {path, title, icon} = section;
-    const preferred = goalList(currentGoal(session)?.exam);
+    const goal = currentGoal(session)?.exam;
+    const preferred = goalList(goal);
     const canGenerate = session.generation.mode === 'compatible';
     return <div className="study-desk">
         {path === '/' ? <Today key={today} session={session} today={today} onGoalSave={onGoalSave}/> : <>
@@ -199,17 +200,17 @@ export function Platform({section, session, onGoalSave}: {
             </header>
             {path === '/vocabulary' ? <Vocabulary mode={session.mode}/> : path === '/report' ? <Report/> :
                 path === '/reading' ? <ReadingDesk key={today} session={session}/> :
-                path === '/exams' ? <ExamPapers owner={sessionOwner(session)} mode={session.mode}>
-                    <section className="desk-panel module-intro">
+                path === '/exams' ? <ExamPapers owner={sessionOwner(session)} mode={session.mode} goal={goal}>
+                    <section className="graded-reading">
                         <h2>分级阅读练习</h2>
-                        <p>{canGenerate ? '选择词汇，按考试风格生成阅读短文。' : '从备考词表选词，导入自己的阅读材料练习。'}</p>
+                        <p className="muted small">{canGenerate ? '选词生成考试风格的短文' : '从备考词表选词，导入自己的阅读材料'}</p>
                         <div className="exam-links">{lists.map(list =>
                             <a key={list.id} href={'/study/today?start=exam&list=' + list.id}>
                                 <strong>{list.style}{preferred?.id === list.id && <small>我的目标</small>}</strong>
-                                <span>{canGenerate ? list.length + ' 词左右' : '选择词汇'} <Icon name="arrow" size={16}/></span>
+                                <span>{canGenerate ? list.length + ' 词' : '选择词汇'} <Icon name="arrow" size={16}/></span>
                             </a>)}</div>
                     </section>
-                    <RecentStories/>
+                    <RecentStories title="最近短文练习"/>
                 </ExamPapers> : <>
                     <section className="desk-panel module-intro">
                         <h2>逐句翻译练习</h2>
