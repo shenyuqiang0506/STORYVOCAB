@@ -205,7 +205,7 @@ export function Platform({section, session, onGoalSave}: {
             </header>
             {path === '/vocabulary' ? <Vocabulary mode={session.mode}/> : path === '/report' ? <Report/> :
                 path === '/reading' ? <ReadingDesk key={today} session={session}/> :
-                path === '/exams' ? <ExamPapers owner={sessionOwner(session)}>
+                path === '/exams' ? <ExamPapers owner={sessionOwner(session)} mode={session.mode}>
                     <section className="desk-panel module-intro">
                         <h2>分级阅读练习</h2>
                         <p>{canGenerate ? '选择词汇，按考试风格生成阅读短文。' : '从备考词表选词，导入自己的阅读材料练习。'}</p>

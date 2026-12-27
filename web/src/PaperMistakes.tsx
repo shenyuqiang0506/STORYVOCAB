@@ -11,7 +11,7 @@ type Miss = {
 };
 type Group = {
     _id:string; revision:number; title:string; exam:keyof typeof examNames|'personal'; year:number; edition:string;
-    active:boolean; run:number; training:boolean; questions:Miss[]; private?:boolean;
+    active:boolean; run:number; training:boolean; questions:Miss[]; private?:boolean; kind?:string;
 };
 export type Mistake = Pick<Miss,'number'|'wrong_count'|'resolved'> & {selected:string; key:string; solution?:PaperSolution};
 
@@ -59,6 +59,8 @@ function MistakeGroup({group,questions,search}: {group:Group;questions:Miss[];se
                     {chosen.length===numbers.length ? '取消全选' : '全选本卷'}</button>
                 <button className="button primary" disabled={busy || !chosen.length} onClick={()=>void start(chosen)}>
                     {busy ? '准备中…' : '复练所选（'+chosen.length+'）'}</button>
+                {group.exam!=='personal' && <a href={'/exams?words='+(group.private?'private':group.kind?'training':'public')+
+                    '&paper='+group._id+'&v='+revision+'&wrong=1'}>错题词汇</a>}
             </>}
             {(active || training) && <small>本卷交卷后可查看解析和选择新的复练题。</small>}
         </div>
@@ -104,6 +106,7 @@ export function PaperMistakes({params,version}: {params:URLSearchParams;version:
         <section className="desk-panel exam-library">
             <div className="desk-head">
                 <h2><Icon name="paper" size={21}/>{mine?'私密试卷错题本':'个人错题本'}</h2>
+                <a href={'/exams?words='+(mine?'private':'public')+'&wrong=1'}>汇总错题词汇</a>
                 {mine ? <a href="/exams?library=private">返回私密题库</a> : <a href="/exams">返回试卷库</a>}
             </div>
             <p className="muted small">只收录答错的客观题。再次答对后标记为已订正，未答不改变状态。复练保留原卷成绩。</p>

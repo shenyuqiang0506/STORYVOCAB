@@ -16,14 +16,16 @@ import {
 
 type FlashMode = 'choice' | 'spell';
 
-export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose, words}: {
+export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose, words, sources}: {
     words?:string[];
+    sources?:{id:string;revision:number}[];
     onReviewsUpdated: (reviews: Reviews) => void;
     onPickWords?: (words: string[]) => void;
     onLookup: (word: string, meaning?: string) => void;
     onClose: () => void;
 }) {
-    const title = words ? '原句练习' : '错词闪练';
+    const paper = !!sources;
+    const title = paper ? '真题词汇复练' : words ? '原句练习' : '错词闪练';
     const [mode, setMode] = useState<FlashMode>('choice');
     const [round, setRound] = useState<FlashRound | null>(null);
     const [loading, setLoading] = useState(true);
@@ -46,7 +48,7 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose,
         setActiveIndex(0);
         attemptId.current = null;
         const endpoint = words ? '/vocabulary/flash' : '/reviews/flash?limit=8';
-        void api<FlashRound>(endpoint, {signal: controller.signal, body:words ? {words} : undefined})
+        void api<FlashRound>(endpoint, {signal: controller.signal, body:words ? {words,paper,sources} : undefined})
             .then(data => {
                 if (!controller.signal.aborted) setRound(data);
             })
@@ -57,7 +59,7 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose,
                 if (!controller.signal.aborted) setLoading(false);
             });
         return () => controller.abort();
-    }, [reloadTick, words]);
+    }, [reloadTick, words, paper, sources]);
 
     const items = round?.items ?? [];
 
@@ -83,9 +85,11 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose,
             const payload = await api<FlashResult>('/reviews/flash', {
                 body: {
                     attempt_id: attemptId.current,
-                    wordbook:words ? true : undefined,
+                    wordbook:words && !paper ? true : undefined,
+                    paper,
                     items: items.map((card, idx) => ({
                         word: card.word,
+                        ...(paper && {paper:card.paper,surface:card.surface}),
                         story_id: card.story_id,
                         sentence: card.sentence,
                         answer: answers[idx] ?? '',
@@ -188,7 +192,7 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose,
                         onClick={() => setMode('spell')}>单句拼写
                 </button>
             </div>}
-            <button type="button" className="button subtle" disabled={submitting} onClick={onClose}>{words ? '返回词库' : '收起'}</button>
+            <button type="button" className="button subtle" disabled={submitting} onClick={onClose}>{paper ? '返回复练清单' : words ? '返回词库' : '收起'}</button>
         </div>
 
         {loading && <p className="empty" role="status">正在准备练习原句…</p>}
@@ -227,7 +231,7 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose,
                 </div>
                 {renderCardSentence(currentCard, activeIndex)}
                 {(currentCard.zh || currentCard.meaning) && <p className="flash-clue">
-                    {currentCard.zh || `语境释义：${currentCard.meaning}`}
+                    {currentCard.zh || (paper ? '词典释义 · ' : '语境释义：')+currentCard.meaning}
                     {currentCard.zh && currentCard.meaning && <span className="muted small">（词义：{currentCard.meaning}）</span>}
                 </p>}
                 <div className="flash-options" role="group" aria-label="四选一选项">
@@ -265,7 +269,7 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose,
                     </div>
                     {renderCardSentence(card, idx)}
                     {(card.zh || card.meaning) && <p className="flash-clue">
-                        {card.zh || `语境释义：${card.meaning}`}
+                        {card.zh || (paper ? '词典释义 · ' : '语境释义：')+card.meaning}
                         {card.zh && card.meaning && <span className="muted small">（词义：{card.meaning}）</span>}
                     </p>}
                 </div>)}
@@ -276,7 +280,7 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose,
                     {submitting ? '正在判分…' : answeredCount === items.length ? '提交闪练并更新掌握度' : `提交闪练（已填 ${answeredCount}/${items.length}）`}
                 </button>
                 <button type="button" className="button subtle" disabled={submitting}
-                        onClick={() => setReloadTick(v => v + 1)}>换一组句子
+                        onClick={() => setReloadTick(v => v + 1)}>{paper?'重新开始':'换一组句子'}
                 </button>
             </div>
         </form>}
@@ -316,7 +320,9 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose,
                                     {masteryLabels[updated.level]}
                                 </span>}
                             </div>
-                            <a className="small" href={`/stories/${card.story_id}` + (card.sentence ? '?sentence=' + card.sentence : '')}>{card.story_title} <Icon name="open" size={14}/></a>
+                            <a className="small" href={card.paper ? '/exams?paper='+card.paper.id+'&v='+card.paper.revision+
+                                (card.paper.scope==='private'?'&library=private':'') :
+                                `/stories/${card.story_id}` + (card.sentence ? '?sentence=' + card.sentence : '')}>{card.story_title} <Icon name="open" size={14}/></a>
                         </div>
                         {renderCardSentence(card, idx)}
                         {card.zh && <p className="context-zh muted small">{card.zh}</p>}

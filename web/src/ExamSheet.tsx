@@ -4,7 +4,7 @@ import {PostgraduateSheet} from './PostgraduateSheet';
 import {WordBank, LongMatch, ListeningAudio} from './CetSheet';
 import './exam-papers.css';
 
-export type Sheet = {exam?:string; private?:boolean; minutes?:number; sections: StudentSection[]; images: Pick<PaperImage, 'number' | 'data'>[]};
+export type Sheet = {exam?:string; private?:boolean; kind?:string; minutes?:number; sections: StudentSection[]; images: Pick<PaperImage, 'number' | 'data'>[]};
 export type Draft = {responses: Record<number,string>; section:number};
 export type Score = {keys: Record<number,string>; correct:number; wrong:number; blank:number; total:number};
 export type Work = Draft & {

@@ -111,6 +111,7 @@ export function Vocabulary({mode}:{mode:Session['mode']}) {
         {dictionary}
     </>;
     return <section className="desk-panel wordbook" aria-label="个人词库">
+        <div className="desk-head"><h2>个人词库</h2><a href="/exams?words=queue">真题复练清单 <Icon name="arrow" size={16}/></a></div>
         <div className="book-tabs" role="group" aria-label="词库分类">
             {shelves.map(([key,label,count]) => <button key={key} aria-pressed={shelf===key}
                 onClick={() => filter('shelf',key)}>{label} <span>{count}</span></button>)}

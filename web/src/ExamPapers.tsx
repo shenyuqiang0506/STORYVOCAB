@@ -1,7 +1,8 @@
 import {lazy, Suspense, useEffect, useState, type ReactNode} from 'react';
 import {examNames, paperKinds} from '../../shared/exam-paper.mjs';
 import {ReadingCredit} from './ReadingCredit';
-import {api, message, type Attribution} from './api';
+import {api, message, type Attribution, type Session} from './api';
+import {lazyWithRetry} from './lazy';
 import type {PrivateOriginal} from './PaperEditor';
 import {postgraduateTypes} from './postgraduate';
 import {Icon} from './Icons';
@@ -13,6 +14,7 @@ import type {Sheet} from './ExamSheet';
 import type {Attempt} from './usePaperAttempt';
 
 const PrivateEditor = lazy(()=>import('./PaperEditor').then(m=>({default:m.PrivateEditor})));
+const PaperVocabulary = lazyWithRetry(()=>import('./PaperVocabulary'));
 const privateHome = '/exams?library=private';
 
 type Item = {
@@ -27,11 +29,15 @@ type Listing = {items:(PublicItem|PrivateItem)[]; pages:number; total:number; ye
 
 export function ExamLibraryLink() {
     const params = new URLSearchParams(useLocation().search);
-    if (params.has('paper') || params.has('mistakes')) return null;
+    if (params.has('paper') || params.has('mistakes') || params.has('words')) return null;
     const mine = params.get('library')==='private';
-    return <a className="button subtle import-reading" href={mine?'/exams':privateHome}>
-        {mine ? <><Icon name="previous" size={16}/>返回考试训练</> : <>我的私密题库 <Icon name="arrow" size={16}/></>}
-    </a>;
+    return <nav className="exam-shortcuts" aria-label="试卷和词汇">
+        <a href={'/exams?words='+(mine?'private':'public')}>真题词频</a>
+        <a href="/exams?words=queue">复练清单</a>
+        <a className="button subtle" href={mine?'/exams':privateHome}>
+            {mine ? <><Icon name="previous" size={16}/>返回考试训练</> : <>我的私密题库 <Icon name="arrow" size={16}/></>}
+        </a>
+    </nav>;
 }
 function PaperDetail({path, back, version, owner, drill}: {drill:boolean; owner:string; path:string; back:string; version:number}) {
     const {value,status} = useResource<Item & Sheet & {mistake?:Mistake;attempt:Attempt|null}>(path, String(version));
@@ -260,7 +266,7 @@ function Library({params,version}: {params: URLSearchParams; version:number}) {
     </section>;
 }
 
-export function ExamPapers({children,owner}: {children:ReactNode; owner:string}) {
+export function ExamPapers({children,owner,mode}: {children:ReactNode; owner:string; mode:Session['mode']}) {
     const {search} = useLocation();
     const [version, setVersion] = useState(0);
     useEffect(() => {
@@ -269,6 +275,9 @@ export function ExamPapers({children,owner}: {children:ReactNode; owner:string})
         return () => document.removeEventListener('visibilitychange',refresh);
     },[]);
     const query = new URLSearchParams(search);
+    if (query.has('words')) return <Suspense fallback={<p role="status">正在打开真题词汇…</p>}>
+        <PaperVocabulary key={owner+mode+search} params={query} version={version} mode={mode}/>
+    </Suspense>;
     const params = new URLSearchParams();
     const mine = query.get('library')==='private';
     if (mine) {

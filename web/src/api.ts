@@ -100,6 +100,7 @@ export type DictionaryPayload = {
     mastery?: MasteryItem | null;
 };
 export type FlashCard = {
+    paper?: {id:string; revision:number; scope:string};
     word: string;
     surface: string;
     forms?: string[];

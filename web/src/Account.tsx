@@ -291,7 +291,7 @@ export function Account({session, onRefresh}: { session: Session; onRefresh?: ()
     async function manage(action: 'maimemo' | 'history') {
         const descriptions = {
             maimemo: isFixture ? '退出模拟墨墨词表并回到普通邮箱账号状态？' : '解绑墨墨背单词并删除词境保存的 Token？',
-            history: '永久清空词境里的短文、外刊收藏与进度、私密试卷及配图、试卷草稿、答题记录和已同步的词表？'
+            history: '永久清空词境里的短文、外刊收藏与进度、私密试卷及配图、真题复练清单、试卷草稿、答题记录和已同步的词表？'
         };
         if (pending || !window.confirm(descriptions[action])) return;
         setPending(true);

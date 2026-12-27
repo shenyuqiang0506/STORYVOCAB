@@ -1,11 +1,10 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {maxTargetWords, normalizeWord, type ReadingBlank} from '../../shared/cloze.mjs';
-import {api, message, type Reviews, type Session, type StoryRecord} from './api';
+import {message, type Reviews, type Session, type StoryRecord} from './api';
 import {useResource} from './useResource';
 import {MaimemoWrite} from './MaimemoWrite';
+import {queryWordStatuses, type WordStatus as Status} from './wordStatus';
 
-type Status = 'learned' | 'unlearned' | 'unknown';
-type Batch = {source:string; items:{spelling:string; status:Status}[]};
 export type WordList = {selected:Set<string>; statuses?:Map<string,Status>};
 type Props = {
     tokens:ReadingBlank[]; record:StoryRecord; mode:Session['mode'];
@@ -70,17 +69,8 @@ export function ReadingWords({tokens,record,mode,list,change,saving,save,practic
         setQuerying(true);
         setError('');
         const next = new Map<string,Status>();
-        // Sort before splitting so even a large private article never sends its word order.
-        const spellings = rows.map(row => row.key).sort();
         try {
-            for (let i=0; i<spellings.length; i+=batchSize) {
-                const result = await api<Batch>('/study/word-status',{
-                    body:{spellings:spellings.slice(i,i+batchSize)}, signal:controller.signal
-                });
-                if (controller.signal.aborted) return;
-                if (result.source !== mode) throw new Error('墨墨连接已变更，请刷新页面。');
-                for (const item of result.items) next.set(item.spelling,item.status);
-            }
+            await queryWordStatuses(rows.map(row=>row.key),mode,controller.signal,next);
         } catch (err) {
             if (!controller.signal.aborted) setError(message(err) + ' 未查到的词保留为状态未知。');
         } finally {

@@ -268,3 +268,12 @@
     .pg-order {gap:.25rem}
     .pg-order span {flex:1; min-width:2rem; padding-inline:.12rem}
 }
+
+.desk-intro:has(.exam-shortcuts) {flex-wrap:wrap}
+.exam-shortcuts {margin-left:auto; display:flex; align-items:center; flex-wrap:wrap; gap:.6rem 1.2rem; font-size:.93rem}
+.exam-shortcuts a {display:flex; gap:.35rem; align-items:center; text-decoration:none; font-weight:600}
+.exam-shortcuts a:not(.button):hover {text-decoration:underline}
+@media(max-width:42rem) {
+    .exam-shortcuts {flex-basis:100%; justify-content:space-between; gap:.45rem; font-size:.9rem}
+    .exam-shortcuts .button {padding:.45rem .65rem}
+}
