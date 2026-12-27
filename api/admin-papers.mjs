@@ -1,5 +1,6 @@
 import {trainingPaper, paperInfo, registerTrainingPapers, registerPostgraduateExample} from './training-papers.mjs';
 import {cetSamples} from './cet-samples.mjs';
+import {cetWholeExample} from './cet-whole-example.mjs';
 import {paperAttempts} from './paper-attempts.mjs';
 import {ObjectId} from 'mongodb';
 import express from 'express';
@@ -120,7 +121,11 @@ export function registerAdminPapers(app, db, requireAdmin) {
     const base = '/api/admin/papers';
 
     registerPostgraduateExample(app,requireAdmin);
-    app.get('/api/admin/cet-example',requireAdmin,(_req,res)=>{
+    app.get('/api/admin/cet-example',requireAdmin,(req,res)=>{
+        if (req.query.type==='whole') {
+            if (!['cet4','cet6'].includes(req.query.exam)) throw badInput('请选择四级或六级。');
+            return res.json(cetWholeExample(req.query.exam));
+        }
         const examples = cetSamples.filter(sample=>sample.exam==='cet4');
         res.json({source:examples.map(s=>s.source).join('\n\n'), answers:examples.map(s=>s.answers).join('\n')});
     });

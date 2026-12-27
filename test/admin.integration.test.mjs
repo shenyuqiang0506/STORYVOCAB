@@ -992,6 +992,76 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         }
     });
 
+    await t.test('both CET levels keep the translation private until submission and preserve all written responses',async child=>{
+        const now = Date.now();
+        child.after(()=>t.mock.timers.setTime(now));
+        const sample = '/admin/cet-example?type=whole&exam=';
+        await alice.call(sample+'cet4',{status:401});
+        await admin1.call(sample+'postgraduate2',{status:400});
+        const send = body=>admin1.call('/admin/papers',{body});
+        for (const exam of ['cet4','cet6']) {
+            const paper = await admin1.call(sample+exam);
+            const reference = paper.answers.split('参考译文：')[1];
+            assert.ok(reference.includes('\n'));
+            const {id} = await send({action:'create',year:2026,...paper});
+            await send({id,action:'review',revision:1});
+            const release = {id,action:'publish',confirmed:true,rights_note:'original',share_explanations:true};
+            await send({...release,revision:2,sections:[0,1,2,3,4,5,6],share_translations:true});
+            const path = '/papers/'+id;
+            const preview = await alice.call(path);
+            assert.equal(preview.exam,exam);
+            assert.equal(preview.published_count,57);
+            assert.equal(preview.sections[0].questions[0].label,'写作');
+            assert.equal(preview.sections.at(-1).questions[0].label,'翻译');
+            assert.equal(preview.sections[1].kind,'listening');
+            const start = {minutes:1,revision:3,previous:0};
+            const attempt = await alice.call(path+'/attempts',{body:start});
+            const url = path+'/attempts/'+attempt.id;
+            const responses = {1:'B',25:'C',46:'C',55:'A',56:'My essay.\nSecond paragraph.',57:'My own translation.'};
+            const save = {revision:3,version:0,responses,section:6,action:'save'};
+            await alice.call(url,{body:{...save,responses:{57:'x'.repeat(5001)}},status:400});
+            await alice.call(url,{body:{...save,responses:{1:'E'}},status:400});
+            const saved = await alice.call(url,{body:save});
+            const resumed = await alice.call(path);
+            assert.equal(resumed.attempt.section,6);
+            assert.deepEqual(resumed.attempt.responses,responses);
+            const active = JSON.stringify([preview,attempt,saved,resumed]);
+            assert.doesNotMatch(active,/"solutions"|"keys"|"answer"|"explanation"/);
+            assert.ok(!active.includes(reference.split('\n')[0]));
+            await bob.call(url,{body:save,status:404});
+            if (exam==='cet6') t.mock.timers.tick(60_001);
+            const result = await alice.call(url,{body:{...save,action:'submit',version:saved.version}});
+            assert.equal(result.reason,exam==='cet6'?'timeout':'manual');
+            assert.deepEqual(result.responses,responses);
+            assert.deepEqual([result.score.total,result.score.correct,result.score.blank],[55,4,51]);
+            assert.equal(result.score.keys[56],undefined);
+            assert.equal(result.score.keys[57],undefined);
+            assert.equal(result.solutions[57].translation,reference);
+            assert.equal(result.solutions[56],undefined);
+            assert.ok(result.solutions[26].explanation);
+            assert.deepEqual((await alice.call(path)).attempt.solutions,result.solutions);
+            assert.equal((await bob.call(path)).attempt,null);
+            await alice.call(path+'/attempts',{body:{...start,previous:1}});
+            assert.doesNotMatch(JSON.stringify(await alice.call(path)),/solutions|My own translation/);
+            await send({id,action:'unpublish',revision:3,confirmed:true,reason:'scope'});
+            await send({...release,revision:4,sections:[0,6]});
+            await alice.call(url,{body:save,status:404});
+            const subset = await alice.call(path);
+            assert.equal(subset.published_count,2);
+            assert.deepEqual(subset.sections.map(s=>s.kind),['writing','translation']);
+            const next = await alice.call(path+'/attempts',{body:{...start,revision:5}});
+            const submit = {revision:5,section:1,version:0,action:'submit',responses:{57:'Again'}};
+            await alice.call(path+'/attempts/'+next.id,{body:{...submit,responses:{26:'B'}},status:400});
+            const restricted = await alice.call(path+'/attempts/'+next.id,{body:submit});
+            assert.deepEqual(restricted.solutions,{});
+            assert.equal(restricted.score.total,0);
+            assert.ok(!JSON.stringify(await alice.call(path)).includes(reference.split('\n')[0]));
+            await send({id,action:'unpublish',revision:5,confirmed:true,reason:'finished'});
+            await send({id,action:'reopen',revision:6});
+            await send({id,action:'delete',revision:7,confirmed:true});
+        }
+    });
+
     await t.test('a published CET paper grades both sections and withdrawal closes the drill entry', async ()=>{
         await alice.call('/admin/cet-example',{status:401});
         const sample = await admin1.call('/admin/cet-example');
