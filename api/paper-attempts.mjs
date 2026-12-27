@@ -160,6 +160,12 @@ export function paperAttempts(app, db, authorize, published) {
                 return res.json(view(paper, existing));
             }
             await keepHistoryWrite(db, owner.user_id, owner.history_version, records.collectionName, attempt._id);
+            if (paper.private && !await db.collection('private_papers').findOne({
+                _id:paper._id,user_id:owner.user_id,history_version:owner.history_version,revision:paper.revision,ready:true
+            },{projection:{_id:1}})) {
+                await records.deleteOne({...owner,_id:attempt._id});
+                throw missing();
+            }
             res.json(view(paper, attempt));
         });
 
@@ -192,6 +198,7 @@ export function paperAttempts(app, db, authorize, published) {
     register('/api/papers/:id/drills',drills,true);
 
     return {
+        requireInactive(session,paper) {return requireFinished(scope(session,paper));},
         async detail(session, paper, query) {
             const owner = scope(session,paper);
             if (query.mistake!==undefined) {

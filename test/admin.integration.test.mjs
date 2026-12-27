@@ -6,7 +6,7 @@ import {once} from 'node:events';
 import test from 'node:test';
 import {promisify} from 'node:util';
 import express from 'express';
-import {MongoClient} from 'mongodb';
+import {MongoClient, ObjectId} from 'mongodb';
 import {Secret} from 'otpauth';
 import {registerAdmin} from '../api/admin.mjs';
 import {registerAccountData} from '../api/account-data.mjs';
@@ -660,6 +660,110 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         assert.equal(logs.filter(item=>item.action==='paper.publish').length,2);
         assert.ok(logs.some(item=>item.action==='paper.unpublish' && item.details.reason==='Correction'));
         assert.doesNotMatch(JSON.stringify(logs), /private|Public text|data:image/);
+    });
+
+    await t.test('private papers stay with their owner through drafting, training, review, revision and deletion',async ()=>{
+        const library = '/private-papers';
+        const send = (body,status=200)=>alice.call(library,{body,status});
+        const draft = {action:'create',exam:'cet4',year:2024,title:'Private Library Fixture',edition:'春季',
+            source:'Passage One\nThe gate opens at noon.\n46. When?\n[A] At noon [B] Today [C] In May [D] At night',
+            filename:'private-test.md',state:'published',keys:{46:'D'},user_id:'ignored',history_version:55};
+        await clientAgent().call(library,{status:401});
+        await send({...draft,ready:true},400);
+        const {id,version} = await send(draft);
+        const edit = library+'/'+id;
+        const path = '/papers/'+id;
+        const update = {...draft,action:'save',id,version,ready:true,answers:'46A | private note | 依据: The gate opens at noon.'};
+        await alice.call(path,{status:404});
+        assert.equal((await alice.call(edit)).ready,false);
+        assert.equal((await alice.call(library+'?exam=cet4&year=2024&kind=reading&q=春季')).total,1);
+        for (const query of ['year=2023','kind=bank','exam=cet6','q=nonexistent']) {
+            assert.equal((await alice.call(library+'?'+query)).total,0);
+        }
+        await alice.call(library+'?kind=invalid',{status:400});
+        await send(draft,409);
+        await send({...update,action:'publish'},400);
+        await bob.call(edit,{status:404});
+        await bob.call(library,{body:update,status:404});
+        await admin1.call('/admin/papers/'+id,{status:404});
+        assert.equal((await bob.call(library)).total,0);
+        assert.equal((await admin1.call('/admin/papers?q=Private%20Library%20Fixture')).total,0);
+        assert.equal((await alice.call('/papers?q=Private%20Library%20Fixture')).total,0);
+        const ready = await send(update);
+        await send(update,409);
+        const {revision} = ready;
+        const items = (await alice.call(library)).items;
+        assert.equal(items[0].ready,true);
+        assert.doesNotMatch(JSON.stringify(items),/private note|private-test|The gate|user_id|digest|answers|solutions/);
+        assert.equal((await alice.call(edit)).answers,update.answers);
+        const preview = await alice.call(path);
+        assert.equal(preview.private,true);
+        assert.doesNotMatch(JSON.stringify(preview),/private note|private-test|"keys"|solutions|answers/);
+        const start = {revision,minutes:0,previous:0};
+        await bob.call(path,{status:404});
+        await bob.call(path+'/attempts',{body:start,status:404});
+        const attempt = await alice.call(path+'/attempts',{body:start});
+        const activeEdit = {...update,version:ready.version,title:'Renamed'};
+        await alice.call(edit,{status:409});
+        await send(activeEdit,409);
+        assert.equal((await alice.call(library)).items[0].progress,'active');
+        const submit = {action:'submit',section:0,responses:{46:'C'},revision,version:0};
+        const result = await alice.call(path+'/attempts/'+attempt.id,{body:submit});
+        assert.equal(result.score.wrong,1);
+        assert.equal(result.solutions[46].explanation,'private note');
+        const renamed = await send(activeEdit);
+        assert.equal(renamed.revision,revision);
+        assert.equal((await alice.call(path)).attempt.id,attempt.id);
+        assert.ok((await alice.call('/paper-mistakes')).items.some(p=>p._id===id && p.private));
+        assert.ok(!(await bob.call('/paper-mistakes')).items.some(p=>p._id===id));
+        const drill = await alice.call(path+'/drills',{body:{...start,numbers:[46]}});
+        await alice.call(edit,{status:409});
+        const again = await alice.call(path+'/drills/'+drill.id,{body:{...submit,responses:{46:'A'}}});
+        assert.equal(again.score.correct,1);
+        const revised = await send({...update,version:renamed.version,answers:'46B'});
+        assert.ok(revised.revision>revision);
+        await alice.call(path+'?revision='+revision,{status:404});
+        assert.equal((await alice.call(path)).attempt,null);
+        assert.ok(!(await alice.call('/paper-mistakes')).items.some(p=>p._id===id));
+        const remove = {id,action:'delete',version:revised.version,confirmed:true};
+        await bob.call(library,{body:remove,status:404});
+        await send({...remove,confirmed:false},400);
+        await send({...remove,version},409);
+        await send(remove);
+        await alice.call(edit,{status:404});
+        await alice.call(path,{status:404});
+        for (const name of ['paper_attempts','paper_drills']) {
+            assert.equal(await db.collection(name).countDocuments({paper_id:new ObjectId(id)}),0);
+        }
+    });
+
+    await t.test('the same private full paper may belong to two users and clearing one history leaves the other intact',async ()=>{
+        const library = '/private-papers';
+        const sample = await admin1.call('/admin/cet-example?type=whole&exam=cet6');
+        const data = {action:'create',ready:true,year:2026,...sample,source:sample.source+'\n参考答案\n'+sample.answers,answers:'',
+            images:[{number:56,filename:'own.png',data:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='}]};
+        const mine = await alice.call(library,{body:data});
+        const other = await bob.call(library,{body:data});
+        assert.notEqual(mine.id,other.id);
+        for (const kind of ['whole','bank','translation','writing','listening','longMatch','reading']) {
+            assert.equal((await alice.call(library+'?kind='+kind)).total,1);
+        }
+        const path = '/papers/'+mine.id;
+        const preview = await alice.call(path);
+        assert.deepEqual(preview.images,[{number:56,data:data.images[0].data}]);
+        assert.doesNotMatch(JSON.stringify(preview),/own.png|solutions|To help more people understand/);
+        const {revision} = mine;
+        const {id} = await alice.call(path+'/attempts',{body:{revision,minutes:0,previous:0}});
+        const body = {action:'submit',revision,version:0,section:6,responses:{56:'My own essay',57:'My text'}};
+        const result = await alice.call(path+'/attempts/'+id,{body});
+        assert.equal(result.score.total,55);
+        assert.equal(result.solutions[57].translation,sample.answers.split('参考译文：')[1]);
+        const tag = (await bob.call('/auth/session')).session_tag;
+        await bob.call('/account/history/clear',{body:{confirmed:true},tag});
+        await bob.call('/papers/'+other.id,{status:404});
+        assert.equal(await db.collection('private_papers').countDocuments({_id:new ObjectId(other.id)}),0);
+        assert.equal((await alice.call(library)).total,1);
+        await alice.call(library,{body:{action:'delete',confirmed:true,id:mine.id,version:mine.version}});
     });
 
     await t.test('English I grades only published objective items once and preserves free text', async () => {

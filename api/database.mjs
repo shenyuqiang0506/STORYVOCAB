@@ -61,6 +61,8 @@ export function createIndexes(db) {
         db.collection('paper_attempts').createIndex({user_id:1, history_version:1, paper_id:1, revision:1, run:-1}, {unique:true}),
         db.collection('paper_drills').createIndex({user_id:1, history_version:1, paper_id:1, revision:1, run:-1}, {unique:true}),
         db.collection('exam_papers').createIndex({digest: 1}, {unique: true}),
+        db.collection('private_papers').createIndex({user_id:1,history_version:1,digest:1},{unique:true}),
+        db.collection('private_papers').createIndex({user_id:1,history_version:1,updated_at:-1,_id:-1}),
         db.collection('exam_papers').createIndex({updated_at: -1, _id: -1}),
         db.collection('exam_papers').createIndex({state: 1, year: -1, published_at: -1, _id: -1}),
         db.collection('password_reset_tokens').createIndex({expires_at: 1}, {expireAfterSeconds: 0}),

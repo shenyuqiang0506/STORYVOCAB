@@ -1,4 +1,5 @@
 export const examNames: Record<'postgraduate1' | 'postgraduate2' | 'cet4' | 'cet6', string>;
+export const paperKinds: Record<string,string>;
 export const paperStates: Record<'draft' | 'reviewed' | 'published' | 'withdrawn' | 'archived', string>;
 type MatchLayout = {mode?:'gap'|'heading'|'order'|'correspondence'; order?:(number|string)[]};
 export type StudentSection = MatchLayout & {

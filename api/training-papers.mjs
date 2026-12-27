@@ -4,6 +4,7 @@ import {cetSamples} from './cet-samples.mjs';
 import {postgraduateSamples, englishTwoExample} from './postgraduate-samples.mjs';
 import {personalPaper, personalMistakes, registerCetTraining} from './cet-training.mjs';
 import {HttpError} from './errors.mjs';
+import {privatePaper, privateMistakes} from './private-papers.mjs';
 
 // Stable across reordering. Increase the revision when changing any questions or answers.
 const codes = {bank:'01',longMatch:'02',cloze:'11',reading:'12',gap:'13',order:'14',heading:'15',correspondence:'16'};
@@ -25,19 +26,19 @@ const cet = cetSamples.map(original);
 const postgraduate = postgraduateSamples.map(original);
 const originals = [...cet,...postgraduate];
 
-export function paperInfo({_id,exam,year,title,edition,kind,type,minutes,revision,published_count,published_at}) {
-    return {_id,exam,year,title,edition,kind,type,minutes,revision,published_count,published_at};
+export function paperInfo({_id,exam,year,title,edition,kind,type,minutes,revision,published_count,published_at,private:mine}) {
+    return {_id,exam,year,title,edition,kind,type,minutes,revision,published_count,published_at,...(mine && {private:true})};
 }
 
-export async function trainingPaper(db,session,_id,revision) {
+export async function trainingPaper(db,session,_id,revision,withImages=false) {
     const item = originals.find(p=>p._id.equals(_id));
     if (item) return revision===undefined || item.revision===revision ? item : null;
-    return personalPaper(db,session,_id,revision);
+    return await privatePaper(db,session,_id,revision,withImages) ?? personalPaper(db,session,_id,revision);
 }
 
 export async function trainingMistakes(db,session,ids) {
-    const papers = await personalMistakes(db,session,ids);
-    return papers.concat(originals.filter(p=>ids.some(id=>p._id.equals(id)))
+    const [papers,mine] = await Promise.all([personalMistakes(db,session,ids),privateMistakes(db,session,ids)]);
+    return papers.concat(mine,originals.filter(p=>ids.some(id=>p._id.equals(id)))
         .map(p=>({...paperInfo(p),sheet:p.sheet})));
 }
 

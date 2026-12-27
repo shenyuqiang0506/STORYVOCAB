@@ -56,8 +56,8 @@ app.use('/api', (req, res, next) => {
 });
 const parseJson = express.json({limit: '256kb'});
 app.use('/api', (req, res, next) => {
-    // Read larger paper payloads only after the admin session has been verified.
-    if (req.method === 'POST' && req.path === '/admin/papers') return next();
+    // Parse paper attachments only after the corresponding session is verified.
+    if (req.method === 'POST' && ['/admin/papers','/private-papers'].includes(req.path)) return next();
     return parseJson(req, res, next);
 });
 

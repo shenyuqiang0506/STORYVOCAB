@@ -5,6 +5,11 @@ export {splitExamDocument};
 export const examNames = {
     postgraduate1: '考研英语一', postgraduate2: '考研英语二', cet4: '大学英语四级', cet6: '大学英语六级',
 };
+export const paperKinds = {
+    whole:'整卷', reading:'阅读理解', cloze:'完形填空', bank:'选词填空', longMatch:'长篇匹配', matching:'考研新题型',
+    gap:'段落填空', order:'段落排序', heading:'小标题匹配', correspondence:'多项对应',
+    listening:'听力', translation:'翻译', writing:'写作'
+};
 export const paperStates = {draft: '草稿', reviewed: '已校对', published: '已发布', withdrawn: '已下架', archived: '已归档'};
 
 // Keep the administrator's student preview and the published question sheet identical.
