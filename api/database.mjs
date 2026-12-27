@@ -60,6 +60,7 @@ export function createIndexes(db) {
         db.collection('paper_attempts').createIndex({deadline:1}, {partialFilterExpression:{submitted_at:null}}),
         db.collection('paper_attempts').createIndex({user_id:1, history_version:1, paper_id:1, revision:1, run:-1}, {unique:true}),
         db.collection('paper_drills').createIndex({user_id:1, history_version:1, paper_id:1, revision:1, run:-1}, {unique:true}),
+        db.collection('paper_word_lists').createIndex({user_id:1,history_version:1,paper_id:1,revision:1},{unique:true}),
         db.collection('exam_papers').createIndex({digest: 1}, {unique: true}),
         db.collection('private_papers').createIndex({user_id:1,history_version:1,digest:1},{unique:true}),
         db.collection('private_papers').createIndex({user_id:1,history_version:1,updated_at:-1,_id:-1}),

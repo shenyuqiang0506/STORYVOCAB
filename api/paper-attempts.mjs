@@ -198,6 +198,7 @@ export function paperAttempts(app, db, authorize, published) {
     register('/api/papers/:id/drills',drills,true);
 
     return {
+        expire,
         requireInactive(session,paper) {return requireFinished(scope(session,paper));},
         async detail(session, paper, query) {
             const owner = scope(session,paper);

@@ -34,6 +34,11 @@ export function isTargetWord(word) {
     return targetPattern.test(word);
 }
 
+// Context links and flash blanks must agree on token boundaries, including contractions.
+export function wordMatches(text) {
+    return text.matchAll(wordPattern);
+}
+
 function undouble(stem) {
     return /([b-df-hj-np-tv-z])\1$/.test(stem) ? stem.slice(0, -1) : null;
 }
@@ -191,7 +196,7 @@ export function segmentText(text, vocabulary, {includeWords = false} = {}) {
     const groups = buildWordGroups(vocabulary);
     const segments = [];
     let cursor = 0;
-    for (const {0: word, index} of text.matchAll(wordPattern)) {
+    for (const {0: word, index} of wordMatches(text)) {
         const groupId = groups.get(normalizeWord(word)) ?? undefined;
         if (groupId === undefined && !(includeWords && isTargetWord(word))) continue;
         if (index > cursor) segments.push({text: text.slice(cursor, index)});

@@ -11,7 +11,7 @@ export function subset(sheet, numbers) {
 
 // Derive each question's history from immutable submissions. Blanks never change its state.
 // This also covers timeout grading and repeated submit requests without a second write.
-export async function mistakeHistory(db, owner) {
+export async function mistakeHistory(db, owner, {includeSubmitted=false}={}) {
     const groups = new Map();
     const fields = {paper_id:1,revision:1,run:1,submitted_at:1,'score.keys':1,responses:1};
     for (const drill of [false,true]) {
@@ -30,6 +30,7 @@ export async function mistakeHistory(db, owner) {
                 if (!drill) group.training = true;
                 continue;
             }
+            if (!drill && includeSubmitted) group.submittedKeys = row.score.keys;
             const order = row.submitted_at.toISOString() + row._id;
             for (const [n,key] of Object.entries(row.score.keys)) {
                 const selected = row.responses[n];
@@ -42,6 +43,7 @@ export async function mistakeHistory(db, owner) {
                 }
                 if (selected!==key) {
                     entry.wrong_count++;
+                    if (includeSubmitted) (entry.selections ??= new Set()).add(selected);
                     if (order>entry.lastError) Object.assign(entry,{lastError:order,selected,key,wrong_at:row.submitted_at});
                 }
                 group.questions.set(number,entry);
@@ -50,7 +52,7 @@ export async function mistakeHistory(db, owner) {
     }
     for (const [id, group] of groups) {
         for (const [n,q] of group.questions) if (!q.wrong_count) group.questions.delete(n);
-        if (!group.questions.size) groups.delete(id);
+        if (!group.questions.size && !group.submittedKeys) groups.delete(id);
     }
     return groups;
 }

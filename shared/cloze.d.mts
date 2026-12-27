@@ -12,6 +12,7 @@ export function readingSentences(paragraph: Paragraph): Array<{en: string; zh?: 
 export function normalizeWord(word: string): string;
 
 export function isTargetWord(word: string): boolean;
+export function wordMatches(text: string): IterableIterator<RegExpMatchArray>;
 export function lemmaCandidates(word: string): string[];
 export function inferVocabularyForms(paragraphs: Paragraph[], vocabulary: Vocabulary[]): Vocabulary[];
 export function closeSpelling(answer: string, entry: Vocabulary): boolean;

@@ -26,6 +26,11 @@ const cet = cetSamples.map(original);
 const postgraduate = postgraduateSamples.map(original);
 const originals = [...cet,...postgraduate];
 
+export function originalSheets(ids) {
+    const wanted = new Set(ids.map(String));
+    return originals.filter(p=>wanted.has(String(p._id)));
+}
+
 export function paperInfo({_id,exam,year,title,edition,kind,type,minutes,revision,published_count,published_at,private:mine}) {
     return {_id,exam,year,title,edition,kind,type,minutes,revision,published_count,published_at,...(mine && {private:true})};
 }

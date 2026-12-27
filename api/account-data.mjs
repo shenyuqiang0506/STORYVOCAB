@@ -3,7 +3,7 @@ import {abortUserGenerations} from './active-tasks.mjs';
 import {HttpError, badInput} from './errors.mjs';
 import {invalidateUserReviews} from './reviews.mjs';
 
-const historyCollections = ['generations', 'practice_sessions', 'private_papers', 'paper_attempts', 'paper_drills', 'cet_training', 'study_snapshots', 'story_feedback', 'maimemo_writes'];
+const historyCollections = ['generations', 'practice_sessions', 'private_papers', 'paper_attempts', 'paper_drills', 'paper_word_lists', 'cet_training', 'study_snapshots', 'story_feedback', 'maimemo_writes'];
 
 export async function keepHistoryWrite(db, userId, version, collection, id) {
     const user = await db.collection('users').findOne({_id: userId}, {projection: {history_version: 1, disabled_at: 1}});

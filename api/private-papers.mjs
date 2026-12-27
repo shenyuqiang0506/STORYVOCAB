@@ -92,7 +92,7 @@ export function registerPrivatePapers(app,db,authorize,training) {
         if (action==='delete') {
             if (body.confirmed!==true) throw badInput('请确认删除试卷和全部作答记录。');
             if (!(await papers.deleteOne(filter)).deletedCount) throw stale();
-            await Promise.all(['paper_attempts','paper_drills'].map(name=>
+            await Promise.all(['paper_attempts','paper_drills','paper_word_lists'].map(name=>
                 db.collection(name).deleteMany({...mine,paper_id:current._id})));
             return res.json({ok:true});
         }
@@ -110,6 +110,7 @@ export function registerPrivatePapers(app,db,authorize,training) {
             throw err;
         }
         await keepHistoryWrite(db,mine.user_id,mine.history_version,collection,paper._id);
+        if (changed) await db.collection('paper_word_lists').deleteMany({...mine,paper_id:paper._id,revision:{$lt:paper.revision}});
         res.json({id:paper._id,version:paper.version,revision:paper.revision,ready:paper.ready});
     });
 }

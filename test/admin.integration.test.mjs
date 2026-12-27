@@ -711,6 +711,19 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         const result = await alice.call(path+'/attempts/'+attempt.id,{body:submit});
         assert.equal(result.score.wrong,1);
         assert.equal(result.solutions[46].explanation,'private note');
+        const terms = '/paper-words?scope=private&paper='+id+'&revision='+revision;
+        const additions = {action:'add',items:['gate','night'].map(word=>({word,paper_id:id,revision}))};
+        const queue = '/paper-words?scope=queue';
+        const own = await alice.call(terms);
+        assert.equal(own.items.find(t=>t.word==='gate').pending,1);
+        assert.deepEqual(own.items.find(t=>t.word==='night').source.numbers,[]);
+        assert.doesNotMatch(JSON.stringify(own),/private note|private-test|solutions/);
+        await bob.call(terms,{status:404});
+        await bob.call('/paper-words',{body:additions,status:404});
+        await alice.call('/paper-words',{body:additions});
+        assert.equal((await alice.call(queue)).items.length,2);
+        assert.equal((await bob.call(queue)).items.length,0);
+        assert.equal((await alice.call('/paper-words')).items.length,0);
         const renamed = await send(activeEdit);
         assert.equal(renamed.revision,revision);
         assert.equal((await alice.call(path)).attempt.id,attempt.id);
@@ -718,10 +731,17 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         assert.ok(!(await bob.call('/paper-mistakes')).items.some(p=>p._id===id));
         const drill = await alice.call(path+'/drills',{body:{...start,numbers:[46]}});
         await alice.call(edit,{status:409});
+        await alice.call(terms,{status:404});
+        assert.equal((await alice.call(queue)).items.length,0);
         const again = await alice.call(path+'/drills/'+drill.id,{body:{...submit,responses:{46:'A'}}});
         assert.equal(again.score.correct,1);
+        const fixed = (await alice.call(queue)).items.find(t=>t.word==='gate');
+        assert.equal(fixed.pending,0);
+        assert.equal(fixed.wrong,1);
+        assert.equal(fixed.frequency,1);
         const revised = await send({...update,version:renamed.version,answers:'46B'});
         assert.ok(revised.revision>revision);
+        assert.equal((await alice.call(queue)).items.length,0);
         await alice.call(path+'?revision='+revision,{status:404});
         assert.equal((await alice.call(path)).attempt,null);
         assert.ok(!(await alice.call('/paper-mistakes')).items.some(p=>p._id===id));
@@ -732,7 +752,7 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         await send(remove);
         await alice.call(edit,{status:404});
         await alice.call(path,{status:404});
-        for (const name of ['paper_attempts','paper_drills']) {
+        for (const name of ['paper_attempts','paper_drills','paper_word_lists']) {
             assert.equal(await db.collection(name).countDocuments({paper_id:new ObjectId(id)}),0);
         }
     });
@@ -942,11 +962,18 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
             assert.equal(result.score.wrong,1);
             assert.equal(result.score.total,n===41?5:20);
             assert.equal(result.score.keys[n],key);
+            const terms = '/paper-words?scope=training&paper='+item._id+'&revision=1';
+            const vocab = await alice.call(terms);
+            assert.equal(vocab.paperCount,1);
+            assert.ok(vocab.items.some(row=>row.pending===1 && row.source.numbers.includes(n)));
+            assert.doesNotMatch(JSON.stringify(vocab),/"(?:keys|solutions|explanation|evidence|responses)":/);
+            await bob.call(terms,{status:404});
             assert.ok(result.solutions[n].explanation);
             if (n!==1) assert.ok(result.solutions[n].evidence);
             const book = (await alice.call('/paper-mistakes')).items.find(p=>p._id===item._id);
             assert.deepEqual(book.questions.map(q=>q.number),[n]);
             const drill = await alice.call(path+'/drills',{body:{...start,minutes:0,numbers:[n]}});
+            await alice.call(terms,{status:404});
             assert.equal((await alice.call('/postgraduate')).items.find(p=>p._id===item._id).progress,'drilling');
             const retry = await alice.call(path+'?drill=1');
             assert.equal(retry.sections.length,1);
@@ -1805,6 +1832,80 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
         await alice.call('/vocabulary/remove',{body:{word:'shared'}});
         assert.equal((await alice.call('/vocabulary')).items.find(row=>row.word==='shared').saved,false);
         await alice.call(path + '/delete',{body:{}});
+    });
+
+    await t.test('submitted paper terms count current visible content once, link errors, and practice in original forms',async ()=>{
+        const base = '/paper-words';
+        const queue = base+'?scope=queue';
+        const send = body=>admin1.call('/admin/papers',{body});
+        const papers = [];
+        await clientAgent().call(base,{status:401});
+        await alice.call(base+'?scope=other',{status:400});
+        for (const [exam,year,place] of [['cet4',2025,'Lakes'],['cet4',2023,'Rivers'],['cet6',2025,'Fields']]) {
+            const source='Text 1\n'+place+' surround gardens. Gardens grow.\n21. Which plants?\n[A] Flowers [B] Trees [C] Bamboo [D] Grass\n'+
+                'Text 2\nUndisclosed material.\n22. Where?\n[A] Here [B] There [C] Outside [D] Nearby';
+            const {id} = await send({action:'create',title:place,exam,year,source,answers:'21A | hiddenreason\n22C'});
+            await send({action:'review',id,revision:1});
+            await send({action:'publish',id,revision:2,confirmed:true,sections:[0],rights_note:'original'});
+            papers.push(id);
+            const url = '/papers/'+id+'/attempts';
+            const path = base+'?paper='+id+'&revision=3';
+            for (let previous=0; previous<2; previous++) {
+                const attempt = await alice.call(url,{body:{previous,revision:3,minutes:0}});
+                await alice.call(path,{status:404});
+                await alice.call(url+'/'+attempt.id,{body:{action:'submit',section:0,revision:3,version:0,responses:{21:'B'}}});
+            }
+        }
+        const all = await alice.call(base);
+        assert.equal(all.paperCount,3);
+        assert.deepEqual(all.years,[2025,2023]);
+        assert.doesNotMatch(JSON.stringify(all),/undisclosed|hiddenreason|outside/i);
+        const garden = all.items.find(row=>row.word==='garden');
+        assert.equal(garden.frequency,6);
+        assert.equal(garden.papers,3);
+        assert.equal(garden.stats.length,3);
+        assert.equal(garden.wrong,0);
+        assert.equal(all.items.find(row=>row.word==='plant').wrong,3);
+        assert.equal(all.items.find(row=>row.word==='tree').pending,3);
+        assert.equal(all.items.find(row=>row.word==='bamboo').wrong,0);
+        assert.equal((await alice.call(base+'?exam=cet4')).items.find(row=>row.word==='garden').frequency,4);
+        assert.equal((await alice.call(base+'?exam=cet4&year=2025')).paperCount,1);
+        assert.equal((await bob.call(base)).paperCount,0);
+        const add = {action:'add',items:['garden','tree'].map(word=>({word,paper_id:papers[0],revision:3}))};
+        await alice.call(base,{body:{action:'add',items:[...add.items,{...add.items[0],word:'undisclosed'}]},status:400});
+        assert.equal((await alice.call(queue)).items.length,0);
+        await alice.call(base,{body:add});
+        await alice.call(base,{body:add});
+        assert.equal((await alice.call(queue)).items.length,2);
+        const start = {body:{paper:true,words:['garden']}};
+        const [card] = (await alice.call('/vocabulary/flash',start)).items;
+        assert.equal(card.surface,'gardens');
+        assert.equal(card.paper.id,papers[0]);
+        assert.ok(card.segments.some(s=>s.hit));
+        await bob.call('/vocabulary/flash',{...start,status:409});
+        const payload = {attempt_id:'paper-flash-xx',paper:true,items:[{...card,answer:'garden'}]};
+        await alice.call('/reviews/flash',{body:{...payload,items:[{...card,surface:'garden',answer:'garden'}]},status:400});
+        const result = await alice.call('/reviews/flash',{body:payload});
+        assert.equal(result.correct_count,0);
+        assert.equal((await alice.call('/reviews/flash',{body:payload})).reviews.mastery.find(r=>r.key==='garden').wrong_count,1);
+        const pinned = {paper:true,words:['garden'],sources:[{id:papers[1],revision:3}]};
+        await alice.call('/vocabulary/flash',{body:pinned,status:409});
+        await alice.call(base,{body:{action:'add',items:[{...add.items[0],paper_id:papers[1]}]}});
+        const [older] = (await alice.call('/vocabulary/flash',{body:pinned})).items;
+        assert.equal(older.paper.id,papers[1]);
+        const retry = {attempt_id:'paper-flash-yy',paper:true,items:[{...older,answer:'gardens'}]};
+        assert.equal((await alice.call('/reviews/flash',{body:retry})).correct_count,1);
+        await alice.call(base,{body:{action:'remove',items:['tree']}});
+        assert.deepEqual((await alice.call(queue)).items.map(t=>t.word),['garden']);
+        for (const id of papers) {
+            await send({action:'unpublish',id,revision:3,confirmed:true,reason:'test'});
+            await send({action:'reopen',id,revision:4});
+            await send({action:'delete',id,revision:5,confirmed:true});
+        }
+        assert.equal((await alice.call(queue)).items.length,0);
+        await alice.call('/vocabulary/flash',{...start,status:409});
+        await alice.call('/account/history/clear',{body:{confirmed:true},tag:(await alice.call('/auth/session')).session_tag});
+        assert.equal(await db.collection('paper_word_lists').countDocuments({user_id:aliceDoc._id}),0);
     });
 
     const actions = new Set();

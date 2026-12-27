@@ -1,4 +1,5 @@
 import {bookmarkWord, bookmarkReadingWords, removeWord, vocabulary, drillCard, selectedWords} from './wordbook.mjs';
+import {paperPractice} from './paper-words.mjs';
 import {gradeReading, readingHistory} from './reading/history.mjs';
 import {lists, validTopics} from '../shared/study-plan.mjs';
 import {featureIssue, nextIssueDelay} from './reading/plan.mjs';
@@ -712,11 +713,13 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
 
     app.post('/api/vocabulary/flash', authorize, async (req,res) => {
         const words = selectedWords(req.body?.words);
-        const {items:rows} = await vocabulary(db,req.session,plainModelParagraph,words);
+        const rows = req.body.paper===true ? await paperPractice(db,req.session,words,req.body.sources)
+            : (await vocabulary(db,req.session,plainModelParagraph,words)).items;
         const items = rows.map(row => {
             if (!row.contexts.length) throw badInput('该词暂无可用原句，请重新选词。');
             const source = row.contexts[Math.floor(Math.random()*row.contexts.length)];
             const card = drillCard(row,source);
+            if (source.paper_id) card.paper = {id:source.paper_id,revision:source.revision,scope:source.scope};
             const choices = pickDistractors(card.surface,3,{exclude:[row.word,row.headword],candidatePool:words});
             return {...card,options:shuffleChoices([card.surface,...choices])};
         });
@@ -748,7 +751,18 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
         }
 
         let selected;
-        if (req.body.wordbook === true) {
+        const paperRound = req.body.paper===true;
+        if (paperRound) {
+            const rows = await paperPractice(db,req.session,selectedWords(items.map(item=>item.word)),items.map(item=>item.paper));
+            selected = rows.map((row,i)=>{
+                const source = row.contexts[0];
+                const {paper,surface} = items[i];
+                if (paper?.id!==source.paper_id || paper.revision!==source.revision || surface!==source.surface) {
+                    throw badInput('试卷原句已变更，请重新开始练习。');
+                }
+                return source;
+            });
+        } else if (req.body.wordbook === true) {
             const words = selectedWords(items.map(item => item.word));
             const book = await vocabulary(db,req.session,plainModelParagraph,words);
             selected = book.items.map((row,i) => {
@@ -788,7 +802,9 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
         const correct_count = answer_items.filter(item => item.correct).length;
         const total_count = answer_items.length;
         const ratio = correct_count / total_count;
-        const answer_hash = hash(JSON.stringify(items.map(item => selected
+        const answer_hash = hash(JSON.stringify(items.map(item => paperRound
+            ? [normalizeWord(item.word), item.answer, item.paper.id, item.paper.revision, item.surface]
+            : selected
             ? [normalizeWord(item.word), item.answer, item.story_id, item.sentence]
             : [normalizeWord(item.word), item.answer])));
         const _id = attemptKey(user_id, 'flash', attempt_id);
@@ -813,7 +829,7 @@ export function registerStories(app, db, authorize, {request = fetch, deadline, 
         if (saved.answer_hash !== answer_hash) {
             throw new HttpError(409, 'attempt_conflict', '该闪练编号已用于另一组答案。');
         }
-        if (selected) {
+        if (selected && !paperRound) {
             await stories.bulkWrite(items.map((item,i) => ({updateOne:{
                 filter:{_id:new ObjectId(item.story_id),user_id,history_version},
                 update:{$addToSet:{practice_words:words[i]}}

@@ -6,6 +6,7 @@ import {ObjectId} from 'mongodb';
 import express from 'express';
 import {pageSize, paperInput, paperQuery} from './paper-input.mjs';
 import {registerPrivatePapers} from './private-papers.mjs';
+import {registerPaperWords} from './paper-words.mjs';
 import {hasAnswerMarker, paperStates, parsePaper, studentSections, paperSolutions} from '../shared/exam-paper.mjs';
 import {recordAdminAudit} from './admin-audit.mjs';
 import {badInput, HttpError, text} from './errors.mjs';
@@ -40,6 +41,7 @@ export function registerStudentPapers(app, db, authorize) {
     const training = paperAttempts(app, db, authorize, published);
     registerTrainingPapers(app,db,authorize,training);
     registerPrivatePapers(app,db,authorize,training);
+    registerPaperWords(app,db,authorize,training);
     app.get('/api/papers', authorize, async (req,res) => {
         const {filter, page} = paperQuery(req.query);
         const visible = {...filter, ...published};
