@@ -176,7 +176,7 @@ function MockLogin({search}: { search: string }) {
     const state = new URLSearchParams(search).get('state');
     const callback = `/api/auth/maimemo/callback?state=${encodeURIComponent(state ?? '')}`;
     return <section className="surface login-card centered">
-        <p className="eyebrow">SAMPLE AUTHORIZATION</p><h1>模拟墨墨授权</h1>
+        <h1>模拟墨墨授权</h1>
         <p>词境将使用示例数据展示今日词汇和首次反馈。</p>
         <a className="button primary" href={`${callback}&code=fixture`}>同意并返回词境</a>
         <a className="button subtle" href={`${callback}&error=access_denied`}>取消授权</a>
@@ -244,7 +244,7 @@ function HistoryPage({session, search}: { session: Session; search: string }) {
     }
 
     return <>
-        <header className="page-header"><p className="eyebrow">YOUR STORIES</p><h1>练习历史</h1>
+        <header className="page-header"><h1>练习历史</h1>
             <p>重开已保存的短文，或点击任意已练单词查看一词多境与掌握度。</p></header>
         {reviews && reviews.mastery_counts.total > 0 &&
             <section className="surface mastery-panel" aria-label="个人词库掌握度">

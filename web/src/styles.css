@@ -183,12 +183,6 @@ nav [aria-current], .account [aria-current] {
     font-size: .75rem;
 }
 
-.eyebrow {
-    font: 650 .72rem/1.4 ui-monospace, monospace;
-    letter-spacing: .1em;
-    color: var(--green);
-}
-
 .muted {
     color: var(--muted);
 }
@@ -203,7 +197,7 @@ nav [aria-current], .account [aria-current] {
     margin-bottom: 2rem;
 }
 
-.page-header > p:not(.eyebrow) {
+.page-header > p {
     color: var(--muted);
     max-width: 52ch;
 }
@@ -304,6 +298,8 @@ nav [aria-current], .account [aria-current] {
 }
 
 .update-history time {
+    font: 650 .72rem/1.4 ui-monospace, monospace;
+    letter-spacing: .1em;
     color: var(--muted);
 }
 
@@ -378,10 +374,6 @@ nav [aria-current], .account [aria-current] {
     align-items: center;
     flex-wrap: wrap;
     gap: .65rem;
-}
-
-.eyebrow + h2 {
-    margin-top: .3rem;
 }
 
 .count {
@@ -1377,7 +1369,7 @@ summary {
     gap: 1.15rem;
 }
 
-.login-intro > p:not(.eyebrow) {
+.login-intro > p {
     max-width: 33ch;
     color: var(--muted);
 }

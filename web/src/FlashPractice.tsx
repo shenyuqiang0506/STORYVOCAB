@@ -180,10 +180,7 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose,
 
     return <section ref={containerRef} className="surface flash-panel" aria-label={title}>
         <div className="section-head">
-            <div>
-                <p className="eyebrow">FLASH DRILL</p>
-                <h2>{title}</h2>
-            </div>
+            <h2>{title}</h2>
             {!result && items.length > 0 && <div className="switches" role="group" aria-label="闪练模式">
                 <button type="button" aria-pressed={mode === 'choice'} disabled={submitting}
                         onClick={() => setMode('choice')}>四选一热身

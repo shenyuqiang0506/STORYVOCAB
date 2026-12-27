@@ -61,7 +61,7 @@ function UpdateDialog({close}: { close: () => void }) {
                     : notes.map((update, index) => <details key={update.id} open={index === 0}>
                         <summary>
                             <span>
-                                <time className="eyebrow" dateTime={update.date}>{update.date}</time>
+                                <time dateTime={update.date}>{update.date}</time>
                                 <strong>{update.title}</strong>
                             </span>
                             <Icon name="back" size={16}/>
