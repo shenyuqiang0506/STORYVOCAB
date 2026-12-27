@@ -70,14 +70,20 @@ function Question({question,section,work,locate}: {
     const value = work.responses[number] ?? '';
     const note = work.solutions?.[number];
     if (kind === 'translation' || kind === 'writing') {
+        const writing = kind==='writing';
+        const words = writing ? value.match(/[A-Za-z]+(?:[-'’][A-Za-z]+)*/g)?.length ?? 0 : 0;
         return <div className="exam-text">
-            {work.score ? <div>{value.trim() ? value : '未作答'}</div> :
+            {work.score ? <>
+                <strong>{writing ? '我的作文' : '我的译文'}</strong>
+                <div className="exam-response">{value.trim() ? value : '未作答'}</div>
+            </> :
                 <textarea aria-label={'第 '+number+' 题作答'} value={value} maxLength={5000}
-                    rows={kind==='writing' ? 12 : 4} disabled={work.locked}
-                    placeholder={kind==='writing' ? '在这里写下你的作文…' : '在这里输入译文…'}
+                    rows={writing || section.questions.length===1 ? 12 : 4} disabled={work.locked}
+                    placeholder={writing ? '在这里写下你的作文…' : '在这里输入译文…'}
                     onChange={e=>work.answer(number,e.target.value)}/>}
-            <small>主观题 · 不自动判分 · {value.length} / 5000 字符</small>
-            {work.score && note?.translation && <Solution note={note}/>}
+            <small>主观题 · 不自动判分 · {writing && '约 '+words+' 词 · '}{value.length} / 5000 字符</small>
+            {work.score && !writing && (note?.translation ? <Solution note={note}/> :
+                <small className="exam-no-note">本题未公开参考译文。</small>)}
         </div>;
     }
     const key = work.score?.keys[number];

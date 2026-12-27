@@ -14,7 +14,8 @@ function duration(seconds:number) {
 
 function Start({path,revision,attempt,onAttempt,sheet}: Pick<Training,'sheet'|'path'|'revision'|'attempt'|'onAttempt'>) {
     const cet = sheet.sections.every(s=>s.kind==='bank' || s.kind==='longMatch');
-    const suggested = sheet.minutes ?? (cet ? sheet.sections.reduce((n,s)=>n+(s.kind==='bank'?10:15),0) : 30);
+    const fullEnglishTwo = sheet.exam==='postgraduate2' && sheet.sections.length===9 && sheet.sections[6].kind==='translation';
+    const suggested = sheet.minutes ?? (cet ? sheet.sections.reduce((n,s)=>n+(s.kind==='bank'?10:15),0) : fullEnglishTwo ? 180 : 30);
     const [timed,setTimed] = useState(attempt ? !!attempt.deadline : cet || !!sheet.minutes);
     const [minutes,setMinutes] = useState(attempt?.deadline ?
         String((Date.parse(attempt.deadline)-Date.parse(attempt.started_at))/60000) : String(Math.min(240,suggested)));
@@ -52,6 +53,7 @@ function PaperTraining({owner,path,revision,sheet,attempt,onAttempt,drill,paperI
     const locked = !!score || submitting || seconds<=0 || conflict;
     const questions = sheet.sections.flatMap((s,i)=>s.questions.map(q=>({number:q.number,section:i})));
     const wrong = questions.filter(({number})=>score?.keys[number] && responses[number] && responses[number]!==score.keys[number]);
+    const reference = questions.find(q=>attempt.solutions?.[q.number]?.translation);
     const done = questions.filter(q=>responses[q.number]?.trim()).length;
     const card = useRef<HTMLDetailsElement>(null);
     const root = useRef<HTMLDivElement>(null);
@@ -83,6 +85,7 @@ function PaperTraining({owner,path,revision,sheet,attempt,onAttempt,drill,paperI
                 {questions.length>score.total && <small>翻译与写作共 {questions.length-score.total} 题，保留原稿，不计入正确率。</small>}
             </div>
             <div className="exam-review-actions">
+                {reference && <button className="button subtle" onClick={()=>jump(reference.section,reference.number)}>查看参考译文</button>}
                 {!!wrong.length && <button className="button subtle" onClick={()=>jump(wrong[0].section,wrong[0].number)}>查看错题解析</button>}
                 <a className="button primary" href={'/exams?mistakes='+paperId}>{wrong.length ? '本卷错题复练' : '本卷错题本'}</a>
                 {drill && <a href={'/exams?paper='+paperId+'&v='+revision}>查看原卷成绩</a>}

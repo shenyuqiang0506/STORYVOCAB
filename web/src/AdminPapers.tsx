@@ -125,8 +125,8 @@ function PaperEditor({initial, close, refresh}: {
     const deferredAnswers = useDeferredValue(fields.answers);
     const imageNumbers = useMemo(() => fields.images.map(image => image.number), [fields.images]);
     const parsed = useMemo(
-        () => parsePaper(deferredSource, deferredAnswers, imageNumbers),
-        [deferredSource, deferredAnswers, imageNumbers]
+        () => parsePaper(deferredSource, deferredAnswers, imageNumbers, fields.exam),
+        [deferredSource, deferredAnswers, imageNumbers, fields.exam]
     );
     const state = saved?.state ?? 'draft';
     const editable = state === 'draft';
@@ -216,8 +216,8 @@ function PaperEditor({initial, close, refresh}: {
         if ((fields.source || fields.images.length) && !window.confirm('导入将替换原文和当前答案，并移除原图附件。继续吗？')) return;
         if (!fields.source && fields.answers && doc.answers && !window.confirm('随卷答案将替换当前答案。继续吗？')) return;
         const name = filename.replace(/\.[^.]+$/, '');
-        const exam = doc.exam ?? (name.includes('英语二') ? 'postgraduate2' : /六级|cet-?6/i.test(name) ? 'cet6'
-            : /四级|cet-?4/i.test(name) ? 'cet4' : name.includes('英语一') ? 'postgraduate1' : fields.exam);
+        const exam = doc.exam ?? splitExamDocument(name).exam ?? (/六级/i.test(name) ? 'cet6'
+            : /四级/i.test(name) ? 'cet4' : fields.exam);
         const year = doc.year || name.match(/(?:19|20)\d{2}/)?.[0] || fields.year;
         const title = doc.exam && doc.year ? year + ' 年' + examNames[exam] : name.slice(0, 120);
         update({
@@ -430,18 +430,21 @@ function PaperEditor({initial, close, refresh}: {
                                   const input = e.currentTarget;
                                   if (input.selectionStart || input.selectionEnd !== input.value.length) return;
                                   const raw = e.clipboardData.getData('text/plain');
-                                  if (!splitExamDocument(raw).answers && !/Section\s+I\s+Use of English/i.test(raw)) return;
+                                  if (!splitExamDocument(raw).answers && !/Section\s+(?:I|Ⅰ|1)\s+Use of English/i.test(raw)) return;
                                   e.preventDefault();
                                   importSource(raw);
                               }}
                               placeholder={'粘贴阅读原文，每道题另起一行。\n\n21. What is the main idea?\n[A] …\n[B] …\n[C] …\n[D] …'}
                               onChange={e => update({source: e.target.value})}/>
                     <p className="paper-help">支持 Markdown、文字版 PDF 和
-                        TXT。考研英语一整卷可连同答案一起导入，配图请单独添加。</p>
+                        TXT。考研英语一、英语二整卷可连同答案一起导入，配图请单独添加。</p>
                     {fields.exam.startsWith('postgraduate') && <p className="paper-help">
                         专项首行写「完形填空」「新题型 · 小标题匹配」等题型名，阅读以 Text 1 开始。
                         完形标【1】至【20】，下方逐行列题号和四个选项。新题型标 (41) 至 (45)，文末列 [A] 至 [G]。
                         段落排序另列「排序框：D 41 42 A 43 44 45」，字母代表固定段落。</p>}
+                    {fields.exam==='postgraduate2' && <p className="paper-help">
+                        英语二整卷在 Section III Translation 下录入第 46 题英文短文，在 Section IV Writing 下以
+                        47. Directions 和 48. Directions 分别引出小作文和大作文。图表题请附图或另起一行写「图示：」及图表内容。</p>}
                     {(fields.exam==='cet4' || fields.exam==='cet6') && <p className="paper-help">
                         选词填空用 Section A 起行，原文标 10 空（如【26】），文末列 [A] 至 [O] 共 15 词。
                         长篇匹配用 Section B 起行，段落从 [A] 连续编号，文末列 10 条带题号的陈述。段落可重复匹配。</p>}
@@ -460,6 +463,8 @@ function PaperEditor({initial, close, refresh}: {
                               placeholder={'21C 22B 23A\n或每题一行，如 21C | 依据第一段…'}
                               onChange={e => update({answers: e.target.value})}/>
                     <p className="paper-help">支持 21–25 ABCDA 或 21C 22B。带解析时每题一行，例如 21B | 总体解析 | 依据: 原文摘录 | A: 排除理由 | B: 正确理由。依据须逐字匹配原文才能定位。</p>
+                    {fields.exam==='postgraduate2' && <p className="paper-help">
+                        整卷请在客观题答案后另起一行，以「46. 」开头填写中文参考译文，可分段。两道写作题无需范文。发布时可单独授权学生交卷后查看译文。</p>}
                 </fieldset>
                 <Preview paper={parsed} images={fields.images} locate={editable && !busy ? locate : undefined}/>
             </div>
@@ -550,7 +555,7 @@ export function AdminPapers() {
                 const [exam,type] = id.split('/');
                 const sample = await api<Pick<Fields,'source'|'answers'|'title'|'exam'>>(
                     '/admin/postgraduate-example?'+new URLSearchParams({exam,type}));
-                setEditor({...blank,...sample,edition:'原创专项 · '+postgraduateTypes[type as keyof typeof postgraduateTypes]});
+                setEditor({...blank,...sample,edition:type==='whole' ? '原创整卷' : '原创专项 · '+postgraduateTypes[type as keyof typeof postgraduateTypes]});
             } else setEditor(await api<Paper>(endpoint + '/' + id));
         } catch (err) {
             setError(message(err));
@@ -570,8 +575,8 @@ export function AdminPapers() {
             <div className="paper-line paper-top">
                 <h2>试卷库</h2>
                 <span>仅已发布的题面可在学生端查看</span>
-                <select aria-label="考研专项录入示例" value="" disabled={opening} onChange={e=>void open(e.target.value)}>
-                    <option value="" disabled>考研专项示例</option>
+                <select aria-label="考研录入示例" value="" disabled={opening} onChange={e=>void open(e.target.value)}>
+                    <option value="" disabled>考研录入示例</option>
                     {Object.entries(postgraduateExams).map(([exam,types])=>
                         <optgroup key={exam} label={examNames[exam as keyof typeof examNames]}>
                             {types.map(type=><option key={type} value={exam+'/'+type}>{postgraduateTypes[type]}</option>)}
@@ -623,7 +628,7 @@ export function AdminPapers() {
                 <Icon name="paper" size={24}/>
                 <h2>{filtered ? '没有匹配的试卷' : '还没有试卷'}</h2>
                 {filtered ? <button onClick={() => change({q: '', exam: '', year: '', state: ''})}>清空筛选</button> :
-                    <><p>导入四六级或考研阅读专项、考研英语一整卷或单篇阅读。支持 Markdown、文字版 PDF、TXT 和直接粘贴。</p>
+                    <><p>导入四六级或考研专项、考研英语一和英语二整卷或单篇阅读。支持 Markdown、文字版 PDF、TXT 和直接粘贴。</p>
                         <button className="admin-primary-btn" onClick={() => setEditor(blank)}>导入第一份试卷</button>
                     </>}
             </div>)}

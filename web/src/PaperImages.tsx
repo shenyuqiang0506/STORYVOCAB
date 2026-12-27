@@ -37,7 +37,8 @@ export function PaperImages({paper, images, editable, add, remove}: {
     const input = useRef<HTMLInputElement>(null);
     const [selected, setSelected] = useState(0);
     const questions = new Map(paper.sections.flatMap(s => s.questions.map(q => [q.number, s.title] as const)));
-    const number = questions.has(selected) ? selected : questions.has(52) ? 52 : questions.keys().next().value;
+    const essay = paper.sections.find(s=>s.kind==='writing' && s.title==='大作文');
+    const number = questions.has(selected) ? selected : essay?.questions[0]?.number ?? questions.keys().next().value;
     if (!images.length && (!editable || !number)) return null;
     return <section className="paper-images" aria-label="原图附件">
         <div className="paper-line">
