@@ -1,5 +1,5 @@
 import {parseCetPaper} from './cet-paper.mjs';
-import {parseFullPaper, paperLines, splitExamDocument} from './postgraduate-paper.mjs';
+import {parseFullPaper, paperLines, splitExamDocument, englishTwoKeys, answerHeading} from './postgraduate-paper.mjs';
 
 export {splitExamDocument};
 export const examNames = {
@@ -17,7 +17,7 @@ export function studentSections(sections, indices) {
 
 // OCR can append an answer line to the last option. Flag common markers for human review.
 export function hasAnswerMarker(value) {
-    return /(?:答案|解析|参考译文)\s*[:：]|【(?:参考答案|答案|解析|参考译文)】|\b(?:answer key|correct answer)\s*:|\banswer\s*:\s*(?:\[[A-Z]\]|[A-Z](?=[.,;，。；]|$)|$)/im.test(value);
+    return /(?:答案|解析|译文|范文)\s*[:：]|【(?:参考答案|答案|解析|参考译文|参考范文)】|^(?:参考)?(?:译文|范文)\s*$|\b(?:answer key|correct answer)\s*:|\banswer\s*:\s*(?:\[[A-Z]\]|[A-Z](?=[.,;，。；]|$)|$)/im.test(value);
 }
 export const paperImageLimits = {perFile: 4 * 1024 ** 2, total: 6 * 1024 ** 2, pixels: 24_000_000};
 
@@ -29,8 +29,12 @@ function parseKeys(raw, issues, full) {
             keys.set(id, null);
         } else keys.set(id, {answer, explanation});
     }
-    for (const original of paperLines(raw)) {
-        if (/^(?:.{0,75}试题答案|参考答案|答案与解析)[：:]?$/.test(original)) continue;
+    const lines = paperLines(raw);
+    const singleTranslation = full?.some(s=>s.kind==='translation' && s.questions.length===1);
+    const {objective,translation:reference} = singleTranslation ? englishTwoKeys(lines,issues) : {objective:lines};
+    if (reference) add(46,reference);
+    for (const original of objective) {
+        if (answerHeading.test(original)) continue;
         if (full && /^(?:Section\s+(?:I+|Ⅰ|Ⅱ|[12])\s+.+|Part [ABC]|\d{4}\s*年.*考试)$/i.test(original)) continue;
         const line = original.normalize('NFKC');
         const translation = full && /^(4[6-9]|50)[.、:]\s*(.+)$/.exec(original);
@@ -99,12 +103,13 @@ function parseReading(source, issues) {
 }
 
 // Keep the editable source intact. The server repeats the same checks on every save.
-export function parsePaper(source, answers = '', imageNumbers = []) {
+export function parsePaper(source, answers = '', imageNumbers = [], exam) {
     const issues = [];
     const doc = splitExamDocument(source);
     const lineNumbers = [];
     const lines = paperLines(doc.source, lineNumbers);
-    const full = parseFullPaper(lines, lineNumbers, doc.exam, parseReading, issues, imageNumbers);
+    const full = parseFullPaper(lines, lineNumbers, doc.exam ?? exam, parseReading, issues, imageNumbers);
+    if (full && exam && doc.exam && doc.exam!==exam) issues.push('题面与所选考试类型不一致，请核对卷别。');
     const sections = full ?? parseCetPaper(lines,lineNumbers,parseReading,issues) ?? parseReading(lines.join('\n'), issues);
     if (doc.answers && answers.trim()) issues.push('原卷和答案栏都有答案，请只保留一份。');
     const keys = parseKeys(answers.trim() || doc.answers, issues, full);
@@ -138,7 +143,7 @@ export function parsePaper(source, answers = '', imageNumbers = []) {
                 const missing = [...'ABCD'].filter(k => !item.options[k]);
                 if (missing.length) issues.push(label + ' 缺少选项 ' + missing.join('、') + '。');
             }
-            if (!keys.has(number)) issues.push(label + ' 未填写答案。');
+            if (!keys.has(number)) issues.push(label + (group.kind==='translation' ? ' 缺少参考译文。' : ' 未填写答案。'));
             const key = keys.get(number);
             if (!key) continue;
             if (group.choices) {
@@ -147,7 +152,9 @@ export function parsePaper(source, answers = '', imageNumbers = []) {
                 if (group.kind==='matching' && used.has(key.answer)) issues.push(label + ' 与已给段落或其他题答案重复。');
                 used.add(key.answer);
             } else if (group.kind === 'translation') {
-                if (/^[A-Z]$/.test(key.answer)) issues.push(label + ' 请填写参考译文。');
+                if (/^[A-Z]$/i.test(key.answer) || (group.questions.length===1 && !/\p{Script=Han}/u.test(key.answer))) {
+                    issues.push(label + ' 请填写中文参考译文。');
+                }
             } else if (!item.options[key.answer]) {
                 issues.push(label + ' 的答案没有对应选项。');
                 continue;

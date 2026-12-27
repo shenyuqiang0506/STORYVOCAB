@@ -1,12 +1,101 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parsePaper,studentSections,paperSolutions} from '../shared/exam-paper.mjs';
+import {parsePaper,splitExamDocument,studentSections,paperSolutions} from '../shared/exam-paper.mjs';
 import {wholePaper} from './fixtures/whole-paper.mjs';
 
 const blanks = Array.from({length:20},(_,i)=>'verb 【'+(i+1)+'】').join(' ');
 const rows = Array.from({length:20},(_,i)=>(i+1)+'. [A] out [B] in [C] on [D] off').join('\n');
 const options = [...'ABCDEFG'].map(k=>'['+k+'] Option '+k+'.').join('\n');
 const five = Array.from({length:5},(_,i)=>'('+(41+i)+') Person '+(i+1)).join('\n');
+
+const englishTwo = [
+    wholePaper().split('## Part B')[0].replace('（一）','（二）'),
+    '## Part B 多项对应',five,options,
+    '## Section III Translation','46. Directions:','Translate the following text into Chinese.',
+    'The shop opens at dawn.','<!-- page 8 -->','The baker is ready.',
+    '## Section IV Writing','Part A','47. Directions: Write an email.','1) Invite a friend.','2) Give the date.',
+    'Part B','48. Directions:','Describe the chart.','图示：Sales rose from 20 to 45.',
+    '## 英语（二）试题答案','1-20 ABCDABCDABCDABCDABCD','21-40 DCBA DCBA DCBA DCBA DCBA','41-45 ADCGE',
+    '## Section III Translation','46. 参考译文：小店在黎明时开门。','面包师已经准备好了。'
+].join('\n');
+
+test('English II separates one full translation and two writing prompts from objective sections and keys',()=>{
+    const {exam,source,answers} = splitExamDocument(englishTwo);
+    assert.equal(exam,'postgraduate2');
+    const draft = parsePaper(source,answers);
+    assert.deepEqual(draft.issues,[]);
+    assert.deepEqual(parsePaper(englishTwo),draft);
+    assert.equal(draft.count,48);
+    assert.equal(draft.answered,46);
+    const selected = studentSections(draft.sections,[6,7,8]);
+    assert.deepEqual(selected.map(s=>[s.kind,s.questions[0].number]),[['translation',46],['writing',47],['writing',48]]);
+    assert.match(selected[0].passage,/The shop opens at dawn\.\nThe baker is ready\./);
+    assert.match(selected[1].passage,/Write an email\.\n1\) Invite a friend\.\n2\) Give the date\./);
+    assert.doesNotMatch(selected[1].passage,/chart/);
+    assert.match(selected[2].passage,/Sales rose/);
+    assert.doesNotMatch(JSON.stringify(selected),/小店|面包师|answer"|explanation"/);
+    assert.deepEqual(paperSolutions(draft.sections,[6],true,false),{});
+    assert.deepEqual(paperSolutions(draft.sections,[7,8],true,true),{});
+    assert.deepEqual(paperSolutions(draft.sections,[6,7,8],false,true),
+        {46:{translation:'小店在黎明时开门。\n面包师已经准备好了。'}});
+    for (const section of draft.sections.slice(6)) {
+        assert.ok(source.split('\n')[section.sourceLine].startsWith(String(section.questions[0].number)));
+    }
+});
+
+test('English II accepts separate keys, OCR headings, numbered prompts and clearly labelled unnumbered sections',()=>{
+    const {source,answers} = splitExamDocument(englishTwo);
+    const plain = source.replace('英语（二）','').replace('Section III','Section Ⅲ').replace('Section IV','Section Ⅳ');
+    assert.equal(splitExamDocument(plain).exam,'postgraduate2');
+    const variants = [
+        [plain.replace('46. ','').replace('47. ','').replace('48. ',''),answers.replace('46. ','')],
+        [plain.replace('46. Directions:','（46）').replace('47.','47．'),answers.replace('46. 参考译文：','46．\n')],
+        [plain.replace('46.','４６．').replace('47.','４７．').replace('48.','４８．'),answers.replace('46.','４６．')],
+        [source.replace('## Section III Translation','').replace('## Section IV Writing',''),answers.replace('## Section III Translation\n46. 参考译文：','46. ')],
+    ];
+    for (const [paper,key] of variants) {
+        const parsed = parsePaper(paper,key);
+        assert.deepEqual(parsed.issues,[]);
+        assert.equal(parsed.sections[6].questions[0].answer,'小店在黎明时开门。\n面包师已经准备好了。');
+    }
+    const noDiagram = source.split('\n图示：')[0];
+    assert.match(parsePaper(noDiagram,answers, [47]).issues.join(),/第 48 题需要配图/);
+    assert.deepEqual(parsePaper(noDiagram,answers,[48]).issues,[]);
+    const combined = englishTwo.replace('英语（二）试题答案','英语（二）参考答案').replace('46. 参考译文：','46. 译文中的');
+    assert.equal(parsePaper(combined).sections[6].questions[0].answer,'译文中的小店在黎明时开门。\n面包师已经准备好了。');
+});
+
+test('English II distinguishes the two reading Part B formats from the later Part B essay',()=>{
+    for (const [instructions,mode] of [
+        ['Match each person with the appropriate statement.','correspondence'],
+        ['Choose the most suitable heading for each paragraph.','heading']
+    ]) {
+        const paper = englishTwo.replace('Part B 多项对应','Part B (10 points)\n'+instructions)
+            .replace('Part B\n48.', 'Part B (15 points)\n48.');
+        const parsed = parsePaper(paper);
+        assert.deepEqual(parsed.issues,[]);
+        assert.equal(parsed.sections[5].mode,mode);
+        assert.equal(parsed.sections[5].questions[0].stem,mode==='heading'?'第 41 空':'Person 1');
+        assert.equal(parsed.sections[8].questions[0].number,48);
+    }
+});
+
+test('English II blocks incomplete, conflicting or leaking subjective content',()=>{
+    const {source,answers} = splitExamDocument(englishTwo);
+    for (const broken of [source.replace('（二）','（一）'),source.replace('47.','48.'),source.replace('46.','49.'),
+        source.replace('The shop opens at dawn.','').replace('The baker is ready.',''),
+        source.replace(/Part A\n47\.[\s\S]*?Part B/,'Part B'), source.split('48.')[0],
+        source.replace('Part B\n48.', 'Part A\n48.'),source.replace('46.','46.\n46.'),
+        source+'\n参考译文\n私有内容',source+'\n参考范文：An essay.',source+'\n【参考译文】隐私内容']) {
+        assert.ok(parsePaper(broken,answers).issues.length,broken.slice(-300));
+    }
+    for (const keys of [answers.split('46.')[0],answers+'\n46. 重复',answers+'\n47. Essay',
+        answers.replace(/46\. 参考译文：[\s\S]*/,'46. A'),answers+'\nSection IV Writing\nSample essay',
+        answers+'\n【参考范文】An essay.',answers+'\n48. 范文']) {
+        assert.ok(parsePaper(source,keys).issues.length,keys);
+    }
+    assert.ok(parsePaper(source,answers,[],'postgraduate1').issues.length);
+});
 
 test('postgraduate cloze can be reviewed on its own with four choices for each of 20 gaps',()=>{
     const paper = '英语（二）\n完形填空\n'+blanks+'\n'+rows;

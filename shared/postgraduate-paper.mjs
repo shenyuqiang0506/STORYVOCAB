@@ -7,17 +7,61 @@ export function paperLines(text, lineNumbers) {
             lineNumbers?.push(index);
             return true;
         })
-        .map(line => line.replace(/[ \t]*\$\s*\^\{(th|st|nd|rd)\}\s*\$/gi, '$1'));
+        .map(line => line.replace(/[ \t]*\$\s*\^\{(th|st|nd|rd)\}\s*\$/gi, '$1')
+            .replace(/^[（(]?[４５][０-９](?=[.．、:：)）\s]|$)/,label=>label.normalize('NFKC')));
+}
+
+const clozeStart = /^Section\s+(?:I|Ⅰ|1)\s+Use of English\b/i;
+const readingStart = /^Section\s+(?:II|Ⅱ|2)\s+Reading Comprehension\b/i;
+const translationStart = /^Section\s*(?:III|Ⅲ|3)\s*[:：.-]?\s*Translation\b/i;
+const writingStart = /^Section\s*(?:IV|Ⅳ|4)\s*[:：.-]?\s*Writing\b/i;
+const subjectiveNumber = /^(?:[（(](4[6-9]|5[0-2])[）)]|(4[6-9]|5[0-2])(?:[.．、:：)）]|\s+(?=Directions)|$))\s*/i;
+export const answerHeading = /^(?:.{0,75}试题答案|(?:.{0,65}英语\s*[（(]?[一二12][）)]?\s*(?:试题)?)?参考答案(?:及解析)?|答案与解析)[：:]?$/;
+
+// The reference can span several pages. Stop on unexpected labels so that
+// model essays or a second set of answers never become part of the translation.
+export function englishTwoKeys(lines, issues) {
+    const reference = /^(?:【参考译文】|(?:参考)?译文(?=[:：\s]|$))\s*[:：]?\s*/;
+    const start = lines.findIndex(s=>translationStart.test(s) || reference.test(s) || subjectiveNumber.test(s));
+    if (start<0) return {objective:lines};
+    const paragraphs = [];
+    let numbered = false;
+    for (let line of lines.slice(start)) {
+        if (!paragraphs.length && translationStart.test(line)) continue;
+        if (subjectiveNumber.test(line)) {
+            if (!/^[（(]?46/.test(line) || numbered || paragraphs.length) {
+                issues.push('英语二只需一份第 46 题参考译文，请检查重复题号并单独保留写作范文。');
+                break;
+            }
+            numbered = true;
+            line = line.replace(subjectiveNumber,'');
+        }
+        if (!paragraphs.length) line = line.replace(reference,'');
+        if (!line) continue;
+        if (/^(?:Section\s*[\dIⅠⅡⅢⅣV]+|Part\s+[ABC]\b|【?(?:参考)?(?:范文|答案|解析)|\d{1,3}\s*[-–—:.、．]|\d{1,3}[A-G]\b)/i.test(line) ||
+            reference.test(line) || answerHeading.test(line)) {
+            issues.push('请将第 46 题参考译文放在客观题答案之后，另行保存范文和解析。');
+            break;
+        }
+        paragraphs.push(line);
+    }
+    return {objective:lines.slice(0,start),translation:paragraphs.join('\n')};
 }
 
 export function splitExamDocument(input) {
     const lines = input.replace(/\r\n?/g, '\n').split('\n');
-    const cover = lines.slice(0, 30).join(' ').replace(/\s+/g, '');
-    const subject = /英语[（(]?([一二])[）)]?/.exec(cover)?.[1];
-    const exam = subject === '一' ? 'postgraduate1' : subject === '二' ? 'postgraduate2' :
+    const cover = lines.slice(0, 30).join(' ').normalize('NFKC').replace(/\s+/g, '');
+    const subject = /英语(?:\(([一二12])\)|([一二]))/.exec(cover);
+    const label = subject?.[1] ?? subject?.[2];
+    let exam = label === '一' || label === '1' ? 'postgraduate1' : label ? 'postgraduate2' :
         /英语四级|CET-?4/i.test(cover) ? 'cet4' : /英语六级|CET-?6/i.test(cover) ? 'cet6' : undefined;
     const year = cover.match(/(?:19|20)\d{2}年/)?.[0].slice(0, 4);
-    let index = lines.findIndex(line => /^(?:.{0,75}试题答案|参考答案|答案与解析)[：:]?$/.test(line.replace(/^[#\s]+/, '').trim()));
+    let index = lines.findIndex(line => answerHeading.test(line.replace(/^[#\s]+/, '').trim()));
+    if (!exam) {
+        const body = lines.slice(0,index<0 ? lines.length : index).map(s=>s.replace(/^[#\s]+/,''));
+        if (body.some(s=>readingStart.test(s)) && body.some(s=>translationStart.test(s) || writingStart.test(s) ||
+            /^4[78][.．]\s*Directions/i.test(s))) exam = 'postgraduate2';
+    }
     if (index < 0) return {source: input, answers: '', year, exam};
     let prev = index - 1;
     while (prev >= 0 && !lines[prev].trim()) prev--;
@@ -28,8 +72,6 @@ export function splitExamDocument(input) {
     return {source: lines.slice(0, index).join('\n').trim(), answers: lines.slice(index).join('\n').trim(), year, exam};
 }
 
-const clozeStart = /^Section\s+(?:I|Ⅰ|1)\s+Use of English\b/i;
-const readingStart = /^Section\s+(?:II|Ⅱ|2)\s+Reading Comprehension\b/i;
 const question = (number, stem) => ({number, stem, options: {}});
 const range = (start, length) => Array.from({length}, (_, i) => start + i);
 
@@ -74,12 +116,10 @@ function parseCloze(raw, issues, parseReading) {
 }
 
 const matchTypes = {段落填空:'gap',段落排序:'order',小标题匹配:'heading',多项对应:'correspondence'};
-const matchHeader = /^(?:Part B|新题型)\s*[·：:—-]?\s*(段落填空|段落排序|小标题匹配|多项对应)?$/i;
+const matchHeader = /^(?:Part B|新题型)\s*[·：:—-]?\s*(段落填空|段落排序|小标题匹配|多项对应)?(?:\s*[(（]\d+\s*points?[)）])?$/i;
 
-function parseMatching(raw, issues, name) {
+function parseMatching(raw, issues, name, exam) {
     const ordering = /numbered boxes|correctly placed|排序框/i.test(raw);
-    const mode = matchTypes[name] ?? (ordering ? 'order' : 'gap');
-    const title = '新题型 · '+(name ?? (ordering ? '段落排序' : '段落填空'));
     const choices = {};
     const lines = [];
     let previous;
@@ -90,7 +130,7 @@ function parseMatching(raw, issues, name) {
             if (Object.hasOwn(choices,k)) issues.push('新题型选项 '+k+' 重复。');
             choices[k] = option[4];
             previous = k;
-        } else if (previous && !/^(?:排序框|[（(]4[1-5][）)]|4[1-5][.、])/.test(line)) {
+        } else if (previous && !/^(?:排序框|[（(]4[1-5][）)]|4[1-5][.、．])/.test(line)) {
             choices[previous] += ' '+line;
         } else {
             previous = undefined;
@@ -100,7 +140,16 @@ function parseMatching(raw, issues, name) {
     if (Object.keys(choices).sort().join('')!=='ABCDEFG' || Object.values(choices).some(v=>!v.trim())) {
         issues.push('新题型请核对 [A] 至 [G] 七个非空选项。');
     }
-    const body = lines.join('\n').replace(/^4([1-5])[.、．]\s*/gm,'(4$1) ').replace(/（(4[1-5])）/g,'($1)');
+    const body = lines.join('\n').replace(/^4([1-5])[.、．][ \t]*/gm,'(4$1) ').replace(/（(4[1-5])）/g,'($1)');
+    if (!name && exam==='postgraduate2') {
+        const directions = body.split('(41)',1)[0];
+        const headings = /\b(?:sub[- ]?)?(?:headings?|titles?)\b/i.test(directions);
+        const namedPrompts = body.match(/^\(4[1-5]\)[ \t]+[^\n.!?]{1,60}$/gm)?.length===5;
+        name = !headings && (/\bmatch(?:ing)?\b/i.test(directions) || namedPrompts) ? '多项对应' : '小标题匹配';
+    }
+    name ??= ordering ? '段落排序' : '段落填空';
+    const mode = matchTypes[name];
+    const title = '新题型 · '+name;
     const passage = [body,...Object.entries(choices).map(([key,text])=>'['+key+'] '+text)].filter(Boolean).join('\n');
     const numbers = range(41,5);
     const order = [];
@@ -141,6 +190,55 @@ function parseTranslation(passage, issues) {
     return {kind: 'translation', title: '英译汉', passage: passage.replace(/<\/?u>/gi, ''), questions};
 }
 
+// English II has a single passage to translate. Some layouts label the three
+// prompts only by section/part, others use question numbers without Part A/B.
+function englishTwoParts(lines, issues) {
+    const numbered = lines.map(s=>{
+        const match = subjectiveNumber.exec(s);
+        return match && Number(match[1] ?? match[2]);
+    });
+    const translation = lines.findIndex(s=>translationStart.test(s));
+    const writing = lines.findIndex(s=>writingStart.test(s));
+    const start = translation>=0 ? translation : numbered.indexOf(46);
+    const partHeader = /^Part\s+([AB])(?:\s*[(（]\d+\s*points?[)）])?$/i;
+    const labels = lines.map((s,i)=>i>start && partHeader.exec(s)?.[1].toUpperCase());
+    const partA = labels.indexOf('A');
+    const partB = labels.indexOf('B');
+    const short = partA>=0 ? partA : numbered.indexOf(47);
+    const long = partB>=0 ? partB : numbered.indexOf(48);
+    const stops = [start,short,long,lines.length];
+    if (start<0 || short<=start || long<=short || (writing>=0 && (writing<=start || writing>=short)) ||
+        lines.filter(s=>translationStart.test(s)).length>1 || lines.filter(s=>writingStart.test(s)).length>1 ||
+        labels.lastIndexOf('A')!==partA || labels.lastIndexOf('B')!==partB || lines.some(s=>/^Part C$/i.test(s))) {
+        issues.push('英语二整卷请按顺序列出 Section III Translation（46）、Section IV Writing 的小作文（47）和大作文（48）。');
+        return {start,parts:[]};
+    }
+    if (numbered.some((n,i)=>n && (n>48 || i<start || (writing>=0 && i>=writing && i<short)))) {
+        issues.push('英语二主观题题号应为 46、47、48，请核对题号与分区。');
+    }
+    const parts = [46,47,48].map((number,i)=>{
+        const end = i===0 && writing>=0 ? writing : stops[i+1];
+        const numbers = numbered.slice(stops[i],end).filter(Boolean);
+        if (numbers.length && (numbers.length!==1 || numbers[0]!==number)) {
+            issues.push('英语二第 '+number+' 题的题号重复或顺序有误。');
+        }
+        const body = lines.slice(stops[i],end)
+            .filter(s=>!translationStart.test(s) && !partHeader.test(s))
+            .map(s=>s.replace(subjectiveNumber,'').replace(/^Directions\b\s*[:：]?\s*/i,''))
+            .filter(Boolean);
+        if (i===0) {
+            // Keep the complete source, including any inline instructions, but
+            // do not accept the printed translation directions alone as a text.
+            const directions = /^(?:Translate\b|Write your translation\b|\(?\d+\s*points?\)?$)/i;
+            if (!body.some(s=>/[A-Za-z]/.test(s) && !directions.test(s))) {
+                issues.push('第 46 题缺少待翻译的英文短文。');
+            }
+        } else if (!body.some(s=>!/^图示[：:]/.test(s))) issues.push('第 '+number+' 题缺少写作要求。');
+        return {index:numbers.includes(number) ? numbered.indexOf(number,stops[i]) : stops[i],passage:body.join('\n')};
+    });
+    return {start,parts};
+}
+
 export function parseFullPaper(lines, lineNumbers, exam, parseReading, issues, imageNumbers) {
     const first = lines.findIndex(s=>clozeStart.test(s) || /^(?:考研专项\s*[·：:]?\s*)?完形填空[:：]?$/.test(s));
     const second = lines.findIndex(s=>readingStart.test(s));
@@ -149,29 +247,26 @@ export function parseFullPaper(lines, lineNumbers, exam, parseReading, issues, i
     // A bare Part B may be a heading in an older multiple-choice passage.
     if (first<0 && second<0 && /^Part B$/i.test(lines[matchIndex]) &&
         !lines.some(s=>/排序框|\(41\)|\[G\]/.test(s))) return null;
-    const whole = lines.some(s=>/^(?:Part C$|Section\s+(?:III|IV|Ⅲ|Ⅳ|3|4)\b|(?:46|47|48|51|52)[.．]\s*Directions)/i.test(s));
-    if (whole && exam==='postgraduate2') {
-        issues.push('英语二请单独导入第 1–45 题客观题，暂不支持翻译与写作整卷校对。');
-        return [];
-    }
+    const whole = lines.some(s=>/^(?:Part C$|Section\s*(?:III|IV|Ⅲ|Ⅳ|3|4)(?:\s|$))/i.test(s) ||
+        subjectiveNumber.test(s) || translationStart.test(s) || writingStart.test(s));
+    const englishTwo = whole && exam==='postgraduate2' ? englishTwoParts(lines,issues) : null;
     const sections = [];
-    const markers = [
-        first, second, matchIndex,
+    const subjective = englishTwo ? [englishTwo.start] : [
         lines.findIndex(s => /^Part C$/i.test(s)),
         lines.findIndex(s => /^51[.．]\s*Directions/i.test(s)),
         lines.findIndex(s => /^52[.．]\s*Directions/i.test(s)),
-        lines.length
     ];
+    const markers = [first, second, matchIndex, ...subjective, lines.length];
     const parts = markers.slice(0, -1).map((start, i) => {
         if (start < 0) return '';
         const end = markers.slice(i + 1).find(n => n > start);
         return lines.slice(start + 1, end).filter(s => !/^(?:Directions[:：]?|Part [AB]|Section (?:III|Ⅲ|3) Writing)$/i.test(s)).join('\n');
     });
-    const [cloze, reading, matching, translation, short, long] = parts;
+    const [cloze, reading, matching] = parts;
     if (cloze) sections.push({...parseCloze(cloze, issues, parseReading), sourceLine: lineNumbers[first]});
     const texts = parseReading(reading.slice(Math.max(0,reading.search(/^Text\s+[1-4]\b/im))),issues);
     for (const text of texts) sections.push({...text, sourceLine: lineNumbers[lines.indexOf(text.title, second)]});
-    if (matching) sections.push({...parseMatching(matching, issues, matchHeader.exec(lines[matchIndex])[1]), sourceLine: lineNumbers[markers[2]]});
+    if (matching) sections.push({...parseMatching(matching, issues, matchHeader.exec(lines[matchIndex])[1], exam), sourceLine: lineNumbers[matchIndex]});
     if (!whole) {
         const indices = [first,second,matchIndex].filter(i=>i>=0);
         const priorReading = second<0 && matchIndex>=0 && lines.slice(0,matchIndex).some(s=>/^Text\s+\d+$/i.test(s));
@@ -182,17 +277,28 @@ export function parseFullPaper(lines, lineNumbers, exam, parseReading, issues, i
         if (incomplete) issues.push('请核对专项题型及顺序。合卷应包含 20 空完形、四篇阅读和 5 道新题型。');
         return sections;
     }
-    if (translation) sections.push({...parseTranslation(translation, issues), sourceLine: lineNumbers[markers[3]]});
-    for (const [number, title, passage] of [[51, '小作文', short], [52, '大作文', long]]) {
+    const tail = englishTwo?.parts ?? parts.slice(3).map((passage,i)=>({passage,index:markers[i+3]}));
+    const [translation,short,long] = tail;
+    if (translation?.passage) {
+        const group = englishTwo ? {kind:'translation',title:'英译汉 · 全文翻译',passage:translation.passage,
+            questions:[question(46,'将整篇英文短文译成中文。')]} : parseTranslation(translation.passage,issues);
+        sections.push({...group,sourceLine:lineNumbers[translation.index]});
+    }
+    for (const [number, title, part] of [[englishTwo ? 47 : 51, '小作文', short], [englishTwo ? 48 : 52, '大作文', long]]) {
+        const passage = part?.passage;
         if (!passage) continue;
-        if (/\b(?:drawing|picture|cartoon|chart|graph)\b/i.test(passage) && !imageNumbers.includes(number) &&
+        const needsImage = /\b(?:drawing|picture|cartoon|chart|graph)s?\b/i.test(passage) ||
+            (englishTwo && /\b(?:diagram|table)s?\b|图表|!\[.*?\]\(|<img\b/i.test(passage));
+        if (needsImage && !imageNumbers.includes(number) &&
             !/^图示[：:]\s*\S.+/m.test(passage)) {
             issues.push('第 ' + number + ' 题需要配图，请添加原图或补充「图示：图片内容」。');
         }
         sections.push({kind: 'writing', title, passage, questions: [question(number, title)],
-            sourceLine: lineNumbers[markers[number === 51 ? 4 : 5]]});
+            sourceLine: lineNumbers[part.index]});
     }
-    if (sections.map(s => s.questions.length).join() !== '20,5,5,5,5,5,5,1,1' || sections[0]?.questions[0]?.number !== 1) {
+    const expected = englishTwo ? '20,5,5,5,5,5,1,1,1' : '20,5,5,5,5,5,5,1,1';
+    if (sections.map(s => s.questions.length).join() !== expected || sections[0]?.questions[0]?.number !== 1 ||
+        markers.some((start,i)=>start<0 || (i>0 && start<=markers[i-1]))) {
         issues.push('整卷结构不完整，请核对完形表格、四篇阅读、新题型、翻译和两道写作题。');
     }
     return sections;

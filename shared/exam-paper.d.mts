@@ -27,7 +27,7 @@ export type ParsedPaper = {
 };
 export const paperImageLimits: {perFile: number; total: number; pixels: number};
 export type PaperImage = {number: number; filename: string; data: string};
-export function parsePaper(source: string, answers?: string, imageNumbers?: number[]): ParsedPaper;
+export function parsePaper(source: string, answers?: string, imageNumbers?: number[], exam?: keyof typeof examNames): ParsedPaper;
 export function splitExamDocument(input: string): {
     source: string; answers: string; year?: string; exam?: keyof typeof examNames;
 };
