@@ -1,0 +1,270 @@
+import 'package:storyvocab_flutter/core/models/practice_draft.dart';
+import 'package:storyvocab_flutter/features/story/story.dart';
+import 'package:storyvocab_flutter/features/practice/practice.dart';
+import 'package:storyvocab_flutter/app/app.dart';
+import 'package:storyvocab_flutter/core/models/session.dart';
+import 'package:storyvocab_flutter/core/models/vocabulary.dart';
+import 'package:storyvocab_flutter/core/network/api_client.dart';
+import 'package:storyvocab_flutter/core/network/api_exception.dart';
+import 'package:storyvocab_flutter/core/storage/credential_store.dart';
+import 'package:storyvocab_flutter/core/storage/study_draft_store.dart';
+import 'package:storyvocab_flutter/features/auth/auth_controller.dart';
+import 'package:storyvocab_flutter/features/auth/data/auth_api.dart';
+import 'package:storyvocab_flutter/features/story/story_api.dart';
+import 'package:storyvocab_flutter/features/study/data/study_api.dart';
+import 'package:storyvocab_flutter/features/study/data/study_models.dart';
+
+Session publicSession({
+  String registrationMode = 'open',
+  String? announcement,
+}) {
+  return Session(
+    authMode: 'fixture',
+    registrationMode: registrationMode,
+    announcement: announcement,
+    generation: const GenerationInfo(
+      mode: 'compatible',
+      deepThinkingModel: 'deepseek-v4-pro',
+    ),
+  );
+}
+
+Session authenticatedSession({
+  String email = 'reader@example.com',
+  String mode = 'email',
+}) {
+  return Session(
+    mode: mode,
+    email: email,
+    sessionTag: 'tag-test',
+    authMode: 'fixture',
+    registrationMode: 'open',
+    generation: const GenerationInfo(
+      mode: 'compatible',
+      deepThinkingModel: 'deepseek-v4-pro',
+    ),
+  );
+}
+
+class FakeAuthApi implements AuthApi {
+  FakeAuthApi({Session? session}) : session = session ?? publicSession();
+
+  Session session;
+  ApiException? fetchError;
+  ApiException? loginError;
+  ApiException? registerError;
+  ApiException? logoutError;
+  bool loggedIn = false;
+  String authenticatedEmail = 'reader@example.com';
+  String sessionMode = 'email';
+
+  int fetchCount = 0;
+  int loginCount = 0;
+  int registerCount = 0;
+  int logoutCount = 0;
+  String? lastEmail;
+  String? lastPassword;
+  String? lastInviteCode;
+
+  @override
+  Future<Session> fetchSession() async {
+    fetchCount++;
+    final error = fetchError;
+    if (error != null) throw error;
+    if (loggedIn) {
+      return authenticatedSession(email: authenticatedEmail, mode: sessionMode);
+    }
+    return session;
+  }
+
+  @override
+  Future<void> login({required String email, required String password}) async {
+    loginCount++;
+    lastEmail = email;
+    lastPassword = password;
+    final error = loginError;
+    if (error != null) throw error;
+    loggedIn = true;
+    authenticatedEmail = email;
+  }
+
+  @override
+  Future<void> register({
+    required String email,
+    required String password,
+    String? inviteCode,
+  }) async {
+    registerCount++;
+    lastEmail = email;
+    lastPassword = password;
+    lastInviteCode = inviteCode;
+    final error = registerError;
+    if (error != null) throw error;
+    loggedIn = true;
+    authenticatedEmail = email;
+  }
+
+  @override
+  Future<void> logout() async {
+    logoutCount++;
+    final error = logoutError;
+    if (error != null) throw error;
+    loggedIn = false;
+  }
+}
+
+AuthController buildController({
+  FakeAuthApi? api,
+  MemoryCredentialStore? credentials,
+}) {
+  final store = credentials ?? MemoryCredentialStore();
+  final client = ApiClient(credentials: store);
+  return AuthController(
+    client: client,
+    api: api ?? FakeAuthApi(),
+    credentials: store,
+  );
+}
+
+StudySnapshot disconnectedSnapshot() =>
+    const StudySnapshot(studyDate: '2026-12-28', status: 'disconnected');
+
+StudySnapshot connectedSnapshot({List<StudyItem>? items}) => StudySnapshot(
+  studyDate: '2026-12-28',
+  status: 'ready',
+  items:
+      items ??
+      const [
+        StudyItem(
+          vocId: '1',
+          spelling: 'art',
+          order: 1,
+          firstResponse: 'FORGET',
+        ),
+        StudyItem(
+          vocId: '2',
+          spelling: 'recall',
+          order: 2,
+          firstResponse: 'VAGUE',
+        ),
+        StudyItem(
+          vocId: '3',
+          spelling: 'quiet',
+          order: 3,
+          firstResponse: 'FAMILIAR',
+        ),
+      ],
+);
+
+class FakeStudyApi implements StudyApi {
+  FakeStudyApi({StudySnapshot? snapshot})
+    : snapshot = snapshot ?? disconnectedSnapshot();
+
+  StudySnapshot snapshot;
+  ApiException? fetchError;
+  ApiException? syncError;
+  int fetchCount = 0;
+  int syncCount = 0;
+
+  @override
+  Future<StudySnapshot> fetchToday() async {
+    fetchCount++;
+    final error = fetchError;
+    if (error != null) throw error;
+    return snapshot;
+  }
+
+  @override
+  Future<StudySnapshot> syncToday() async {
+    syncCount++;
+    final error = syncError;
+    if (error != null) throw error;
+    return snapshot;
+  }
+}
+
+class FakeStoryApi implements StoryApi {
+  Story? result;
+  ApiException? importError;
+  int importCount = 0;
+  String? lastTitle;
+  List<String>? lastEn;
+  List<String>? lastZh;
+  List<VocabularyEntry>? lastVocabulary;
+
+  @override
+  Future<Story> importStory({
+    required String title,
+    required List<String> enParagraphs,
+    required List<String> zhParagraphs,
+    required List<VocabularyEntry> vocabulary,
+  }) async {
+    importCount++;
+    lastTitle = title;
+    lastEn = enParagraphs;
+    lastZh = zhParagraphs;
+    lastVocabulary = vocabulary;
+    final error = importError;
+    if (error != null) throw error;
+    return result ??= Story.fromJson({
+      'id': 'story-1',
+      'source': 'import',
+      'story': {
+        'title': 'The Saturday Sketch',
+        'paragraphs': [
+          for (final (i, en) in enParagraphs.indexed)
+            {'en': en, if (i < zhParagraphs.length) 'zh': zhParagraphs[i]},
+        ],
+        'vocabulary': vocabulary.map((v) => v.toJson()).toList(),
+      },
+    });
+  }
+
+  @override
+  Future<StoryList> history(int page) async =>
+      (items: [if (result != null) result!.summary], hasMore: false);
+
+  @override
+  Future<Story> fetchStory(String id) async => result!;
+
+  final submissions = <PracticeDraft>[];
+  ApiException? submitError;
+
+  @override
+  Future<PracticeResult> submit(Story story, PracticeDraft draft) async {
+    submissions.add(draft);
+    if (submitError case final error?) throw error;
+    final rows = [
+      for (final (index, word) in story.vocabulary.indexed)
+        {
+          'group_id': index + 1,
+          'answer': draft.answers['${index + 1}'] ?? '',
+          'correct': draft.answers['${index + 1}'] == word.word,
+        },
+    ];
+    return PracticeResult.fromJson(
+      {
+        'attempt_id': draft.attemptId,
+        'total_count': rows.length,
+        'correct_count': rows.where((row) => row['correct'] == true).length,
+        'answer_items': rows,
+      },
+      attemptId: draft.attemptId!,
+      total: rows.length,
+    );
+  }
+}
+
+StoryVocabApp buildApp({
+  required AuthController controller,
+  FakeStudyApi? studyApi,
+  FakeStoryApi? storyApi,
+  MemoryStudyDraftStore? drafts,
+}) {
+  return StoryVocabApp(
+    controller: controller,
+    studyApi: studyApi ?? FakeStudyApi(),
+    storyApi: storyApi ?? FakeStoryApi(),
+    drafts: drafts ?? MemoryStudyDraftStore(),
+  );
+}

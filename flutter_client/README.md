@@ -1,0 +1,70 @@
+# 词境 Flutter 学习端
+
+本目录是可直接打开的 Flutter 工程，入口为 [lib/main.dart](lib/main.dart)。客户端源码和测试取自本机独立仓库 `Momo-flutter` 的 `ad683c1`，由 Momo 仓库管理。两份代码不会自动同步。
+
+当前支持邮箱登录与注册、恢复会话、同步和筛选今日词、手动选词、粘贴双语短文和恢复草稿。导入成功后直接进入精读页。点击高亮单词可查看释义和文中词形，点「显示译文」可查看中文。选择「开始挖空练习」后可提交答案、逐题复盘或再练一次。
+
+未交卷时可以从学习台右上角的「练习历史」重新打开文章，点「继续挖空练习」恢复本机答案。断线重试沿用同一提交编号，改动答案后使用新编号。提交成功后清除该篇的作答草稿。
+
+## 运行
+
+开发环境使用 Flutter 3.50.4 和 Dart 3.14.4。Android 和 iOS 均固定连接 [词境公网](https://momo.nifawh.xyz)，调试版和发布版共用[同一地址](lib/core/network/base_url.dart)。无需本地 Docker 或端口转发。从 Momo 根目录运行以下命令。
+
+```sh
+cd flutter_client
+flutter pub get
+flutter doctor
+```
+
+连接失败时可检查[公网服务状态](https://momo.nifawh.xyz/api/health)，然后在 App 内重试。升级时仅保留原先明确连接该公网地址的会话。其他用户需要重新登录，本地测试环境的草稿不会带入公网账号。
+
+### iOS 模拟器
+
+在 Mac 安装完整 Xcode 和 iOS 模拟器运行时。在 `flutter_client/` 执行以下命令，最后一行使用 `flutter devices` 列出的模拟器名称或 ID。
+
+```sh
+flutter emulators --launch apple_ios_simulator
+flutter devices
+flutter run -d "iPhone 18 Pro"
+```
+
+若 IDE 提示找不到 `Simulator.app`，请检查以下两项。
+
+- `xcode-select -p` 应指向完整 Xcode。若显示 `/Library/Developer/CommandLineTools`，在 Xcode 的 Settings → Locations → Command Line Tools 选择已安装的 Xcode，重启 IDE。
+- 本机 Xcode 27.2 使用 DeviceHub 管理模拟器。用 `xcrun simctl list devices available` 查看设备，可执行 `xcrun simctl boot "iPhone 18 Pro"` 启动关机状态的设备，再打开 DeviceHub。若列表为空，在 Xcode 的 Settings → Components 安装 iOS 运行时。
+
+模拟器调试无需开发者签名。使用真机时，打开 `ios/Runner.xcworkspace`，在 Runner 的 Signing & Capabilities 中配置自己的 Team 和可用的 Bundle ID。
+
+### Android
+
+准备一台已授权 USB 调试的 Android 设备或启动模拟器，确保 Android SDK 的 `adb` 在 PATH 中。
+
+```sh
+flutter devices
+flutter run
+```
+
+## 验证
+
+在本目录执行下列命令。单元和组件测试无需运行后端。
+
+```sh
+flutter analyze
+flutter test
+flutter build ios --simulator --debug
+flutter build apk --debug
+```
+
+挖空规则变化时，运行 `node tool/cloze_fixtures.mjs`，对照 [Node 规则](../shared/cloze.mjs)检查生成的测试样本后再执行 `flutter test`。
+
+在专用模拟器上执行完整流程测试，设备 ID 替换为 `flutter devices` 中的值。测试使用内存账号和模拟接口，不会写入公网。两端共享测试构建目录，逐台运行。测试结束后用上面的构建命令重新生成正常应用。
+
+```sh
+flutter test integration_test/practice_test.dart -d <设备ID>
+```
+
+iOS 模拟器产物位于 `build/ios/iphonesimulator/Runner.app`。Android 调试包生成在 `build/app/outputs/flutter-apk/app-debug.apk`。Android 应用 ID 为 `com.storyvocab.storyvocab_flutter`，与原独立工程相同，两者安装在同一设备时共用应用身份。
+
+**App 内的操作会写入线上数据。** 联调时使用专用测试账号，可手动添加 `art` 和 `recall`，填写标题，粘贴 `I recall the art we saw.` 并导入。精读后开始练习，原文的第一空应标为 2，第二空标为 1。先答对两个词，再重练并只答对一个，核对成绩依次为 2/2 和 1/2。用同一账号登录公网 Web 可核对记录。
+
+详见[开发计划](../docs/flutter-client-development-plan.md)和[界面设计规范](docs/design-guidelines.md)。

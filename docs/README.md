@@ -10,6 +10,7 @@
 | [roadmap.md](roadmap.md) | 产品与开发规划：七阶段计划、验收标准与历史决策 |
 | [database-connection.md](database-connection.md) | MongoDB 连接指南：本地 / 公网、WebStorm、命令行与 SSH 隧道 |
 | [flutter-client-development-plan.md](flutter-client-development-plan.md) | Android 首版的[开发里程碑](flutter-client-development-plan.md#首版里程碑)、导航、接口对接与安装验收 |
+| [Flutter 工程说明](../flutter_client/README.md) | iOS 模拟器、Android 设备、公网联调、测试、构建与[界面规范](../flutter_client/docs/design-guidelines.md) |
 
 ## 开发目录结构
 
@@ -20,6 +21,7 @@ Momo/
 │   └── dictionary/       # ECDICT 考纲词表与构建脚本
 ├── web/                  # React 19 + TypeScript + Vite 学习端
 │   └── src/              # 页面组件、路由、样式与主题
+├── flutter_client/       # Flutter 学习端，含 Android、iOS 工程与 Dart 测试
 ├── shared/               # 前后端共享逻辑（挖空判分、试卷结构、学习计划）
 ├── test/                 # Node 内置测试（单元 + 集成）
 ├── deploy/               # Nginx / Caddy、systemd、备份与健康检查

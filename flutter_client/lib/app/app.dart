@@ -1,0 +1,90 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../core/storage/study_draft_store.dart';
+import '../features/auth/auth_controller.dart';
+import '../features/auth/login_page.dart';
+import '../features/auth/startup_error_page.dart';
+import '../features/story/story_api.dart';
+import '../features/study/data/study_api.dart';
+import '../features/study/study_desk_page.dart';
+import 'theme.dart';
+import 'wordmark.dart';
+
+class StoryVocabApp extends StatefulWidget {
+  const StoryVocabApp({
+    super.key,
+    required this.controller,
+    required this.studyApi,
+    required this.storyApi,
+    required this.drafts,
+  });
+
+  final AuthController controller;
+  final StudyApi studyApi;
+  final StoryApi storyApi;
+  final StudyDraftStore drafts;
+
+  @override
+  State<StoryVocabApp> createState() => _StoryVocabAppState();
+}
+
+class _StoryVocabAppState extends State<StoryVocabApp> {
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.init();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) {
+        final controller = widget.controller;
+        final session = controller.session;
+        return MaterialApp(
+          key: ValueKey(session?.email),
+          title: '词境',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.light(),
+          home: switch (controller.status) {
+            AuthStatus.starting => const _SplashPage(),
+            AuthStatus.startupError => StartupErrorPage(controller: controller),
+            AuthStatus.unauthenticated => LoginPage(controller: controller),
+            AuthStatus.authenticated => StudyDeskPage(
+              key: ValueKey('desk:${session?.mode}:${session?.email}'),
+              auth: controller,
+              studyApi: widget.studyApi,
+              storyApi: widget.storyApi,
+              drafts: widget.drafts,
+            ),
+          },
+        );
+      },
+    );
+  }
+}
+
+class _SplashPage extends StatelessWidget {
+  const _SplashPage();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Wordmark(fontSize: 38),
+            SizedBox(height: 28),
+            SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
