@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="768" android:viewportHeight="768">
+    <!-- Center the 512-unit word page from brand/icon.svg in the 72dp mask. -->
+    <group android:translateX="128" android:translateY="128">
+        <path android:fillColor="#FAF6EA"
+            android:pathData="M150,82H362A32,32 0,0 1,394 114V398A32,32 0,0 1,362 430H150A32,32 0,0 1,118 398V114A32,32 0,0 1,150 82Z" />
+        <path android:fillColor="#E8AF53" android:pathData="M300,82h40v82l-20,-16 -20,16Z" />
+        <path android:fillColor="#23523F" android:pathData="M172,152h72a12,12 0,0 1,0 24h-72a12,12 0,0 1,0 -24Z" />
+        <path android:fillColor="#B6C8BA"
+            android:pathData="M169,206h174a9,9 0,0 1,0 18h-174a9,9 0,0 1,0 -18Z
+                M168,265h40a8,8 0,0 1,0 16h-40a8,8 0,0 1,0 -16Z
+                M169,328h132a9,9 0,0 1,0 18h-132a9,9 0,0 1,0 -18Z
+                M169,372h174a9,9 0,0 1,0 18h-174a9,9 0,0 1,0 -18Z" />
+        <group android:rotation="-2.5" android:pivotX="289" android:pivotY="274">
+            <path android:fillColor="#F5D58E" android:pathData="M232,255h116v38H232Z" />
+            <path android:fillColor="#23523F" android:pathData="M246,266h88v16H246Z" />
+        </group>
+    </group>
+</vector>
