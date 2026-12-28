@@ -8,6 +8,9 @@ import '../../core/storage/study_draft_store.dart';
 import '../../core/utils/word_utils.dart';
 import '../auth/auth_controller.dart';
 import '../story/history_page.dart';
+import '../generation/generation_api.dart';
+import '../generation/generation_controller.dart';
+import '../generation/generation_page.dart';
 import '../story/story_api.dart';
 import '../importing/import_page.dart';
 import 'data/study_api.dart';
@@ -22,12 +25,14 @@ class StudyDeskPage extends StatefulWidget {
     required this.auth,
     required this.studyApi,
     required this.storyApi,
+    required this.generationApi,
     required this.drafts,
   });
 
   final AuthController auth;
   final StudyApi studyApi;
   final StoryApi storyApi;
+  final GenerationApi generationApi;
   final StudyDraftStore drafts;
 
   @override
@@ -36,6 +41,8 @@ class StudyDeskPage extends StatefulWidget {
 
 class _StudyDeskPageState extends State<StudyDeskPage> {
   late final StudyDeskController _desk;
+  late final GenerationController _generation;
+  late final AppLifecycleListener _lifecycle;
   final _manual = TextEditingController();
 
   @override
@@ -51,13 +58,64 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
       connected: connected,
     );
     _desk.init();
+    _generation = GenerationController(
+      api: widget.generationApi,
+      stories: widget.storyApi,
+      drafts: widget.drafts,
+      scope: scope,
+    );
+    _lifecycle = AppLifecycleListener(
+      onPause: _generation.pause,
+      onResume: _generation.resume,
+    );
+    _generation.restore();
   }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
+    _generation.dispose();
     _manual.dispose();
     _desk.dispose();
     super.dispose();
+  }
+
+  void _openHistory() {
+    Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => HistoryPage(
+          api: widget.storyApi,
+          drafts: widget.drafts,
+          scope: _desk.scope,
+        ),
+      ),
+    );
+  }
+
+  List<String> get _words => [for (final entry in _desk.selected) entry.word];
+
+  void _openGeneration() {
+    final session = widget.auth.session!;
+    final words = _generation.pending ? _generation.request!.words : _words;
+    _generation.prepare(words);
+    Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => GenerationPage(
+          controller: _generation,
+          session: session,
+          words: words,
+          onHistory: _openHistory,
+          onImport: !_desk.canImport
+              ? null
+              : () {
+                  Navigator.pop(context);
+                  _openImport();
+                },
+        ),
+      ),
+    );
   }
 
   Future<void> _openImport() async {
@@ -116,16 +174,7 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
                       IconButton(
                         tooltip: '练习历史',
                         icon: const Icon(Icons.history),
-                        onPressed: () => Navigator.push<void>(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => HistoryPage(
-                              api: widget.storyApi,
-                              drafts: widget.drafts,
-                              scope: _desk.scope,
-                            ),
-                          ),
-                        ),
+                        onPressed: _openHistory,
                       ),
                       PopupMenuButton<_DeskMenuAction>(
                         tooltip: '账号',
@@ -147,7 +196,10 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
                   ),
                 ),
                 Expanded(child: _buildBody(context)),
-                if (_desk.loaded && _desk.loadError == null) _buildBottomBar(),
+                ListenableBuilder(
+                  listenable: _generation,
+                  builder: (_, _) => _buildBottomBar(),
+                ),
               ],
             );
           },
@@ -320,13 +372,67 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
   }
 
   Widget _buildBottomBar() {
+    final info = widget.auth.session?.generation;
+    if (info == null) return const SizedBox.shrink();
+    final pending = _generation.pending;
+    if (!pending && (!_desk.loaded || _desk.loadError != null)) {
+      return const SizedBox.shrink();
+    }
+    final reason = info.unavailableReason(_words);
+    final showTask = pending || (_desk.canImport && reason == null);
+    final label = switch (_generation.state) {
+      GenerationState.ready => '打开短文',
+      GenerationState.offline => '恢复连接',
+      GenerationState.missing => '查看任务',
+      GenerationState.running => '生成进度',
+      GenerationState.failed => '重新生成',
+      _ => info.mode == 'fixture' ? '样例短文' : 'AI 生成',
+    };
+    const importKey = ValueKey('study-import-button');
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
-      child: ElevatedButton(
-        key: const ValueKey('study-import-button'),
-        onPressed: _desk.canImport ? _openImport : null,
-        child: Text(_desk.selectedCount < 2 ? '选择至少 2 个目标词' : '导入短文'),
-      ),
+      child: showTask
+          ? Row(
+              children: [
+                if (_desk.canImport) ...[
+                  Expanded(
+                    child: TextButton(
+                      key: importKey,
+                      onPressed: _openImport,
+                      child: const Text('导入短文'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(
+                  flex: 2,
+                  child: ElevatedButton(
+                    key: const ValueKey('study-generation-button'),
+                    onPressed: _openGeneration,
+                    child: Text(label),
+                  ),
+                ),
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_desk.canImport && reason != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      reason,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                ElevatedButton(
+                  key: importKey,
+                  onPressed: _desk.canImport ? _openImport : null,
+                  child: Text(_desk.selectedCount < 2 ? '选择至少 2 个目标词' : '粘贴导入'),
+                ),
+              ],
+            ),
     );
   }
 }
@@ -387,7 +493,7 @@ class _SelectedPanel extends StatelessWidget {
           const SizedBox(height: 14),
           if (selected.isEmpty)
             const Text(
-              '选择 2–$maxTargetWords 个词开始导入',
+              '选择 2–$maxTargetWords 个目标词',
               style: TextStyle(
                 fontSize: 13.5,
                 color: AppColors.muted,

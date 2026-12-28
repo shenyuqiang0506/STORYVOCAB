@@ -1,3 +1,6 @@
+import 'package:storyvocab_flutter/core/models/generation_request.dart';
+import 'package:storyvocab_flutter/features/generation/generation_api.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -89,6 +92,66 @@ Future<void> _json(
 }
 
 void main() {
+  test('后台生成、查询和取消携带相同的提交编号和会话', () async {
+    final input = GenerationRequest(
+      words: ['art', 'recall'],
+      level: '高级',
+      style: '考研英语阅读',
+      deepThinking: true,
+      topics: ['教育'],
+    );
+    final id = input.id;
+    final server = _TestServer((request, body) async {
+      if (request.uri.path.endsWith('/cancel')) {
+        return _json(request, 200, {'cancelled': true});
+      }
+      if (request.method == 'POST') {
+        return _json(request, 202, {
+          'job_id': id,
+          'status': 'running',
+          'stage': 'writing',
+          'elapsed': 3,
+        });
+      }
+      return _json(request, 200, {
+        'job_id': id,
+        'status': 'cancelled',
+        'message': '已取消生成',
+      });
+    });
+    await server.start();
+    addTearDown(server.close);
+    final client = ApiClient(
+      credentials: MemoryCredentialStore(cookie: 'sv_session=abc', tag: 'tag'),
+      dio: server.localTransport(),
+    );
+    await client.loadSession();
+    final api = HttpGenerationApi(client);
+    expect((await api.start(input) as Generating).elapsed, 3);
+    expect(await api.cancel(id), isTrue);
+    expect((await api.lookup(id) as GenerationStopped).cancelled, isTrue);
+    expect(server.requests.map((r) => '${r.method} ${r.path}'), [
+      'POST /api/generate',
+      'POST /api/generate/$id/cancel',
+      'GET /api/generate/$id',
+    ]);
+    expect(jsonDecode(server.requests.first.body), {
+      'request_id': id,
+      'background': true,
+      'words': ['art', 'recall'],
+      'level': '高级',
+      'style': '考研英语阅读',
+      'deep_thinking': true,
+      'topics': ['教育'],
+    });
+    expect(
+      server.requests.every(
+        (r) => r.cookie == 'sv_session=abc' && r.tag == 'tag',
+      ),
+      isTrue,
+    );
+  });
+
   test('导入、历史、详情和判分使用同一文章与正确的会话、答案编号', () async {
     const id = '123456789012345678901234';
     const title = 'After class';

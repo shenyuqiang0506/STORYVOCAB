@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/generation_request.dart';
 import '../models/practice_draft.dart';
 import '../models/vocabulary.dart';
 
@@ -52,6 +53,9 @@ class ImportDraft {
 
 /// 选词与导入草稿的本地存储，按服务器地址 + 账号隔离。
 abstract class StudyDraftStore {
+  GenerationRequest? readGeneration(String scope);
+  Future<void> saveGeneration(String scope, GenerationRequest? request);
+
   PracticeDraft? readPractice(String scope, String storyId);
   Future<void> savePractice(String scope, String storyId, PracticeDraft? draft);
 
@@ -80,6 +84,28 @@ class SharedPreferencesStudyDraftStore implements StudyDraftStore {
       hash = (hash * 0x01000193) & 0xffffffff;
     }
     return hash.toRadixString(16).padLeft(8, '0');
+  }
+
+  String _generationKey(String scope) => '$_prefix.generation.${_hash(scope)}';
+
+  @override
+  GenerationRequest? readGeneration(String scope) {
+    final raw = _prefs.getString(_generationKey(scope));
+    if (raw == null) return null;
+    try {
+      return GenerationRequest.fromJson(jsonDecode(raw) as Map);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> saveGeneration(String scope, GenerationRequest? request) async {
+    final key = _generationKey(scope);
+    final saved = request == null
+        ? await _prefs.remove(key)
+        : await _prefs.setString(key, jsonEncode(request.toJson()));
+    if (!saved) throw StateError('未能保存生成进度');
   }
 
   String _practiceKey(String scope, String id) =>
@@ -179,6 +205,20 @@ class SharedPreferencesStudyDraftStore implements StudyDraftStore {
 }
 
 class MemoryStudyDraftStore implements StudyDraftStore {
+  final _generation = <String, GenerationRequest>{};
+
+  @override
+  GenerationRequest? readGeneration(String scope) => _generation[scope];
+
+  @override
+  Future<void> saveGeneration(String scope, GenerationRequest? request) async {
+    if (request == null) {
+      _generation.remove(scope);
+    } else {
+      _generation[scope] = request;
+    }
+  }
+
   final _practice = <(String, String), PracticeDraft>{};
 
   @override

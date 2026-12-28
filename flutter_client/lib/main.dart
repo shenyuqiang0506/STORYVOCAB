@@ -7,6 +7,7 @@ import 'core/storage/credential_store.dart';
 import 'core/storage/study_draft_store.dart';
 import 'features/auth/auth_controller.dart';
 import 'features/auth/data/auth_api.dart';
+import 'features/generation/generation_api.dart';
 import 'features/story/story_api.dart';
 import 'features/study/data/study_api.dart';
 
@@ -27,6 +28,7 @@ Future<void> main() async {
       controller: controller,
       studyApi: HttpStudyApi(client),
       storyApi: HttpStoryApi(client),
+      generationApi: HttpGenerationApi(client),
       drafts: drafts,
     ),
   );

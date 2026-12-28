@@ -4,6 +4,7 @@ import '../core/storage/study_draft_store.dart';
 import '../features/auth/auth_controller.dart';
 import '../features/auth/login_page.dart';
 import '../features/auth/startup_error_page.dart';
+import '../features/generation/generation_api.dart';
 import '../features/story/story_api.dart';
 import '../features/study/data/study_api.dart';
 import '../features/study/study_desk_page.dart';
@@ -16,12 +17,14 @@ class StoryVocabApp extends StatefulWidget {
     required this.controller,
     required this.studyApi,
     required this.storyApi,
+    required this.generationApi,
     required this.drafts,
   });
 
   final AuthController controller;
   final StudyApi studyApi;
   final StoryApi storyApi;
+  final GenerationApi generationApi;
   final StudyDraftStore drafts;
 
   @override
@@ -56,6 +59,7 @@ class _StoryVocabAppState extends State<StoryVocabApp> {
               auth: controller,
               studyApi: widget.studyApi,
               storyApi: widget.storyApi,
+              generationApi: widget.generationApi,
               drafts: widget.drafts,
             ),
           },

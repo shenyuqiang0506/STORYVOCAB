@@ -1,3 +1,4 @@
+import 'package:storyvocab_flutter/core/models/generation_request.dart';
 import 'package:storyvocab_flutter/core/models/practice_draft.dart';
 import 'package:storyvocab_flutter/features/story/story.dart';
 import 'package:storyvocab_flutter/features/practice/practice.dart';
@@ -10,6 +11,7 @@ import 'package:storyvocab_flutter/core/storage/credential_store.dart';
 import 'package:storyvocab_flutter/core/storage/study_draft_store.dart';
 import 'package:storyvocab_flutter/features/auth/auth_controller.dart';
 import 'package:storyvocab_flutter/features/auth/data/auth_api.dart';
+import 'package:storyvocab_flutter/features/generation/generation_api.dart';
 import 'package:storyvocab_flutter/features/story/story_api.dart';
 import 'package:storyvocab_flutter/features/study/data/study_api.dart';
 import 'package:storyvocab_flutter/features/study/data/study_models.dart';
@@ -259,12 +261,46 @@ StoryVocabApp buildApp({
   required AuthController controller,
   FakeStudyApi? studyApi,
   FakeStoryApi? storyApi,
+  GenerationApi? generationApi,
   MemoryStudyDraftStore? drafts,
 }) {
   return StoryVocabApp(
     controller: controller,
     studyApi: studyApi ?? FakeStudyApi(),
     storyApi: storyApi ?? FakeStoryApi(),
+    generationApi: generationApi ?? FakeGenerationApi(),
     drafts: drafts ?? MemoryStudyDraftStore(),
   );
+}
+
+class FakeGenerationApi implements GenerationApi {
+  final starts = <GenerationRequest>[];
+  final lookups = <String>[];
+  final cancellations = <String>[];
+  GenerationUpdate initial = const Generating('writing', 1);
+  GenerationUpdate result = const Generated('story-1');
+  ApiException? startError;
+  ApiException? lookupError;
+  bool canCancel = true;
+
+  @override
+  Future<GenerationUpdate> start(GenerationRequest request) async {
+    starts.add(request);
+    if (startError case final error?) throw error;
+    return initial;
+  }
+
+  @override
+  Future<GenerationUpdate> lookup(String id) async {
+    lookups.add(id);
+    if (lookupError case final error?) throw error;
+    return result;
+  }
+
+  @override
+  Future<bool> cancel(String id) async {
+    cancellations.add(id);
+    if (canCancel) result = const GenerationStopped('已取消生成', cancelled: true);
+    return canCancel;
+  }
 }

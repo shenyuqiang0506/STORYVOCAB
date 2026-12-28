@@ -29,6 +29,7 @@ Widget _wrapDesk(
       auth: auth,
       studyApi: studyApi ?? FakeStudyApi(snapshot: connectedSnapshot()),
       storyApi: storyApi ?? FakeStoryApi(),
+      generationApi: FakeGenerationApi(),
       drafts: drafts ?? MemoryStudyDraftStore(),
     ),
   );
@@ -116,10 +117,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('import-en')), findsOneWidget);
     expect(find.text('导入短文'), findsNWidgets(2));
-    expect(
-      find.byKey(const ValueKey('import-meaning-quiet')),
-      findsOneWidget,
-    );
+    expect(find.byKey(const ValueKey('import-meaning-quiet')), findsOneWidget);
 
     await tester.pageBack();
     await tester.pumpAndSettle();

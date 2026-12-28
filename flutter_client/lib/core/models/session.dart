@@ -14,7 +14,22 @@ class GenerationInfo {
 
   bool get available => !paused && (mode == 'compatible' || mode == 'fixture');
 
+  String? unavailableReason(List<String> words) {
+    if (paused) return 'AI 生成已暂停';
+    if (!available) return 'AI 生成暂不可用';
+    if (mode == 'fixture') {
+      if (sampleWords.isEmpty) return '样例短文暂不可用';
+      final selected = words.map((word) => word.toLowerCase()).toSet();
+      if (selected.length != sampleWords.length ||
+          !sampleWords.every((word) => selected.contains(word.toLowerCase()))) {
+        return '样例短文仅支持 ${sampleWords.join('、')}';
+      }
+    }
+    return null;
+  }
+
   bool get supportsDeepThinking =>
+      !paused &&
       mode == 'compatible' &&
       deepThinkingModel != null &&
       deepThinkingModel!.isNotEmpty;
@@ -63,6 +78,12 @@ class Session {
   final String? announcement;
   final GenerationInfo generation;
   final Object? studyGoal;
+
+  List<String> get topics {
+    final goal = studyGoal;
+    final topics = goal is Map ? goal['topics'] : null;
+    return topics is List ? topics.whereType<String>().toList() : const [];
+  }
 
   bool get isAuthenticated => email != null && email!.isNotEmpty;
 
