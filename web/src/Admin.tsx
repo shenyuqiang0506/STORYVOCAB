@@ -479,7 +479,7 @@ function OverviewTab() {
             <section className="admin-panel admin-pad" aria-labelledby="admin-trends-heading">
                 <div className="admin-flex-between">
                     <h2 id="admin-trends-heading">活跃与使用趋势</h2>
-                    <div className="admin-pill-group" role="group" aria-label="趋势时间范围">
+                    <div className="switches admin-pill-group" role="group" aria-label="趋势时间范围">
                         <button type="button" aria-pressed={range === 7} onClick={() => setRange(7)}>近 7 天</button>
                         <button type="button" aria-pressed={range === 30} onClick={() => setRange(30)}>近 30 天</button>
                     </div>

@@ -2,18 +2,18 @@
 .edition-admin {overflow-wrap: anywhere; grid-template-columns: minmax(0, 1fr)}
 .edition-actions {display: flex; gap: .6rem; flex-wrap: wrap}
 .admin .edition-primary {background: var(--green); border-color: var(--green); color: white}
-.admin .edition-primary:hover:enabled {background: #124c3b; color: white}
+.admin .edition-primary:hover:enabled {background: var(--green-hover); color: white}
 .edition-admin button:disabled {opacity: .55}
 .edition-states {display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .7rem}
-.edition-states button {justify-content: space-between; padding: .75rem .65rem; border-radius: 12px; color: var(--muted)}
+.edition-states button {justify-content: space-between; padding: .75rem .65rem; border-radius: var(--radius-control); color: var(--muted)}
 .edition-states b {font-size: 1.4rem; color: var(--ink)}
-.edition-states [aria-pressed=true] {background: #e7f3ec; color: var(--green); border-color: #8cbca6}
+.edition-states [aria-pressed=true] {background: var(--tint); color: var(--green); border-color: var(--accent-line)}
 .edition-row {display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .35rem 1.4rem; padding: 1rem 0; border-top: 1px solid var(--line)}
 .edition-row strong {font-size: 1rem; line-height: 1.45}
-.edition-row > span {color: var(--muted); font-size: .82rem}
+.edition-row > span {color: var(--muted); font-size: var(--text-caption)}
 .edition-row:last-child {padding-bottom: 0}
-.edition-batch {align-items: center; padding: .8rem; background: var(--canvas); margin: .6rem 0; border-radius: 10px}
-.edition-batch span {margin-right: auto; font-size: .88rem; color: var(--muted)}
+.edition-batch {align-items: center; padding: .8rem; background: var(--canvas); margin: .6rem 0; border-radius: var(--radius-control)}
+.edition-batch span {margin-right: auto; font-size: var(--text-small); color: var(--muted)}
 .edition-pick, .edition-batch input {width: 1rem; height: 1rem; accent-color: var(--green); margin-right: .6rem; vertical-align: middle}
 .edition-empty {text-align: center; padding: 2.6rem .5rem; color: var(--muted)}
 .edition-sources summary {font-weight: 600; color: var(--green); cursor: pointer}
@@ -21,11 +21,11 @@
 .edition-sources section, .edition-sources details {margin-top: 1rem; border-top: 1px solid var(--line); padding-top: 1rem}
 .edition-fields {border: 0; padding: 0; margin: 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; gap: 1.4rem}
 .edition-fields label, .edition-schedule {display: grid; gap: .4rem; grid-template-columns: minmax(0, 1fr); font-weight: 550}
-.edition-fields :is(input, textarea, select), .edition-schedule input {width: 100%; min-width: 0; max-width: 100%; padding: .6rem; font: inherit; font-weight: 400; border: 1px solid #ccd9d2; border-radius: 8px; background-color: var(--paper); color: var(--ink)}
+.edition-fields :is(input, textarea, select), .edition-schedule input {width: 100%; min-width: 0; max-width: 100%; padding: .6rem; font: inherit; font-weight: 400; border: 1px solid var(--field-line); border-radius: var(--radius-control); background-color: var(--paper); color: var(--ink)}
 .edition-fields textarea {resize: vertical; line-height: 1.6}
-.edition-fields .edition-original {min-height: 26rem; font: 1.07rem/1.7 Georgia, serif}
+.edition-fields .edition-original {min-height: 26rem; font: 1.07rem/1.7 var(--font-reading)}
 .edition-fields :disabled {opacity: 1; -webkit-text-fill-color: var(--ink); background-color: var(--canvas)}
-.edition-credit {padding: .95rem; border-radius: 8px; background: var(--canvas); line-height: 1.5}
+.edition-credit {padding: .95rem; border-radius: var(--radius-control); background: var(--canvas); line-height: 1.5}
 .edition-schedule {max-width: 23rem}
 .edition-editor .admin-check input {width: 1.1rem; height: 1.1rem; flex-shrink: 0}
 @media (max-width: 800px) {
@@ -40,55 +40,55 @@
 
 .edition-automation {display: flex; align-items: center; gap: .9rem; flex-wrap: wrap; justify-content: space-between}
 .edition-automation div {flex: 1 1 20rem}
-.lesson-review details {border: 1px solid var(--line); border-radius: 10px; padding: .8rem; background: var(--paper)}
+.lesson-review details {border: 1px solid var(--line); border-radius: var(--radius-control); padding: .8rem; background: var(--paper)}
 .lesson-review summary {cursor: pointer; color: var(--green); line-height: 1.5; font-weight: 600}
 .lesson-review label {margin-top: .8rem}
-.lesson-review [lang=en] {font: 1.05rem/1.55 Georgia, serif}
-.lesson-review blockquote {border-left: 3px solid #93b4a3; padding: .3rem .85rem; margin: .8rem 0 0}
+.lesson-review [lang=en] {font: 1.05rem/1.55 var(--font-reading)}
+.lesson-review blockquote {border-left: 3px solid var(--accent-line); padding: .3rem .85rem; margin: .8rem 0 0}
 
 .reading-costs {display: grid; gap: .7rem; grid-template-columns: minmax(0, 1fr); line-height: 1.55}
 .reading-costs > .admin-flex-between {margin: 0}
 .reading-costs summary {cursor: pointer; font-weight: 600; color: var(--green)}
-.reading-costs details {font-size: .86rem; color: var(--muted)}
+.reading-costs details {font-size: var(--text-small); color: var(--muted)}
 .reading-costs p {margin: 0}
 .reading-costs details p, details.reading-costs .reading-cost-parts {margin-top: .5rem}
 .reading-periods, .reading-cost-parts {display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .7rem}
 .reading-periods button {display: grid; justify-items: start; justify-content: start; gap: .25rem; padding: .7rem 1rem; color: var(--muted)}
 .reading-periods strong {font-size: 1.3rem; color: var(--ink); font-variant-numeric: tabular-nums}
-.reading-periods button[aria-pressed=true] {border-color: #8cbca6; color: var(--green); background: #e7f3ec}
-.reading-cost-parts > div {display: grid; align-content: start; padding-inline: 1rem; font-size: .86rem; color: var(--muted)}
+.reading-periods button[aria-pressed=true] {border-color: var(--accent-line); color: var(--green); background: var(--tint)}
+.reading-cost-parts > div {display: grid; align-content: start; padding-inline: 1rem; font-size: var(--text-small); color: var(--muted)}
 .reading-cost-parts b {color: var(--ink); font-variant-numeric: tabular-nums}
 @media (max-width: 640px) {
     .reading-periods {gap: .35rem}
-    .reading-periods button {padding: .55rem .35rem; font-size: .8rem; min-width: 0; white-space: normal}
+    .reading-periods button {padding: .55rem .35rem; font-size: var(--text-caption); min-width: 0; white-space: normal}
     .reading-periods strong {font-size: 1rem; overflow-wrap: anywhere}
     .reading-cost-parts {grid-template-columns: minmax(0, 1fr); gap: .3rem}
-    .reading-cost-parts > div {grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline; gap: .45rem; padding: 0; font-size: .81rem}
+    .reading-cost-parts > div {grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline; gap: .45rem; padding: 0; font-size: var(--text-caption)}
     .reading-cost-parts small {min-width: 6.3rem; text-align: right}
 }
 
 .reading-plan .admin-flex-between {margin-bottom: .85rem}
-.plan-total {font-size: .9rem; color: var(--muted)}
-.plan-total b {margin-left: .8rem; color: #93511b}
+.plan-total {font-size: var(--text-small); color: var(--muted)}
+.plan-total b {margin-left: .8rem; color: var(--warning)}
 .plan-groups {display: grid; gap: .65rem; grid-template-columns: repeat(3,minmax(0,1fr))}
 .admin .plan-groups button {display: grid; grid-template-columns: minmax(0,1fr); justify-items: start;
     padding: .9rem; gap: .65rem; white-space: normal; text-align: left}
-.admin .plan-groups button[aria-expanded=true] {border-color: #7fab93; background: #edf7f1}
+.admin .plan-groups button[aria-expanded=true] {border-color: var(--accent-line); background: var(--tint)}
 .plan-groups strong {font-size: 1rem; color: var(--green)}
-.plan-groups span, .plan-days time, .plan-days div {font-size: .84rem; color: var(--muted)}
+.plan-groups span, .plan-days time, .plan-days div {font-size: var(--text-caption); color: var(--muted)}
 .plan-meter {width: 100%; display: grid; grid-template-columns: repeat(14,1fr); gap: 3px}
-.plan-meter i {height: 7px; border-radius: 2px; background: #e1e8e3}
+.plan-meter i {height: 7px; border-radius: 2px; background: var(--line)}
 .plan-meter .booked {background: var(--green)}
 .plan-meter .proposed {background: #d49a46}
 .reading-plan p {margin-top: .65rem}
 .plan-days {margin-top: 1rem; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 1.5rem}
 .admin .plan-days > * {display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center;
     gap: .8rem; padding: .8rem .3rem; border: 0; border-top: 1px solid var(--line); border-radius: 0;
-    text-align: left; font-size: .88rem; white-space: normal}
+    text-align: left; font-size: var(--text-small); white-space: normal}
 .plan-days b {color: var(--green)}
 .plan-days time {font-variant-numeric: tabular-nums}
 .edition-suggestion {display: flex; flex-wrap: wrap; gap: .5rem 1rem; padding: .9rem;
-    border-radius: 10px; color: var(--green); background: #edf7f1}
+    border-radius: var(--radius-control); color: var(--green); background: var(--tint)}
 @media (max-width: 800px) {
     .plan-groups, .plan-days {grid-template-columns: minmax(0,1fr)}
     .admin .plan-groups button {padding: .8rem; gap: .45rem}
