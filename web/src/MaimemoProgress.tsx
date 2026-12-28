@@ -23,8 +23,11 @@ export function MaimemoProgress({snapshot}: {snapshot: Snapshot | null}) {
     const {total, finished, study_time_ms, source} = value;
     const count = snapshot?.study_date === value.study_date && snapshot.synced_at ? snapshot.items.length : null;
     return <div className="memo-progress small">
-        <div>{source === 'fixture' ? '模拟进度' : '墨墨今日进度'} · 已完成 <b>{finished}</b>
-            {total !== null && <> / {total}</>} 词 · {duration(study_time_ms)}</div>
+        <div className="memo-progress-summary">
+            <span>{source === 'fixture' ? '模拟进度' : '墨墨今日进度'}</span>
+            <span>已完成 <b>{finished}</b>{total !== null && <> / {total}</>} 词</span>
+            <span>{duration(study_time_ms)}</span>
+        </div>
         {total !== null ? <progress value={finished} max={total} aria-label="墨墨今日完成进度"/> :
             <small>今日计划数暂不可用，请打开墨墨并确认已开启自动同步。</small>}
         {count !== null && total !== null && total > count && (capped || finished > count) ?

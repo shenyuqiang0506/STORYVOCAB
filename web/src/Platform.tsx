@@ -192,7 +192,7 @@ export function Platform({section, session, onGoalSave}: {
     const canGenerate = session.generation.mode === 'compatible';
     return <div className="study-desk">
         {path === '/' ? <Today key={today} session={session} today={today} onGoalSave={onGoalSave}/> : <>
-            <header className="desk-intro"><Icon name={icon} size={30}/><h1>{title}</h1>
+            <header className="desk-intro"><h1><Icon name={icon} size={30}/>{title}</h1>
                 {path === '/exams' && <ExamLibraryLink/>}
                 {path === '/vocabulary' && <a className="button subtle import-reading" href="/study/today">选词练习 <Icon name="arrow" size={16}/></a>}
                 {path === '/reading' && <a className="button subtle import-reading" href="/study/today?start=import">

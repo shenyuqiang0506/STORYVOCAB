@@ -1,3 +1,4 @@
+import './theme.css';
 import {Suspense, useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
 import {normalizeWord} from '../../shared/cloze.mjs';
@@ -244,7 +245,7 @@ function HistoryPage({session, search}: { session: Session; search: string }) {
     }
 
     return <>
-        <header className="page-header"><h1>练习历史</h1>
+        <header className="page-header"><h1><Icon name="history" size={30}/>练习历史</h1>
             <p>重开已保存的短文，或点击任意已练单词查看一词多境与掌握度。</p></header>
         {reviews && reviews.mastery_counts.total > 0 &&
             <section className="surface mastery-panel" aria-label="个人词库掌握度">

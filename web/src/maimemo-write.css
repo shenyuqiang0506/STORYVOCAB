@@ -1,25 +1,22 @@
 body:has(.memo-write[open]) {overflow:hidden}
 .memo-write {
-    width:min(31rem,94vw); max-height:90dvh; padding:clamp(1rem,3vw,1.45rem); background:var(--paper);
-    color:var(--ink); border:1px solid var(--line); border-radius:1rem; overflow-wrap:anywhere;
+    width:min(31rem,94vw); max-height:90dvh;
 }
-.memo-write[open] {display:flex; flex-direction:column; gap:.9rem; font-size:.94rem}
-.memo-write::backdrop {background:#102c22a8}
+.memo-write[open] {display:flex; flex-direction:column; gap:.9rem; font-size:var(--text-action)}
 .memo-write header,.memo-write footer {display:flex; justify-content:space-between; align-items:center; gap:.75rem; flex-wrap:wrap}
-.memo-write h2 {font-size:1.25rem}
 .memo-write footer {padding-top:.8rem; border-top:1px solid var(--line)}
 .memo-write footer .primary {margin-left:auto}
 .memo-write-options {display:grid; grid-template-columns:repeat(3,1fr); gap:.3rem}
-.memo-write-options button {padding:.6rem .1rem; font-size:.88rem; color:var(--green); background:transparent; border:1px solid var(--line); border-radius:.55rem}
+.memo-write-options button {padding:.6rem .1rem; font-size:var(--text-small); color:var(--green); background:transparent; border:1px solid var(--line); border-radius:var(--radius-control)}
 .memo-write-options button[aria-pressed=true] {color:white; background:var(--green); border-color:var(--green)}
-.memo-write small {color:var(--muted); font-size:.85rem}
+.memo-write small {color:var(--muted); font-size:var(--text-small)}
 .memo-write summary {color:var(--green); cursor:pointer}
-.memo-write-words,.memo-write details p {flex-shrink:0; max-height:17dvh; overflow:auto; font:1.1rem/1.65 Georgia,serif}
-.memo-write-target {background:var(--tint); color:var(--green); padding:.9rem; border-radius:.7rem}
+.memo-write-words,.memo-write details p {flex-shrink:0; max-height:17dvh; overflow:auto; font:1.1rem/1.65 var(--font-reading)}
+.memo-write-target {background:var(--tint); color:var(--green); padding:.9rem; border-radius:var(--radius-control)}
 .memo-write-target p {margin-top:.35rem}
 .memo-write label {display:grid; gap:.4rem; grid-template-columns:minmax(0,1fr)}
 .memo-write select {width:100%; min-width:0}
 @media(max-width:420px) {
-    .memo-write-options button {font-size:.8rem}
-    .memo-write footer .button {font-size:.88rem; padding-inline:.55rem}
+    .memo-write-options button {font-size:var(--text-caption)}
+    .memo-write footer .button {font-size:var(--text-small); padding-inline:.55rem}
 }

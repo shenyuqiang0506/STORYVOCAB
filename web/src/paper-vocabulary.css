@@ -4,26 +4,26 @@
 }
 .terms-title {justify-content:space-between; color:var(--green); margin-bottom:.6rem}
 .terms-title h2 {font-size:clamp(1.18rem,2.7vw,1.5rem)}
-.terms-scope {font-size:.94rem; margin:1rem 0; gap:.4rem}
-.terms-scope a {text-decoration:none; padding:.45rem .85rem; border-radius:.5rem; color:var(--muted)}
+.terms-scope {font-size:var(--text-action); margin:1rem 0; gap:.4rem}
+.terms-scope a {text-decoration:none; padding:.45rem .85rem; border-radius:var(--radius-control); color:var(--muted)}
 .terms-scope a[aria-current=page] {background:var(--green); color:var(--paper); font-weight:600}
 .terms-scope a:not([aria-current]):hover {background:var(--tint)}
-.terms-filters {margin-top:.9rem; gap:.6rem; font-size:.9rem}
+.terms-filters {margin-top:.9rem; gap:.6rem; font-size:var(--text-small)}
 .terms-filters select {width:auto}
-.terms-query {border-radius:.65rem; background:var(--tint); color:var(--green); justify-content:space-between;
+.terms-query {border-radius:var(--radius-control); background:var(--tint); color:var(--green); justify-content:space-between;
     padding:.7rem 1rem; margin:1rem 0 .7rem}
 .terms-query span {flex:1 1 10rem}
 .terms-search {display:grid; grid-template-columns:minmax(0,1fr) minmax(11rem,auto); gap:.65rem; margin-top:.85rem}
-.terms-search select,.terms-search input {font-size:.93rem}
+.terms-search select,.terms-search input {font-size:var(--text-action)}
 .paper-vocab .book-meta [data-status=learned] {color:var(--green)}
-.paper-vocab .book-meta [data-status=unlearned],.term-wrong {color:#914e18}
+.paper-vocab .book-meta [data-status=unlearned],.term-wrong {color:var(--warning)}
 .paper-vocab .book-meta {gap:.25rem .8rem}
-.term-count {font-size:.88rem; color:var(--green); text-align:right; font-variant-numeric:tabular-nums}
+.term-count {font-size:var(--text-small); color:var(--green); text-align:right; font-variant-numeric:tabular-nums}
 .term-count b {font-size:1.25rem}
-.term-count small {display:block; color:var(--muted); font-size:.8rem}
-.term-detail summary {cursor:pointer; font-size:.88rem; color:var(--green); width:fit-content}
+.term-count small {display:block; color:var(--muted); font-size:var(--text-caption)}
+.term-detail summary {cursor:pointer; font-size:var(--text-small); color:var(--green); width:fit-content}
 .term-stats {gap:.35rem; margin-top:.75rem}
-.term-stats span {background:var(--tint); border-radius:.45rem; padding:.25rem .55rem; font-size:.81rem}
+.term-stats span {background:var(--tint); border-radius:var(--radius-small); padding:.25rem .55rem; font-size:var(--text-caption)}
 .term-stats b {color:var(--green); margin-left:.3rem}
 .paper-vocab .book-selection {align-items:center}
 .paper-vocab .book-selection .error {flex-basis:100%}
@@ -32,18 +32,18 @@
     .paper-vocab .book-term {padding-right:4rem; min-height:2.85rem; align-content:start}
     .paper-vocab .desk-head {margin-bottom:.6rem}
     .paper-vocab .book-tabs {display:flex; gap:.15rem; justify-content:space-between; margin-bottom:.6rem; font-size:clamp(.72rem,3.45vw,.88rem)}
-    .paper-vocab .book-tabs span {display:block; font-size:.85rem}
+    .paper-vocab .book-tabs span {display:block; font-size:var(--text-small)}
     .paper-vocab .book-tabs button {padding:.35rem 0; min-width:2rem}
-    .terms-scope {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.25rem; text-align:center; font-size:.84rem; margin:.65rem 0}
+    .terms-scope {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.25rem; text-align:center; font-size:var(--text-caption); margin:.65rem 0}
     .terms-scope a {padding:.5rem .1rem}
     .terms-filters select {flex:1}
-    .terms-query {padding:.4rem .65rem; gap:.25rem; margin:.6rem 0 .25rem; font-size:.8rem}
+    .terms-query {padding:.4rem .65rem; gap:.25rem; margin:.6rem 0 .25rem; font-size:var(--text-caption)}
     .terms-search {grid-template-columns:minmax(0,1fr) 7.85rem; gap:.4rem; margin-top:.6rem}
-    .terms-search input,.terms-search select {min-width:0; font-size:.82rem; padding-inline:.45rem}
+    .terms-search input,.terms-search select {min-width:0; font-size:var(--text-caption); padding-inline:.45rem}
     .terms-search .book-search input[type=search] {padding-left:1.85rem}
     .terms-search .book-search svg {left:.55rem}
     .paper-vocab .book-tools {margin:.3rem 0}
-    .paper-vocab .book-selection {font-size:.87rem}
+    .paper-vocab .book-selection {font-size:var(--text-small)}
     .paper-vocab .book-selection .button {padding-inline:.65rem}
     .paper-vocab .desk-head {gap:.35rem .65rem}
     .paper-vocab .desk-head .button {padding-inline:.55rem}

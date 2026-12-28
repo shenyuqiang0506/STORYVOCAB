@@ -43,7 +43,7 @@ function Start({path,revision,attempt,onAttempt,sheet}: Pick<Training,'sheet'|'p
         }
     }
     return <form className="exam-start" onSubmit={e=>{e.preventDefault(); void start();}}>
-        <div className="exam-modes">
+        <div className="switches exam-modes" role="group" aria-label="作答模式">
             <button type="button" aria-pressed={!timed} disabled={busy} onClick={()=>setTimed(false)}>自由练习</button>
             <button type="button" aria-pressed={timed} disabled={busy} onClick={()=>setTimed(true)}>限时训练</button>
         </div>

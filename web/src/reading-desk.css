@@ -9,10 +9,10 @@
 .journal-tabs a {padding: .55rem 0; color: var(--muted); font-weight: 550; border-bottom: 3px solid transparent}
 .journal-tabs a[aria-current] {border-color: var(--green); color: var(--green); font-weight: 700}
 .daily-reading {display: grid; gap: .65rem; color: var(--green); grid-template-columns: minmax(0,1fr)}
-.daily-reading strong {font: 600 clamp(1.25rem, 2vw, 1.65rem)/1.4 Georgia, 'Songti SC', serif; color: var(--ink)}
+.daily-reading strong {font: 600 clamp(1.25rem, 2vw, 1.65rem)/1.4 var(--font-reading); color: var(--ink)}
 .daily-reading:hover strong {color: var(--green)}
-.daily-match {display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem 1rem; font-size: .85rem}
-.daily-match span {font: 1rem/1.4 Georgia, serif; color: var(--muted)}
+.daily-match {display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem 1rem; font-size: var(--text-small)}
+.daily-match span {font: 1rem/1.4 var(--font-reading); color: var(--muted)}
 .daily-reading .edition-stats {margin: 0}
 .daily-link {margin-left: auto; color: var(--green); font-weight: 600; gap: .25rem}
 .daily-reading .edition-meta b {font-size: 1rem}
@@ -22,88 +22,86 @@
     align-items: center;
     gap: .4rem .8rem;
 }
-.edition-stats {color: var(--muted); font-size: .86rem; margin-bottom: .2rem}
-.reading-filters {gap: .75rem 1rem; font-size: .92rem}
+.edition-stats {color: var(--muted); font-size: var(--text-small); margin-bottom: .2rem}
+.reading-filters {gap: .75rem 1rem; font-size: var(--text-action)}
 .reading-filters .text-button {display: inline-flex; align-items: center}
 .journal-selects {display: grid; grid-template-columns: 1fr 1fr 1.22fr; gap: .6rem; margin-left: auto; min-width: 0}
-.journal-selects select {font-size: .92rem; min-height: 43px}
-.journal-info {justify-content: space-between; color: var(--muted); font-size: .85rem; margin-block: -.4rem}
+.journal-selects select {font-size: var(--text-action); min-height: var(--control-height)}
+.journal-info {justify-content: space-between; color: var(--muted); font-size: var(--text-small); margin-block: -.4rem}
 .journal-info details {max-width: 42rem; line-height: 1.65}
 .journal-info summary {cursor: pointer}
 .journal-info p {margin-top: .45rem}
 .journal-empty {text-align: center; color: var(--muted)}
-.edition-save {gap: .3rem; color: var(--green); border: 0; background: none; padding: .4rem .15rem; min-height: 36px; margin-left: auto}
+.edition-save {gap: .3rem; color: var(--green); border: 0; background: none; padding: .4rem .15rem; min-height: var(--compact-height); margin-left: auto}
 .edition-save[aria-pressed=true] svg {fill: currentColor}
-.match-counts {font-size: .85rem; margin-bottom: .5rem; color: var(--muted)}
+.match-counts {font-size: var(--text-small); margin-bottom: .5rem; color: var(--muted)}
 .match-counts b {color: var(--green)}
 .word-group {gap: .4rem}
-.word-group .text-button {min-height: 30px; font-size: .86rem}
-.reading-words .word-group[data-kind=forget] span {background: #f8e3d5; color: #853e23}
-.reading-words .word-group[data-kind=vague] span {background: #f8edca; color: #735214}
-.reading-words .word-group[data-kind=due] span {background: #dcefe3; color: #21583f}
+.word-group .text-button {min-height: 30px; font-size: var(--text-small)}
+.reading-words .word-group[data-kind=forget] span {background: var(--error-bg); color: var(--red)}
+.reading-words .word-group[data-kind=vague] span {background: var(--warning-bg); color: var(--warning)}
+.reading-words .word-group[data-kind=due] span {background: var(--due-bg); color: var(--due)}
 .reading-words .word-group[data-kind=wrong] span {background: #e3e8f6; color: #414e75}
-.editorial-list {display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1.1rem}
+.editorial-list {display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--section-gap)}
 .editorial-list > p, .editorial.featured {grid-column: 1 / -1}
 .editorial {display: flex; flex-direction: column; gap: .85rem}
 .editorial.featured {
     background: var(--tint);
-    border-color: #d6deca;
+    border-color: var(--line);
     padding: clamp(1.3rem, 3vw, 2.1rem);
 }
-.edition-meta {color: var(--muted); font-size: .83rem}
+.edition-meta {color: var(--muted); font-size: var(--text-caption)}
 .edition-meta b {color: var(--green)}
-.editorial h2 {font-size: 1.36rem; letter-spacing: -.02em; line-height: 1.4}
+.editorial h2 {font: 600 var(--text-section)/1.4 var(--font-reading); letter-spacing: normal}
 .editorial.featured h2 {font-size: clamp(1.5rem, 3vw, 2.05rem)}
 .reading-guide {color: var(--muted); line-height: 1.75; max-width: 45em}
 .reading-words {gap: .42rem; margin-bottom: .45rem}
-.reading-words span {font: 1.04rem Georgia,serif; padding: .25rem .53rem; border-radius: 6px; background: var(--tint)}
+.reading-words span {font: 1.04rem var(--font-reading); padding: .25rem .53rem; border-radius: var(--radius-small); background: var(--tint)}
 .featured .reading-words span {background: #fffdf8cc}
 .editorial footer {margin-top: auto; border-top: 1px solid var(--line); padding-top: .85rem; justify-content: space-between}
-.editorial small, .reading-credit {color: var(--muted); font-size: .85rem}
+.editorial small, .reading-credit {color: var(--muted); font-size: var(--text-small)}
 .reading-credit summary {cursor: pointer; color: var(--green); font-weight: 600}
 .reading-credit {line-height: 1.65; overflow-wrap: anywhere}
 .reading-credit p {margin-top: .35rem}
 @media (max-width: 760px) {
-    .editorial-list {grid-template-columns: minmax(0,1fr); gap: .9rem}
-    .journal-tabs {font-size: .84rem; justify-content: space-between; gap: .45rem}
-    .desk-intro:has(.import-reading) {gap: .55rem; flex-wrap: wrap}
-    .desk-intro:has(.import-reading) h1 {font-size: 1.6rem}
+    .editorial-list {grid-template-columns: minmax(0,1fr)}
+    .journal-tabs {font-size: var(--text-caption); justify-content: space-between; gap: .45rem}
+    .desk-intro .import-reading {padding-inline: .75rem}
     .daily-reading .edition-meta > span:not(.daily-link) {order: 3; width: 100%}
     .reading-filters .switches, .journal-selects {width: 100%}
-    .reading-filters .switches button {flex: 1; padding-inline: .15rem; font-size: .89rem}
-    .journal-selects {gap: .32rem; grid-template-columns: 1fr 1fr 1.26fr}
-    .journal-selects select {font-size: .84rem; padding-inline: .42rem 1.3rem; background-position: right .25rem center}
+    .reading-filters .switches button {flex: 1; padding-inline: .15rem; font-size: var(--text-small)}
+    .journal-selects {gap: .32rem; grid-template-columns: 1fr 1fr 1.32fr}
+    .reading-filters .journal-selects select {font-size: var(--text-caption); padding-inline: .375rem 1.25rem; background-position: right .25rem center}
     .editorial footer .button {width: 100%}
-    .editorial .edition-meta {font-size: .8rem}
     .journal-info {margin-block: 0}
-    .editorial.featured {padding: 1.1rem}
+    .editorial.featured {padding: var(--panel-pad)}
     .editorial footer .button {padding-inline: .65rem}
     .edition-meta {gap: .32rem .6rem}
 }
 
 .sentence-analysis {color: var(--ink); font-size: .95rem; line-height: 1.75; overflow-wrap: anywhere}
 .sentence-analysis summary {cursor: pointer; color: var(--green); font-weight: 600; width: fit-content; padding: .3rem 0}
-.sentence-analysis[open] {background: #f5f8f3; border-radius: 10px; padding: .5rem 1rem 1rem}
+.sentence-analysis[open] {background: var(--canvas); border-radius: var(--radius-control); padding: .5rem 1rem 1rem}
 .sentence-analysis dl {display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .7rem 1.25rem; margin: .65rem 0 0}
 .sentence-analysis dt {font-weight: 600; color: var(--green)}
 .sentence-analysis dd {margin: 0; white-space: pre-line}
-.sentence-analysis dd[lang=en] {font: 1.15rem/1.55 Georgia, serif}
+.sentence-analysis dd[lang=en] {font: 1.15rem/1.55 var(--font-reading)}
 @media (max-width: 600px) {
     .sentence-analysis dl {grid-template-columns: minmax(0, 1fr); gap: .1rem}
     .sentence-analysis dd + dt {margin-top: .65rem}
 }
 
 .reading-issue {display: flex; align-items: center; flex-wrap: wrap; gap: .85rem; padding: 1rem 1.2rem;
-    background: #e8f0e6; border-radius: 12px; color: var(--green)}
+    background: var(--tint); border-radius: var(--radius-control); color: var(--green)}
 .reading-issue div {display: grid; gap: .35rem; flex: 1 1 13rem; min-width: 0; overflow-wrap: anywhere}
-.reading-issue span {font-size: .87rem; font-weight: 650}
+.reading-issue span {font-size: var(--text-small); font-weight: 650}
 .reading-issue strong {font-size: 1.17rem; color: var(--ink); line-height: 1.45}
 .reading-issue .button {gap: .5rem; display: inline-flex; align-items: center}
 
 .archive-list, .archive-item {display:grid; grid-template-columns:minmax(0,1fr); gap:1rem; overflow-wrap:anywhere}
 .archive-filter {display:grid; grid-template-columns:minmax(12rem,1fr) repeat(3,auto) auto; align-items:end; gap:.8rem}
-.archive-filter label {min-width:0; font-size:.88rem}
-.archive-filter :is(input,select) {display:block; min-width:0; width:100%; min-height:44px; margin-top:.35rem}
+.archive-filter label {min-width:0; font-size:var(--text-small)}
+.archive-filter :is(input,select) {display:block; min-width:0; width:100%; min-height:var(--control-height); margin-top:.35rem}
 .archive-item {gap:.65rem}
 .archive-item h2 a {text-decoration:none}
 .archive-item details {padding-top:.7rem; border-top:1px solid var(--line)}

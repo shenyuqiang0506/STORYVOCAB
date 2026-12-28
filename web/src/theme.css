@@ -1,0 +1,147 @@
+/* Shared by the study desk, reader, paper editors and admin routes.
+   Keep panel defaults low-specificity so full-screen readers and editors
+   can change the layout without resetting content typography. */
+:root {
+    --canvas: #f8f5ec;
+    --paper: #fffdf7;
+    --inset: #f3f1e8;
+    --ink: #23352e;
+    --muted: #53665d;
+    --line: #deddd0;
+    --field-line: #b9c4b6;
+    --green: #23523f;
+    --green-hover: #193c2d;
+    --tint: #eaf0e5;
+    --accent-line: #92ad94;
+    --red: #932d2d;
+    --error-bg: #fbeae6;
+    --error-line: #d7a498;
+    --due: #63429a;
+    --due-bg: #f1ebfc;
+    --warning: #814908;
+    --warning-bg: #fbefd7;
+    --highlight: #ffe59b;
+    --focus: #9a571e;
+
+    --font-ui: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+    --font-reading: Georgia, 'Songti SC', serif;
+    --font-mono: ui-monospace, Menlo, monospace;
+    --text-display: clamp(2rem, 4vw, 3rem);
+    --text-page: clamp(1.75rem, 3.5vw, 2.25rem);
+    --text-section: clamp(1.125rem, 2.2vw, 1.25rem);
+    --text-subhead: 1.0625rem;
+    --text-action: .9375rem;
+    --text-small: .875rem;
+    --text-caption: .8125rem;
+
+    --radius-panel: 14px;
+    --radius-control: 8px;
+    --radius-small: 6px;
+    --page-top: 2rem;
+    --section-gap: 1.25rem;
+    --panel-pad: clamp(1rem, 2.4vw, 1.5rem);
+    --stack-gap: 1rem;
+    --control-gap: .75rem;
+    --inline-gap: .5rem;
+    --control-height: 2.75rem;
+    --compact-height: 2.25rem;
+
+    font-family: var(--font-ui);
+    color: var(--ink);
+    background: var(--canvas);
+    font-synthesis: none;
+    line-height: 1.55;
+}
+
+@media (max-width: 45rem) {
+    :root {
+        --page-top: 1.25rem;
+        --section-gap: 1rem;
+        --panel-pad: 1rem;
+    }
+}
+
+h1, h2, p {
+    margin: 0;
+}
+
+h1, h2 {
+    font-weight: 650;
+    letter-spacing: -.02em;
+    overflow-wrap: anywhere;
+}
+
+h1 {
+    font-size: var(--text-page);
+    line-height: 1.25;
+}
+
+h2 {
+    font-size: var(--text-section);
+    line-height: 1.35;
+}
+
+:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 3px;
+}
+
+:where(.surface, .desk-panel, .admin-panel, dialog) {
+    min-width: 0;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-panel);
+    overflow-wrap: anywhere;
+}
+
+:where(.surface, .desk-panel, dialog) {
+    padding: var(--panel-pad);
+}
+
+dialog {
+    color: var(--ink);
+}
+
+dialog::backdrop {
+    background: rgb(17 46 37 / 52%);
+}
+
+.switches {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    width: fit-content;
+    max-width: 100%;
+    padding: .25rem;
+    gap: .25rem;
+    border-radius: calc(var(--radius-small) + .25rem);
+    background: var(--tint);
+}
+
+.switches button {
+    min-height: var(--compact-height);
+    border: 0;
+    border-radius: var(--radius-small);
+    padding: .35rem clamp(.45rem, 1.6vw, .75rem);
+    background: transparent;
+    color: var(--green);
+    font-size: var(--text-action);
+    font-weight: 500;
+}
+
+.switches button[aria-pressed=false]:enabled:hover {
+    background: var(--paper);
+}
+
+.switches button[aria-pressed=true] {
+    background: var(--green);
+    color: white;
+    font-weight: 650;
+}
+
+@media (forced-colors: active) {
+    button[aria-pressed=true]:not(:focus-visible), a[aria-current]:not(:focus-visible) {
+        outline: 2px solid Highlight;
+        outline-offset: -3px;
+    }
+}

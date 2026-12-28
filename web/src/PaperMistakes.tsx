@@ -111,7 +111,7 @@ export function PaperMistakes({params,version}: {params:URLSearchParams;version:
             </div>
             <p className="muted small">只收录答错的客观题。再次答对后标记为已订正，未答不改变状态。复练保留原卷成绩。</p>
             <div className="mistake-filters">
-                <div className="exam-modes">
+                <div className="switches exam-modes" role="group" aria-label="错题状态">
                     {([['all','全部',all.length],['pending','待复练',pending],['solved','已订正',all.length-pending]] as const)
                         .map(([key,label,count])=><button key={key} aria-pressed={state===key} onClick={()=>change('state',key)}>
                             {label} {count}</button>)}

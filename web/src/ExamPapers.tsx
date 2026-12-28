@@ -107,7 +107,7 @@ function Training({version, params, goal}: {version:number; params:URLSearchPara
     return <section className="desk-panel exam-training" aria-labelledby="training-title">
         <div className="desk-head">
             <h2 id="training-title">专项训练</h2>
-            <div role="group" aria-label="选择专项考试" className="training-menu">
+            <div role="group" aria-label="选择专项考试" className="switches training-menu">
                 {tracks.map(({key,label})=>{
                     const pending = resource(key).value?.items.some(item=>item.exam===key &&
                         (item.progress==='active' || item.progress==='drilling'));

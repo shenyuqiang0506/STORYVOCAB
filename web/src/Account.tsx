@@ -203,7 +203,7 @@ export function Login({session, next, onRefresh}: { session: Session; next: stri
                 <a className="text-button" href={next}>放弃重置，返回当前账号</a>
             </> : <>
                 <h2>进入词境</h2>
-                <div className="switches" aria-label="登录方式">
+                <div className="switches" role="group" aria-label="登录方式">
                     <button type="button" aria-pressed={!registering} onClick={() => setRegistering(false)}>邮箱登录
                     </button>
                     <button type="button" aria-pressed={registering} onClick={() => setRegistering(true)}>
@@ -318,7 +318,7 @@ export function Account({session, onRefresh}: { session: Session; onRefresh?: ()
     }
 
     return <>
-        <header className="page-header"><h1>账号设置</h1></header>
+        <header className="page-header"><h1><Icon name="user" size={30}/>账号设置</h1></header>
         <section className="surface login-card centered">
             {session.email ? <>
                 <h2>邮箱账号</h2>

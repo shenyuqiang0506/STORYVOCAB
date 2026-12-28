@@ -573,7 +573,7 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
 
     return <>
         <header className="page-header study-intro">
-            <h1>{review ? '错词复练' : '今日选词'}</h1>
+            <h1><Icon name={review ? 'bolt' : 'layers'} size={30}/>{review ? '错词复练' : '今日选词'}</h1>
             {!review && !flashOpen && !job.busy && <UpdateNotice/>}
         </header>
         {job.busy && <div className="notice job-banner">
