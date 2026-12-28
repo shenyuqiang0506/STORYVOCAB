@@ -1,5 +1,5 @@
 import {Suspense, useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
-import {goalList, lists, randomWords, recommendWords, type ListId} from '../../shared/study-plan.mjs';
+import {goalList, lists, planWordAddition, randomWords, recommendWords, selectable, type ListId} from '../../shared/study-plan.mjs';
 import {ListPicker, ListStatus, useExamWords} from './ExamWords';
 import {currentGoal} from './StudyGoal';
 import {FeedbackReport, useWordPreview} from './FeedbackReport';
@@ -12,7 +12,6 @@ import {useResource} from './useResource';
 import {UpdateNotice} from './Updates';
 import {
     inferVocabularyForms,
-    isTargetWord,
     maxTargetWords,
     missingWords,
     normalizeWord,
@@ -48,7 +47,6 @@ const filters = [
 
 const splitParagraphs = (value: string) => value.trim() ? value.trim().split(/\r?\n\s*\r?\n/) : [];
 const reviewOrder = new Map([['FORGET', 0], ['VAGUE', 1]]);
-const selectable = (word: string) => word.length <= 60 && isTargetWord(word);
 
 type DifficultWord = {spelling: string; study_date: string; first_response: 'FORGET' | 'VAGUE'};
 
@@ -65,7 +63,7 @@ function RecentDifficult({selected, busy, toggle, add}: {
             {!!batch.length && <button type="button" className="text-button" disabled={busy}
                 onClick={() => add(batch.map(item => item.spelling))}>选入前 {batch.length} 词</button>}
         </div>
-        <p className="muted small">按首次反馈，已排除近 7 天练过的词。</p>
+        <p className="muted small">按首次反馈，已排除近 7 天选入短文的词。</p>
         <div className="memo-choices" id={id}>{visible.map(({spelling, study_date, first_response}) =>
             <button type="button" key={spelling} aria-pressed={selected.has(normalizeWord(spelling))} onClick={() => toggle(spelling)}
                 disabled={busy || (!selected.has(normalizeWord(spelling)) && selected.size >= maxTargetWords)}>
@@ -316,8 +314,10 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
 
     const [filter, setFilter] = useState('focus');
     const [search, setSearch] = useState('');
-    const [words, setWords] = useState<Vocabulary[]>(() =>
-        initialDraft.words ?? review?.words.map(word => ({word})) ?? []);
+    const [words, setWords] = useState<Vocabulary[]>(() => {
+        const saved = initialDraft.words ?? review?.words.map(word => ({word})) ?? [];
+        return [...new Map(saved.map(item => [normalizeWord(item.word), item])).values()];
+    });
     const [skipRecent, setSkipRecent] = useState(false);
     const [selectionNote, setSelectionNote] = useState('');
     const prepare = useRef<HTMLElement>(null);
@@ -406,7 +406,7 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
     const query = useMemo(() => normalizeWord(search), [search]);
     const visible = useMemo(() => items.filter(item => {
         const matchesFeedback = filter === 'all' || item.first_response === filter ||
-            (filter === 'focus' && (item.first_response === 'FORGET' || item.first_response === 'VAGUE'));
+            (filter === 'focus' && reviewOrder.has(item.first_response ?? ''));
         const key = normalizeWord(item.spelling);
         return matchesFeedback && key.includes(query) && (!listId || !index || index.byWord.get(key)?.includes(listId));
     }), [items, filter, query, index, listId]);
@@ -449,18 +449,12 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
 
     function addWords(values: string[]) {
         setSelectionNote('');
-        const invalid = values.find(word => !selectable(word));
-        if (invalid) {
-            setWordError(`「${invalid}」须为单个英文词。`);
+        const plan = planWordAddition(selected, values);
+        if (!('words' in plan)) {
+            setWordError('invalid' in plan ? `「${plan.invalid}」须为单个英文词。` : `最多选择 ${maxTargetWords} 个目标词。`);
             return false;
         }
-        const next = new Map(words.map(item => [normalizeWord(item.word), item]));
-        for (const word of values) if (!next.has(normalizeWord(word))) next.set(normalizeWord(word), {word});
-        if (next.size > maxTargetWords) {
-            setWordError(`最多选择 ${maxTargetWords} 个目标词。`);
-            return false;
-        }
-        setWords([...next.values()]);
+        setWords([...words, ...plan.words.map(word => ({word}))]);
         setWordError('');
         setError('');
         return true;
@@ -589,9 +583,17 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                         invalidateReviewsAndContexts();
                         setReviews(updated);
                     }}
+                    pickIssue={picked => {
+                        if (busy) return '短文处理中，请稍后再选入。';
+                        const plan = planWordAddition(selected, picked);
+                        if ('invalid' in plan) return `「${plan.invalid}」无法作为单个目标词选入。`;
+                        if ('required' in plan) {
+                            return `还可选 ${plan.available} 词，本次需新增 ${plan.required} 词。请先移除 ${plan.required - plan.available} 词。`;
+                        }
+                        return plan.words.length ? '' : '本轮错词已全部选入。';
+                    }}
                     onPickWords={picked => {
-                        addWords(picked);
-                        setFlashOpen(false);
+                        if (addWords(picked)) setFlashOpen(false);
                     }}
                     onLookup={(word, meaning) => setLookup({word, meaning})}
                     onClose={() => setFlashOpen(false)}/>
@@ -691,15 +693,15 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                         </div>
                         <div className="quick-actions">
                             <button className="button subtle" type="button"
-                                    disabled={busy || !candidates.some(item => item.first_response === 'FORGET')}
+                                    disabled={busy || words.length >= maxTargetWords || !candidates.some(item => item.first_response === 'FORGET')}
                                     onClick={() => selectBatch(candidates.filter(item => item.first_response === 'FORGET'))}>
                                 全选忘记词
                             </button>
                             {[15, maxTargetWords].map(limit => <button key={limit} className="button subtle"
                                                                        type="button"
-                                                                       disabled={busy || !candidates.length}
+                                                                       disabled={busy || words.length >= maxTargetWords || !candidates.length}
                                                                        onClick={() => selectBatch(candidates, limit)}>
-                                选前 {limit} 个
+                                选前 {limit} 个<span>待复习词</span>
                             </button>)}
                         </div>
                         {recent.size > 0 && <label className="check-row small muted">
@@ -707,7 +709,7 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                                 setSkipRecent(event.target.checked);
                                 setSelectionNote('');
                             }}/>
-                            批量跳过近 7 天已练词
+                            批量跳过近 7 天已选用的词
                         </label>}
                         {selectionNote && !list ? <p className="small muted" role="status">{selectionNote}</p>
                             : words.length >= maxTargetWords &&
@@ -739,7 +741,7 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                                                     <i className="mastery-dot" data-level={wordMastery.level} aria-hidden="true"/>
                                                     {masteryLabels[wordMastery.level]}
                                                 </span>}
-                                                {recent.has(normKey) && <span title="近 7 天内已用于生成或导入短文">近期已练</span>}
+                                                {recent.has(normKey) && <span title="近 7 天内已用于生成或导入短文">近期已选用</span>}
                                             </small>}
                                     </span>
                                         : <span className="study-word study-word-disabled">
@@ -773,7 +775,8 @@ function StudyForm({session, review}: { session: Session; review: Review | null 
                 <div className="section-head">
                     <h2 id="create-heading">准备练习</h2>
                     <div className="button-row">
-                        <a className="study-jump small" href="#pick-words"><Icon name="previous" size={16}/>选词</a>
+                        {flashOpen ? <a className="small" href="#study-flash">返回闪练</a> :
+                            <a className="study-jump small" href="#pick-words"><Icon name="previous" size={16}/>选词</a>}
                         {!connected && clearSelection}
                         <span className="count">{words.length} / {maxTargetWords}</span>
                     </div>

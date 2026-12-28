@@ -42,9 +42,9 @@ function DifficultWords({words}: {words: Statistics['difficult']}) {
         <h3>近期难词</h3>
         <ul id={id}>
             {visible.map(({spelling, days, forget, vague}) =>
-                <li className="report-word" key={spelling} title={`共记录 ${days} 天`}>
+                <li className="report-word" key={spelling}>
                     <strong lang="en">{spelling}</strong>
-                    <span>{[forget && `忘记 ${forget} 天`, vague && `模糊 ${vague} 天`].filter(Boolean).join(' · ')}</span>
+                    <span>{[forget && `忘记 ${forget} 天`, vague && `模糊 ${vague} 天`].filter(Boolean).join(' · ')} / 共 {days} 天</span>
                 </li>)}
         </ul>
         {toggle}

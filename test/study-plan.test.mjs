@@ -2,10 +2,33 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {isTargetWord} from '../shared/cloze.mjs';
-import {buildWordIndex, goalList, listProgress, randomWords, recommendWords, validGoal} from '../shared/study-plan.mjs';
+import {buildWordIndex, goalList, listProgress, planWordAddition, randomWords, recommendWords, validGoal} from '../shared/study-plan.mjs';
 
 const data = JSON.parse(readFileSync(new URL('../shared/exam-words.json', import.meta.url)));
 const index = buildWordIndex(data.groups);
+
+test('flash mistakes must fit together, counting only unique new target words', () => {
+    const selected = new Set(index.pools.get('cet4').slice(0, 29));
+    const [existing, first, second] = index.pools.get('cet4').slice(28, 31);
+    const picked = [existing.toUpperCase(), first, first.toUpperCase(), second];
+    assert.deepEqual(planWordAddition(selected, picked), {available: 1, required: 2});
+    assert.equal(selected.size, 29);
+    assert.ok(!selected.has(first));
+    selected.delete([...selected][0]);
+    assert.deepEqual(planWordAddition(selected, picked), {words: [first, second]});
+    selected.add(first).add(second);
+    assert.deepEqual(planWordAddition(selected, picked), {words: []});
+    assert.deepEqual(planWordAddition(selected, ['anotherword']), {available: 0, required: 1});
+});
+
+test('target word selection preserves spelling and rejects invalid groups without partial additions', () => {
+    const selected = new Set(["don't"]);
+    assert.deepEqual(planWordAddition(selected, ['Don’t', 'Recall', 'recall']), {words: ['Recall']});
+    assert.deepEqual(planWordAddition(selected, ['Recall', 'two words']), {invalid: 'two words'});
+    assert.deepEqual(planWordAddition(selected, ['a'.repeat(61)]), {invalid: 'a'.repeat(61)});
+    assert.deepEqual(planWordAddition(selected, index.pools.get('cet4').slice(0, 31)), {available: 29, required: 31});
+    assert.deepEqual([...selected], ["don't"]);
+});
 
 test('exam vocabulary has a pinned source, unique eligible headwords and independent tags', () => {
     assert.match(data.source, /skywind3000\/ECDICT\/tree\/[0-9a-f]{40}$/);

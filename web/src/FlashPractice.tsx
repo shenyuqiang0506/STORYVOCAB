@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState, type FormEvent, type KeyboardEvent} from 'react';
+import {useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent} from 'react';
 import {Icon} from './Icons';
 import {normalizeWord, segmentText} from '../../shared/cloze.mjs';
 import {renderEnglish} from './english';
@@ -16,11 +16,12 @@ import {
 
 type FlashMode = 'choice' | 'spell';
 
-export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose, words, sources}: {
+export function FlashPractice({onReviewsUpdated, onPickWords, pickIssue, onLookup, onClose, words, sources}: {
     words?:string[];
     sources?:{id:string;revision:number}[];
     onReviewsUpdated: (reviews: Reviews) => void;
     onPickWords?: (words: string[]) => void;
+    pickIssue?: (words: string[]) => string;
     onLookup: (word: string, meaning?: string) => void;
     onClose: () => void;
 }) {
@@ -128,6 +129,8 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose,
     const wrongWords = result
         ? result.items.filter(item => !item.correct).map(item => item.word)
         : [];
+    const issueId = useId();
+    const issue = wrongWords.length ? pickIssue?.(wrongWords) : '';
 
     function renderCardSentence(card: FlashCard, index: number) {
         const answer = answers[index] ?? '';
@@ -178,7 +181,7 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose,
 
     const currentCard = items[activeIndex];
 
-    return <section ref={containerRef} className="surface flash-panel" aria-label={title}>
+    return <section ref={containerRef} className="surface flash-panel" aria-label={title} id={pickIssue ? 'study-flash' : undefined}>
         <div className="section-head">
             <h2>{title}</h2>
             {!result && items.length > 0 && <div className="switches" role="group" aria-label="闪练模式">
@@ -292,10 +295,15 @@ export function FlashPractice({onReviewsUpdated, onPickWords, onLookup, onClose,
                         再来一轮
                     </button>
                     {wrongWords.length > 0 && onPickWords &&
-                        <button type="button" className="button subtle" onClick={() => onPickWords(wrongWords)}>
+                        <button type="button" className="button subtle" disabled={!!issue}
+                                aria-describedby={issue ? issueId : undefined} onClick={() => onPickWords(wrongWords)}>
                             {words ? '只练错词（' + wrongWords.length + '）' : '选入本轮 ' + wrongWords.length + ' 个错词'}
                         </button>}
                 </div>
+                {issue && <div className="flash-pick-issue" role="status">
+                    <span id={issueId}>{issue}</span>
+                    <a href="#prepare">查看已选词</a>
+                </div>}
             </div>
             <ul className="context-list">
                 {items.map((card, idx) => {

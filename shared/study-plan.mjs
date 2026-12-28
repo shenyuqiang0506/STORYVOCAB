@@ -1,4 +1,4 @@
-import {maxTargetWords, normalizeWord} from './cloze.mjs';
+import {isTargetWord, maxTargetWords, normalizeWord} from './cloze.mjs';
 
 export const exams = ['英语四级', '英语六级', '考研英语一', '考研英语二', '日常英语'];
 export const topics = ['社会', '教育', '经济', '科技', '自然', '文化', '健康', '校园'];
@@ -10,6 +10,21 @@ export const lists = [
 
 export function goalList(exam) {
     return lists.find(list => exam?.includes(list.label));
+}
+
+export const selectable = word => word.length <= 60 && isTargetWord(word);
+
+// Keep the draft intact when a whole group of flash mistakes cannot fit.
+export function planWordAddition(selected, values) {
+    const additions = new Map();
+    const available = maxTargetWords - selected.size;
+    for (const word of values) {
+        if (!selectable(word)) return {invalid: word};
+        const key = normalizeWord(word);
+        if (!selected.has(key) && !additions.has(key)) additions.set(key, word);
+    }
+    if (additions.size > available) return {available, required: additions.size};
+    return {words: [...additions.values()]};
 }
 
 export function validTopics(items) {

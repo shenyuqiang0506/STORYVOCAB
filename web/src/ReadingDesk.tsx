@@ -49,10 +49,13 @@ function MatchedWords({item, compact = false}: {item: Pick; compact?: boolean}) 
         {item.preview.slice(0, 6).map(word => <span key={word} lang="en">{word}</span>)}
     </div>;
     const total = item.hits.forget.length + item.hits.vague.length;
-    if (compact) return <div className="daily-match">
-        <b>{total ? `覆盖今日难词 ${total} / ${item.weak_total}` : `匹配 ${item.matches.length} 个复习词`}</b>
-        <span lang="en">{item.matches.slice(0, 3).join(' · ')}{item.matches.length > 3 && ' …'}</span>
-    </div>;
+    if (compact) {
+        const words = total ? [...item.hits.forget, ...item.hits.vague] : item.matches;
+        return <div className="daily-match">
+            <b>{total ? `覆盖今日难词 ${total} / ${item.weak_total}` : `匹配 ${words.length} 个复习词`}</b>
+            <span lang="en">{words.slice(0, 3).join(' · ')}{words.length > 3 && ' …'}</span>
+        </div>;
+    }
     const keys = (Object.keys(groups) as Array<keyof typeof groups>).filter(k => item.hits[k].length);
     return <div className="reading-match">
         <div className="match-counts">

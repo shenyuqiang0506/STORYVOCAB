@@ -7,6 +7,9 @@ export const exams: string[];
 export const topics: string[];
 export const lists: ExamList[];
 export function goalList(exam?: string): ExamList | undefined;
+export function selectable(word: string): boolean;
+export function planWordAddition(selected: Set<string>, values: string[]):
+    {invalid: string} | {available: number; required: number} | {words: string[]};
 export function validTopics(items: unknown): boolean;
 export function validGoal(value: unknown): value is Goal;
 export function buildWordIndex(groups: Record<string, string>): WordIndex;

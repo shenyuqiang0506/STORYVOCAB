@@ -1093,14 +1093,22 @@ summary {
 
 .quick-actions {
     display: grid;
-    grid-template-columns: 1.15fr 1fr 1fr;
+    grid-template-columns: .85fr 1fr 1fr;
     gap: .45rem;
+    container-type: inline-size;
 }
 
 .quick-actions .button {
+    display: block;
     width: 100%;
     padding: .45rem .25rem;
     font-size: var(--text-small);
+}
+
+@container (max-width: 29rem) {
+    .quick-actions .button span {
+        display: block;
+    }
 }
 
 .study-spelling, .study-tags {
@@ -1364,6 +1372,13 @@ summary {
 
 .score-actions .button {
     padding-inline: .75rem;
+}
+
+.flash-pick-issue {
+    flex-basis: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25rem .75rem;
 }
 
 .reading form {
