@@ -6,6 +6,7 @@ import 'core/network/api_client.dart';
 import 'core/storage/credential_store.dart';
 import 'core/storage/study_draft_store.dart';
 import 'features/auth/auth_controller.dart';
+import 'features/learning/learning_api.dart';
 import 'features/auth/data/auth_api.dart';
 import 'features/generation/generation_api.dart';
 import 'features/story/story_api.dart';
@@ -26,6 +27,7 @@ Future<void> main() async {
   runApp(
     StoryVocabApp(
       controller: controller,
+      learning: LearningApi(client),
       studyApi: HttpStudyApi(client),
       storyApi: HttpStoryApi(client),
       generationApi: HttpGenerationApi(client),

@@ -3,6 +3,7 @@ import 'package:storyvocab_flutter/core/models/practice_draft.dart';
 import 'package:storyvocab_flutter/features/story/story.dart';
 import 'package:storyvocab_flutter/features/practice/practice.dart';
 import 'package:storyvocab_flutter/app/app.dart';
+import 'package:storyvocab_flutter/features/learning/learning_api.dart';
 import 'package:storyvocab_flutter/core/models/session.dart';
 import 'package:storyvocab_flutter/core/models/vocabulary.dart';
 import 'package:storyvocab_flutter/core/network/api_client.dart';
@@ -257,15 +258,35 @@ class FakeStoryApi implements StoryApi {
   }
 }
 
+class FixtureClient extends ApiClient {
+  FixtureClient(this.respond) : super(credentials: MemoryCredentialStore());
+  final Future<Map<String, dynamic>> Function(String path, Object? body)
+  respond;
+  @override
+  Future<Map<String, dynamic>> get(String path) => respond(path, null);
+  @override
+  Future<Map<String, dynamic>> post(String path, {Object? body}) =>
+      respond(path, body);
+}
+
 StoryVocabApp buildApp({
+  LearningApi? learning,
   required AuthController controller,
   FakeStudyApi? studyApi,
-  FakeStoryApi? storyApi,
+  StoryApi? storyApi,
   GenerationApi? generationApi,
   MemoryStudyDraftStore? drafts,
 }) {
   return StoryVocabApp(
     controller: controller,
+    learning:
+        learning ??
+        LearningApi(
+          FixtureClient((path, _) async {
+            if (path.endsWith('/reading-progress')) return {'ok': true};
+            throw StateError('未配置模拟请求 $path');
+          }),
+        ),
     studyApi: studyApi ?? FakeStudyApi(),
     storyApi: storyApi ?? FakeStoryApi(),
     generationApi: generationApi ?? FakeGenerationApi(),

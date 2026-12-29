@@ -5,6 +5,7 @@ import '../../app/theme.dart';
 import '../../core/models/session.dart';
 import '../../core/storage/study_draft_store.dart';
 import '../auth/auth_controller.dart';
+import '../learning/report_page.dart';
 
 class AccountPage extends StatefulWidget {
   const AccountPage({
@@ -94,6 +95,16 @@ class _AccountPageState extends State<AccountPage> {
                     color: AppColors.paper,
                   ),
                 ),
+              ),
+              const SizedBox(height: 8),
+              ListTile(
+                onTap: () => Navigator.push<void>(
+                  context,
+                  MaterialPageRoute(builder: (_) => const ReportPage()),
+                ),
+                leading: const Icon(Icons.bar_chart_outlined),
+                title: const Text('学习报告'),
+                trailing: const Icon(Icons.chevron_right),
               ),
               if (announcement != null && announcement.isNotEmpty) ...[
                 const SizedBox(height: 32),

@@ -1,0 +1,55 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/network/api_exception.dart';
+import 'learning_api.dart';
+
+class LearningScope extends InheritedWidget {
+  const LearningScope({
+    super.key,
+    required this.api,
+    required this.canWrite,
+    this.canTranslate = false,
+    required super.child,
+  });
+  final LearningApi api;
+  final bool canWrite;
+  final bool canTranslate;
+  static LearningScope of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<LearningScope>()!;
+  static LearningScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<LearningScope>();
+  @override
+  bool updateShouldNotify(LearningScope oldWidget) =>
+      oldWidget.canWrite != canWrite ||
+      oldWidget.canTranslate != canTranslate ||
+      oldWidget.api != api;
+}
+
+String learningError(Object error) =>
+    error is ApiException ? error.message : '暂时无法加载，请重试。';
+
+void notifyLearner(BuildContext context, String message) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message)));
+}
+
+class LoadProblem extends StatelessWidget {
+  const LoadProblem(this.error, this.retry, {super.key});
+  final Object error;
+  final VoidCallback retry;
+  @override
+  Widget build(BuildContext context) => Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(learningError(error)),
+          const SizedBox(height: 12),
+          TextButton(onPressed: retry, child: const Text('重试')),
+        ],
+      ),
+    ),
+  );
+}

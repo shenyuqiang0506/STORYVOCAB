@@ -1,4 +1,5 @@
 import '../../core/network/api_exception.dart';
+import '../learning/learning_models.dart';
 import '../../core/utils/word_utils.dart';
 
 class StoryWord {
@@ -43,7 +44,8 @@ class Cloze {
   }
 
   final _groups = <String, int?>{};
-  static final _token = RegExp(
+  int? groupFor(String word) => _groups[normalizeWord(word)];
+  static final tokens = RegExp(
     r"[\p{L}\p{M}\p{N}]+(?:[-'’][\p{L}\p{M}\p{N}]+)*",
     unicode: true,
   );
@@ -51,7 +53,7 @@ class Cloze {
   List<Segment> segment(String text) {
     final result = <Segment>[];
     var cursor = 0;
-    for (final match in _token.allMatches(text)) {
+    for (final match in tokens.allMatches(text)) {
       final word = match[0]!;
       final id = _groups[normalizeWord(word)];
       if (id == null) continue;
@@ -110,12 +112,14 @@ class StorySummary {
 class Story {
   Story._(
     this.summary,
+    this.reading,
     this.paragraphs,
     this.vocabulary,
     this.extraZh,
     this.tags,
   );
   final StorySummary summary;
+  final ReadingDetail reading;
   final List<Paragraph> paragraphs;
   final List<StoryWord> vocabulary;
   final List<String> extraZh;
@@ -127,7 +131,9 @@ class Story {
         if (segment.group case final int group) group,
   }.toList();
   bool get hasTranslation =>
-      extraZh.isNotEmpty || paragraphs.any((p) => p.translation.isNotEmpty);
+      extraZh.isNotEmpty ||
+      reading.lines.any((p) => p.any((line) => line.zh.isNotEmpty)) ||
+      paragraphs.any((p) => p.translation.isNotEmpty);
 
   factory Story.fromJson(Map json) {
     final story = json['story'];
@@ -141,12 +147,21 @@ class Story {
         StoryWord.fromJson(entry as Map),
     ];
     final cloze = Cloze(vocabulary);
+    final reading = ReadingDetail(json, story);
     return Story._(
-      StorySummary.fromJson({...json, 'title': story['title']}),
+      StorySummary.fromJson({
+        ...json,
+        'title': story['title'],
+        if (story['attribution'] is Map) 'reading_id': json['id'],
+      }),
+      reading,
       [
-        for (final p in story['paragraphs'] as List)
+        for (final (index, p) in (story['paragraphs'] as List).indexed)
           (
-            segments: cloze.segment(p['en'] as String),
+            segments: cloze.segment(
+              p['en'] as String? ??
+                  reading.lines[index].map((l) => l.en).join(' '),
+            ),
             translation: p['zh'] as String? ?? '',
           ),
       ],

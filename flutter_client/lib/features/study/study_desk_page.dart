@@ -7,6 +7,8 @@ import '../../core/network/base_url.dart';
 import '../../core/storage/study_draft_store.dart';
 import '../../core/utils/word_utils.dart';
 import '../account/account_page.dart';
+import '../learning/reading_page.dart';
+import '../learning/vocabulary_page.dart';
 import '../auth/auth_controller.dart';
 import '../story/history_page.dart';
 import '../generation/generation_api.dart';
@@ -44,7 +46,7 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
   late final GenerationController _generation;
   late final AppLifecycleListener _lifecycle;
   final _manual = TextEditingController();
-  bool _account = false;
+  int _tab = 0;
   bool _historyOpen = false;
 
   @override
@@ -162,28 +164,35 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
   Widget build(BuildContext context) {
     final signingOut = widget.auth.signingOut;
     return PopScope(
-      canPop: !_account && !signingOut,
+      canPop: _tab == 0 && !signingOut,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _account && !signingOut) {
-          setState(() => _account = false);
+        if (!didPop && _tab != 0 && !signingOut) {
+          setState(() => _tab = 0);
         }
       },
       child: Scaffold(
         body: AbsorbPointer(
           absorbing: signingOut,
-          child: _account
-              ? AccountPage(
-                  auth: widget.auth,
-                  drafts: widget.drafts,
-                  scope: _desk.scope,
-                  onHistory: _openHistory,
-                )
-              : _home(),
+          child: switch (_tab) {
+            1 => ReadingPage(
+              stories: widget.storyApi,
+              drafts: widget.drafts,
+              scope: _desk.scope,
+            ),
+            2 => const VocabularyPage(),
+            3 => AccountPage(
+              auth: widget.auth,
+              drafts: widget.drafts,
+              scope: _desk.scope,
+              onHistory: _openHistory,
+            ),
+            _ => _home(),
+          },
         ),
         bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
             ? null
             : NavigationBar(
-                selectedIndex: _account ? 1 : 0,
+                selectedIndex: _tab,
                 height: 64,
                 backgroundColor: AppColors.paper,
                 surfaceTintColor: Colors.transparent,
@@ -196,15 +205,25 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
                     ? Duration.zero
                     : const Duration(milliseconds: 180),
                 onDestinationSelected: (index) {
-                  if (signingOut || _account == (index == 1)) return;
+                  if (signingOut || _tab == index) return;
                   FocusScope.of(context).unfocus();
-                  setState(() => _account = index == 1);
+                  setState(() => _tab = index);
                 },
                 destinations: const [
                   NavigationDestination(
                     icon: Icon(Icons.home_outlined),
                     selectedIcon: Icon(Icons.home),
                     label: '首页',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.menu_book_outlined),
+                    selectedIcon: Icon(Icons.menu_book),
+                    label: '阅读',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.bookmarks_outlined),
+                    selectedIcon: Icon(Icons.bookmarks),
+                    label: '词库',
                   ),
                   NavigationDestination(
                     icon: Icon(Icons.person_outline),

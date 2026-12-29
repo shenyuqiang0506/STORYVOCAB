@@ -1,11 +1,15 @@
-import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme.dart';
 import '../../core/storage/study_draft_store.dart';
-import 'story_api.dart';
+import '../../core/utils/word_utils.dart';
+import '../learning/learning_scope.dart';
+import '../learning/memo_page.dart';
+import '../learning/reading_paragraph.dart';
+import '../learning/word_sheet.dart';
 import '../practice/practice_page.dart';
 import 'story.dart';
+import 'story_api.dart';
 
 class StoryPage extends StatefulWidget {
   const StoryPage({
@@ -26,27 +30,149 @@ class StoryPage extends StatefulWidget {
 
 class _StoryPageState extends State<StoryPage> {
   bool _translated = false;
-  final _taps = <int, TapGestureRecognizer>{};
+  final _scroll = ScrollController(keepScrollOffset: false);
+  late final _cloze = Cloze(widget.story.vocabulary);
+  late final _reading = widget.story.reading;
+  late final _lines = [..._reading.lines];
+  late final _saved = {..._reading.saved};
+  late bool _finished = _reading.progress == 10000;
+  bool _dragged = false;
+  bool _sending = false;
+  int? _queued;
+  int? _failed;
+
+  bool get _track =>
+      widget.story.summary.source != 'ai' &&
+      LearningScope.maybeOf(context) != null;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !_scroll.hasClients ||
+          _reading.position <= 0 ||
+          _reading.position >= 10000) {
+        return;
+      }
+      _scroll.jumpTo(
+        _scroll.position.maxScrollExtent * _reading.position / 10000,
+      );
+    });
+  }
 
   @override
   void dispose() {
-    for (final tap in _taps.values) {
-      tap.dispose();
-    }
+    _scroll.dispose();
     super.dispose();
   }
 
-  void _showWord(int id) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppColors.paper,
-      showDragHandle: true,
-      builder: (_) => SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
-          child: _WordLine(id: id, entry: widget.story.vocabulary[id - 1]),
-        ),
+  Future<void> _record(int position) async {
+    _queued = position;
+    if (_sending) return;
+    _sending = true;
+    final api = LearningScope.of(context).api;
+    while (mounted && _queued != null) {
+      final current = _queued!;
+      _queued = null;
+      try {
+        await api.savePosition(widget.story.summary.id, current);
+        if (mounted && (_failed != null || current == 10000)) {
+          setState(() {
+            _failed = null;
+            if (current == 10000) _finished = true;
+          });
+        }
+      } catch (e) {
+        if (mounted) setState(() => _failed = current);
+      }
+    }
+    _sending = false;
+  }
+
+  Future<void> _showWord(String surface, int? group, int sentence) async {
+    final target = group == null ? null : widget.story.vocabulary[group - 1];
+    final word = target?.word ?? normalizeWord(surface);
+    if (LearningScope.maybeOf(context) == null) return;
+    final key = (normalizeWord(word), sentence);
+    final saved = await showWordSheet(
+      context,
+      word,
+      meaning: target?.meaning ?? '',
+      surface: surface,
+      origin: (
+        id: widget.story.summary.id,
+        sentence: sentence,
+        target: target != null,
       ),
+      saved: _saved.contains(key),
+    );
+    if (mounted && saved) {
+      _saved.add(key);
+      notifyLearner(context, '已收藏到词库');
+    }
+  }
+
+  Future<void> _translate(int index) async {
+    if (!LearningScope.of(context).canTranslate) return;
+    final lines = await LearningScope.of(context).api
+        .translate(widget.story.summary.id, index);
+    if (!mounted) return;
+    setState(() {
+      _lines[index] = lines;
+    });
+  }
+
+  List<Widget> _paragraphs() {
+    final panels = <Widget>[];
+    final canTranslate = LearningScope.maybeOf(context)?.canTranslate == true;
+    var first = 1;
+    for (final (i, lines) in _lines.indexed) {
+      panels.add(
+        ReadingParagraph(
+          key: ValueKey('paragraph-$i'),
+          lines: lines,
+          first: first,
+          expanded: _translated,
+          translation: widget.story.paragraphs[i].translation,
+          analyses: _reading.analyses,
+          cloze: _cloze,
+          onWord: _showWord,
+          onTranslate: !canTranslate ? null : () => _translate(i),
+        ),
+      );
+      first += lines.length;
+    }
+    return panels;
+  }
+
+  Widget _source() {
+    final attribution = _reading.attribution;
+    return ExpansionTile(
+      title: const Text('原文与许可'),
+      tilePadding: EdgeInsets.zero,
+      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final key in [
+          'original_title',
+          'publication',
+          'authors',
+          'date',
+          'url',
+          'copyright',
+          'license',
+          'changes',
+        ])
+          if (attribution[key] != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: SelectableText(
+                attribution[key] is List
+                    ? (attribution[key] as List).join(' · ')
+                    : attribution[key].toString(),
+              ),
+            ),
+      ],
     );
   }
 
@@ -82,7 +208,9 @@ class _StoryPageState extends State<StoryPage> {
       appBar: AppBar(
         title: const Text('精读'),
         actions: [
-          if (story.hasTranslation)
+          if (story.hasTranslation ||
+              LearningScope.maybeOf(context)?.canTranslate == true ||
+              _lines.any((p) => p.any((line) => line.zh.isNotEmpty)))
             TextButton.icon(
               onPressed: () => setState(() => _translated = !_translated),
               icon: const Icon(Icons.translate, size: 19),
@@ -94,73 +222,103 @@ class _StoryPageState extends State<StoryPage> {
         child: Column(
           children: [
             Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(24, 14, 24, 28),
-                children: [
-                  Text(
-                    story.summary.title,
-                    style: readingStyle.copyWith(
-                      fontSize: 29,
-                      height: 1.22,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    [story.summary.caption, ...story.tags].join(' · '),
-                    style: const TextStyle(
-                      color: AppColors.muted,
-                      fontSize: 13,
-                    ),
-                  ),
-                  const Divider(height: 40, color: AppColors.line),
-                  for (final p in story.paragraphs) ...[
-                    Text.rich(
-                      TextSpan(
-                        children: [
-                          for (final segment in p.segments)
-                            if (segment.group case final int id)
-                              TextSpan(
-                                text: segment.text,
-                                style: const TextStyle(
-                                  color: AppColors.greenHover,
-                                  backgroundColor: AppColors.highlight,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                                recognizer: _taps.putIfAbsent(
-                                  id,
-                                  () =>
-                                      TapGestureRecognizer()
-                                        ..onTap = () => _showWord(id),
-                                ),
-                              )
-                            else
-                              TextSpan(text: segment.text),
+              child: NotificationListener<ScrollEndNotification>(
+                onNotification: (event) {
+                  if (event.depth != 0 ||
+                      event.dragDetails == null && !_dragged) {
+                    return false;
+                  }
+                  _dragged = false;
+                  final metrics = event.metrics;
+                  if (_track && metrics.maxScrollExtent > 0) {
+                    _record(
+                      (metrics.pixels / metrics.maxScrollExtent * 10000)
+                          .round()
+                          .clamp(0, 10000),
+                    );
+                  }
+                  return false;
+                },
+                child: NotificationListener<ScrollStartNotification>(
+                  onNotification: (event) {
+                    if (event.depth == 0 && event.dragDetails != null) {
+                      _dragged = true;
+                    }
+                    return false;
+                  },
+                  child: SingleChildScrollView(
+                    controller: _scroll,
+                    padding: const EdgeInsets.fromLTRB(24, 14, 24, 28),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          story.summary.title,
+                          style: readingStyle.copyWith(
+                            fontSize: 29,
+                            height: 1.22,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          [
+                            if (_reading.attribution['publication']
+                                case final String source)
+                              source,
+                            story.summary.caption,
+                            ...story.tags,
+                          ].join(' · '),
+                          style: const TextStyle(
+                            color: AppColors.muted,
+                            fontSize: 13,
+                          ),
+                        ),
+                        const Divider(height: 40, color: AppColors.line),
+                        ..._paragraphs(),
+                        if (_reading.attribution.isNotEmpty) _source(),
+                        if (_track && !_finished)
+                          TextButton.icon(
+                            onPressed: () => _record(10000),
+                            icon: const Icon(Icons.done_all),
+                            label: const Text('标为已读'),
+                          ),
+                        if (_translated)
+                          for (final text in story.extraZh) _translation(text),
+                        if (story.vocabulary.isNotEmpty) ...[
+                          const Divider(color: AppColors.line, height: 34),
+                          Text(
+                            '目标词  ${story.vocabulary.length}',
+                            style: const TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          for (final (i, entry) in story.vocabulary.indexed)
+                            _WordLine(entry: entry, id: i + 1),
                         ],
-                      ),
-                      style: readingStyle,
+                        if (story.vocabulary.isNotEmpty &&
+                            LearningScope.maybeOf(context)?.canWrite == true &&
+                            story.summary.source != 'ai')
+                          TextButton.icon(
+                            onPressed: () => chooseMemoWords(
+                              context,
+                              story.vocabulary.map((w) => w.word).toList(),
+                            ),
+                            icon: const Icon(Icons.playlist_add),
+                            label: const Text('墨墨操作'),
+                          ),
+                      ],
                     ),
-                    if (_translated && p.translation.isNotEmpty)
-                      _translation(p.translation),
-                    const SizedBox(height: 22),
-                  ],
-                  if (_translated)
-                    for (final text in story.extraZh) _translation(text),
-                  if (story.vocabulary.isNotEmpty) ...[
-                    const Divider(color: AppColors.line, height: 34),
-                    Text(
-                      '目标词  ${story.vocabulary.length}',
-                      style: const TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    for (final (i, entry) in story.vocabulary.indexed)
-                      _WordLine(entry: entry, id: i + 1),
-                  ],
-                ],
+                  ),
+                ),
               ),
             ),
+            if (_failed != null)
+              TextButton(
+                onPressed: () => _record(_failed!),
+                child: const Text('进度未保存，点此重试'),
+              ),
             if (story.vocabulary.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),

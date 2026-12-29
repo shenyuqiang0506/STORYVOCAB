@@ -8,6 +8,8 @@ import '../features/generation/generation_api.dart';
 import '../features/story/story_api.dart';
 import '../features/study/data/study_api.dart';
 import '../features/study/study_desk_page.dart';
+import '../features/learning/learning_api.dart';
+import '../features/learning/learning_scope.dart';
 import 'theme.dart';
 import 'wordmark.dart';
 
@@ -15,6 +17,7 @@ class StoryVocabApp extends StatefulWidget {
   const StoryVocabApp({
     super.key,
     required this.controller,
+    required this.learning,
     required this.studyApi,
     required this.storyApi,
     required this.generationApi,
@@ -22,6 +25,7 @@ class StoryVocabApp extends StatefulWidget {
   });
 
   final AuthController controller;
+  final LearningApi learning;
   final StudyApi studyApi;
   final StoryApi storyApi;
   final GenerationApi generationApi;
@@ -50,6 +54,18 @@ class _StoryVocabAppState extends State<StoryVocabApp> {
           title: '词境',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light(),
+          builder: (context, child) => LearningScope(
+            api: widget.learning,
+            canTranslate:
+                session != null &&
+                session.generation.mode == 'compatible' &&
+                !session.generation.paused,
+            canWrite:
+                session != null &&
+                !session.envToken &&
+                const {'token', 'oidc'}.contains(session.mode),
+            child: child!,
+          ),
           home: switch (controller.status) {
             AuthStatus.starting => const _SplashPage(),
             AuthStatus.startupError => StartupErrorPage(controller: controller),
