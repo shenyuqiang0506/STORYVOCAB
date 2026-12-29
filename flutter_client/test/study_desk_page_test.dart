@@ -6,6 +6,7 @@ import 'package:storyvocab_flutter/core/storage/study_draft_store.dart';
 import 'package:storyvocab_flutter/features/auth/auth_controller.dart';
 import 'package:storyvocab_flutter/features/study/study_desk_page.dart';
 
+import 'support/batch_flow.dart';
 import 'support/fakes.dart';
 
 Future<AuthController> _authedController({String mode = 'email'}) async {
@@ -36,6 +37,44 @@ Widget _wrapDesk(
 }
 
 void main() {
+  testWidgets('小屏大字号下批量选词只加入需要复习的词，保留可手动补选的近期词', (tester) async {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await runBatchFlow(tester);
+  });
+
+  testWidgets('已有 29 个词时批量选择只追加排在首位的忘记词', (tester) async {
+    final auth = await _authedController(mode: 'fixture');
+    await tester.pumpWidget(_wrapDesk(auth));
+    await tester.pumpAndSettle();
+    const words =
+        'one two three four five six seven eight nine ten '
+        'red blue green yellow pink orange black white brown grey '
+        'book study learn story test page pen read write';
+    await tester.enterText(
+      find.byKey(const ValueKey('manual-word-input')),
+      words,
+    );
+    await tester.tap(find.byKey(const ValueKey('study-add-manual')));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 29 / 30'), findsOneWidget);
+    final button = find.byKey(const ValueKey('study-batch-button'));
+    await tester.ensureVisible(button);
+    await tester.pumpAndSettle();
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('前 30 个待复习词'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 30 / 30'), findsOneWidget);
+    expect(find.byKey(const ValueKey('selected-word-art')), findsOneWidget);
+    expect(find.byKey(const ValueKey('selected-word-recall')), findsNothing);
+    expect(tester.widget<TextButton>(button).onPressed, isNull);
+  });
+
   testWidgets('已连接账号：筛选今日词、选择目标词并同步', (tester) async {
     final auth = await _authedController(mode: 'fixture');
     final studyApi = FakeStudyApi(snapshot: connectedSnapshot());

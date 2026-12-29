@@ -53,6 +53,9 @@ class ImportDraft {
 
 /// 选词与导入草稿的本地存储，按服务器地址 + 账号隔离。
 abstract class StudyDraftStore {
+  /// 仅在用户主动勾选时清除当前账号的选词、导入、生成任务与作答。
+  Future<void> clearAccountDrafts(String scope);
+
   GenerationRequest? readGeneration(String scope);
   Future<void> saveGeneration(String scope, GenerationRequest? request);
 
@@ -142,6 +145,19 @@ class SharedPreferencesStudyDraftStore implements StudyDraftStore {
       '$_prefix.import_draft.${_hash(scope)}';
 
   @override
+  Future<void> clearAccountDrafts(String scope) async {
+    final practicePrefix = _practiceKey(scope, '');
+    final keys = {
+      _selectionKey(scope),
+      _importDraftKey(scope),
+      _generationKey(scope),
+      ..._prefs.getKeys().where((key) => key.startsWith(practicePrefix)),
+    };
+    final removed = await Future.wait(keys.map(_prefs.remove));
+    if (removed.contains(false)) throw StateError('未能清除全部草稿');
+  }
+
+  @override
   Future<List<VocabularyEntry>> readSelection(String scope) async {
     final raw = _prefs.getString(_selectionKey(scope));
     if (raw == null || raw.isEmpty) return const [];
@@ -206,6 +222,14 @@ class SharedPreferencesStudyDraftStore implements StudyDraftStore {
 
 class MemoryStudyDraftStore implements StudyDraftStore {
   final _generation = <String, GenerationRequest>{};
+
+  @override
+  Future<void> clearAccountDrafts(String scope) async {
+    selections.remove(scope);
+    importDrafts.remove(scope);
+    _generation.remove(scope);
+    _practice.removeWhere((key, _) => key.$1 == scope);
+  }
 
   @override
   GenerationRequest? readGeneration(String scope) => _generation[scope];

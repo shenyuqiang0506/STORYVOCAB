@@ -126,6 +126,16 @@ class _LoginPageState extends State<LoginPage> {
                   const SizedBox(height: 16),
                   const _ClozeMotif(),
                   const SizedBox(height: 32),
+                  if (widget.controller.notice case final notice?) ...[
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        notice,
+                        style: const TextStyle(color: AppColors.warning),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
                   if (hasAnnouncement) ...[
                     _Announcement(text: announcement),
                     const SizedBox(height: 20),

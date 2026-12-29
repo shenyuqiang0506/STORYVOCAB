@@ -30,6 +30,7 @@ class ApiClient {
 
   String? _sessionTag;
   String? _cookieHeader;
+  int _sessionRevision = 0;
 
   /// 上层用于在会话被替换或失效时重新探测登录态。
   void Function()? onSessionInvalidated;
@@ -41,6 +42,7 @@ class ApiClient {
   }
 
   void clearSessionCache() {
+    _sessionRevision++;
     _sessionTag = null;
     _cookieHeader = null;
   }
@@ -57,6 +59,7 @@ class ApiClient {
     String path, {
     Object? body,
   }) async {
+    final revision = _sessionRevision;
     final headers = <String, dynamic>{'Accept': 'application/json'};
     final tag = _sessionTag;
     final isSessionProbe = path == '/auth/session';
@@ -64,6 +67,7 @@ class ApiClient {
       headers['X-StoryVocab-Session'] = tag;
     }
     final cookie = _cookieHeader ?? await _credentials.readCookie();
+    _checkRevision(revision);
     _cookieHeader = cookie;
     if (cookie != null && cookie.isNotEmpty) {
       headers['Cookie'] = cookie;
@@ -78,7 +82,10 @@ class ApiClient {
         data: body,
         options: Options(method: method, headers: headers),
       );
+      // 登录态切换前发出的响应不能覆盖新账号的 Cookie 或标签。
+      _checkRevision(revision);
       await _captureCookies(response.headers['set-cookie']);
+      _checkRevision(revision);
       final data = response.data;
       if (data is Map) {
         final map = Map<String, dynamic>.from(data);
@@ -89,6 +96,7 @@ class ApiClient {
       }
       throw ApiException('服务返回了无法解析的数据，请稍后重试。', status: response.statusCode);
     } on DioException catch (error) {
+      _checkRevision(revision);
       final response = error.response;
       if (response != null) {
         final data = response.data;
@@ -110,7 +118,9 @@ class ApiClient {
           status: response.statusCode,
           details: details,
         );
-        if (apiError.isSessionError) {
+        if (!isSessionProbe &&
+            (apiError.isSessionError ||
+                (apiError.status == 401 && !path.startsWith('/auth/')))) {
           final handler = onSessionInvalidated;
           if (handler != null) {
             Future<void>.microtask(handler).catchError((_) {});
@@ -139,6 +149,10 @@ class ApiClient {
     }
   }
 
+  void _checkRevision(int revision) {
+    if (revision != _sessionRevision) throw ApiException('登录状态已变更。');
+  }
+
   Future<void> _bindSessionTag(Object? rawTag) async {
     final tag = rawTag is String && rawTag.isNotEmpty ? rawTag : null;
     _sessionTag = tag;
@@ -148,7 +162,7 @@ class ApiClient {
   Future<void> _captureCookies(List<String>? setCookies) async {
     if (setCookies == null || setCookies.isEmpty) return;
     final jar = <String, String>{};
-    final existing = _cookieHeader ?? await _credentials.readCookie();
+    final existing = _cookieHeader;
     if (existing != null && existing.isNotEmpty) {
       for (final part in existing.split(';')) {
         final pair = part.trim();

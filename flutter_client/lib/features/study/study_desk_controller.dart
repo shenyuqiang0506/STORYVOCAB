@@ -10,14 +10,24 @@ import '../../core/utils/word_utils.dart';
 import 'data/study_api.dart';
 import 'data/study_models.dart';
 
+enum ReviewBatch {
+  forgotten('全选忘记词'),
+  first15('前 15 个待复习词'),
+  first30('前 30 个待复习词');
+
+  const ReviewBatch(this.label);
+  final String label;
+}
+
 /// 学习台状态：今日词快照、筛选、选词与本地草稿。
 class StudyDeskController extends ChangeNotifier {
   StudyDeskController({
     required StudyApi api,
     required StudyDraftStore drafts,
     required this.scope,
-    required this.connected,
-  }) : _api = api,
+    required bool connected,
+  }) : _connected = connected,
+       _api = api,
        _drafts = drafts;
 
   final StudyApi _api;
@@ -25,8 +35,24 @@ class StudyDeskController extends ChangeNotifier {
   final String scope;
 
   /// 是否已连接墨墨（邮箱账号默认未连接，只能手动选词）。
-  final bool connected;
+  bool _connected;
+  bool get connected => _connected;
 
+  void updateConnection(bool value) {
+    if (_connected == value) return;
+    _connected = value;
+    _connectionRevision++;
+    _loading = false;
+    _syncing = false;
+    _loaded = false;
+    _snapshot = null;
+    _syncError = null;
+    _filter = 'focus';
+    _skipRecent = false;
+    unawaited(loadToday());
+  }
+
+  int _connectionRevision = 0;
   StudySnapshot? _snapshot;
   List<VocabularyEntry> _selected = const [];
   bool _loading = false;
@@ -37,6 +63,8 @@ class StudyDeskController extends ChangeNotifier {
   String? _syncError;
   String? _wordError;
   String _filter = 'focus';
+  bool _skipRecent = false;
+  bool get skipRecent => _skipRecent;
 
   StudySnapshot? get snapshot => _snapshot;
 
@@ -64,9 +92,8 @@ class StudyDeskController extends ChangeNotifier {
   bool get canImport =>
       _selected.length >= 2 && _selected.length <= maxTargetWords;
 
-  Set<String> get recentKeys => (_snapshot?.recentWords ?? const <String>[])
-      .map(normalizeWord)
-      .toSet();
+  Set<String> get recentKeys =>
+      (_snapshot?.recentWords ?? const <String>[]).map(normalizeWord).toSet();
 
   List<StudyItem> get visibleItems {
     final items = List<StudyItem>.of(_snapshot?.items ?? const <StudyItem>[]);
@@ -76,6 +103,38 @@ class StudyDeskController extends ChangeNotifier {
       return a.order - b.order;
     });
     return items.where(_matchesFilter).toList(growable: false);
+  }
+
+  void setSkipRecent(bool value) {
+    _skipRecent = value;
+    _notify();
+  }
+
+  /// 与网页保持一致。先在当前筛选中去重、截取前 N 个，再排除已选词。
+  List<String> batchAdditions(ReviewBatch batch) {
+    final limit = switch (batch) {
+      ReviewBatch.first15 => 15,
+      ReviewBatch.first30 => 30,
+      ReviewBatch.forgotten => null,
+    };
+    final excluded = skipRecent ? recentKeys : const <String>{};
+    final candidates = <String, String>{};
+    for (final item in visibleItems) {
+      final word = item.spelling.trim();
+      if (item.firstResponse != 'FORGET' &&
+          (batch == ReviewBatch.forgotten || item.firstResponse != 'VAGUE')) {
+        continue;
+      }
+      final key = item.normalizedWord;
+      if (!isSelectableWord(word) || excluded.contains(key)) continue;
+      candidates.putIfAbsent(key, () => word);
+      if (candidates.length == limit) break;
+    }
+    final selected = selectedKeys;
+    return [
+      for (final entry in candidates.entries)
+        if (!selected.contains(entry.key)) entry.value,
+    ];
   }
 
   int _reviewRank(String? response) {
@@ -94,8 +153,7 @@ class StudyDeskController extends ChangeNotifier {
         return true;
       case 'focus':
       default:
-        return item.firstResponse == 'FORGET' ||
-            item.firstResponse == 'VAGUE';
+        return item.firstResponse == 'FORGET' || item.firstResponse == 'VAGUE';
     }
   }
 
@@ -120,40 +178,55 @@ class StudyDeskController extends ChangeNotifier {
   }
 
   Future<void> loadToday() async {
+    if (_disposed || _loading || _syncing) return;
+    final revision = _connectionRevision;
     _loading = true;
     _loadError = null;
     _notify();
     try {
-      _snapshot = await _api.fetchToday();
+      final snapshot = await _api.fetchToday();
+      if (revision != _connectionRevision) return;
+      _snapshot = snapshot;
       _loaded = true;
       _syncError = null;
     } on ApiException catch (error) {
+      if (revision != _connectionRevision) return;
       _loadError = error.message;
     } catch (_) {
+      if (revision != _connectionRevision) return;
       _loadError = '加载今日词汇失败，请重试。';
     } finally {
-      _loading = false;
-      _notify();
+      if (revision == _connectionRevision) {
+        _loading = false;
+        _notify();
+      }
     }
   }
 
   Future<void> syncToday() async {
-    if (_syncing || !connected) return;
+    if (_disposed || _loading || _syncing || !connected) return;
+    final revision = _connectionRevision;
     _syncing = true;
     _syncError = null;
     _notify();
     try {
-      _snapshot = await _api.syncToday();
+      final snapshot = await _api.syncToday();
+      if (revision != _connectionRevision) return;
+      _snapshot = snapshot;
       _loaded = true;
       _loadError = null;
     } on ApiException catch (error) {
+      if (revision != _connectionRevision) return;
       // 同步失败保留旧快照并提示。
       _syncError = error.message;
     } catch (_) {
+      if (revision != _connectionRevision) return;
       _syncError = '同步失败，请稍后重试。';
     } finally {
-      _syncing = false;
-      _notify();
+      if (revision == _connectionRevision) {
+        _syncing = false;
+        _notify();
+      }
     }
   }
 
@@ -238,7 +311,9 @@ class StudyDeskController extends ChangeNotifier {
   }
 
   void _persistSelection() {
-    unawaited(_drafts.writeSelection(scope, List<VocabularyEntry>.of(_selected)));
+    unawaited(
+      _drafts.writeSelection(scope, List<VocabularyEntry>.of(_selected)),
+    );
   }
 
   void _notify() {

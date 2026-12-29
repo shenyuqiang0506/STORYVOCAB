@@ -29,6 +29,9 @@ class _HistoryPageState extends State<HistoryPage> {
   bool _loading = false;
   String? _opening;
   String? _error;
+  bool _refreshFailed = false;
+  final _scroll = ScrollController();
+  final _refresh = GlobalKey<RefreshIndicatorState>();
 
   @override
   void initState() {
@@ -36,21 +39,33 @@ class _HistoryPageState extends State<HistoryPage> {
     _load();
   }
 
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   Future<void> _load({bool refresh = false}) async {
     if (_loading || _opening != null) return;
     setState(() {
       _loading = true;
       _error = null;
+      _refreshFailed = false;
     });
     final page = refresh ? 1 : _page + 1;
     try {
       final data = await widget.api.history(page);
-      if (refresh) _items.clear();
+      if (!mounted) return;
+      if (refresh) {
+        _items.clear();
+        if (_scroll.hasClients && _scroll.offset > 0) _scroll.jumpTo(0);
+      }
       final ids = _items.map((i) => i.id).toSet();
       _items.addAll(data.items.where((i) => ids.add(i.id)));
       _page = page;
       _more = data.hasMore;
     } catch (e) {
+      _refreshFailed = refresh && _items.isNotEmpty;
       _error = e is ApiException ? e.message : '未能加载练习历史。';
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -62,7 +77,7 @@ class _HistoryPageState extends State<HistoryPage> {
     setState(() => _opening = entry.id);
     try {
       final story = await widget.api.fetchStory(entry.id);
-      if (!mounted) return;
+      if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
       await Navigator.push<void>(
         context,
         MaterialPageRoute(
@@ -79,6 +94,14 @@ class _HistoryPageState extends State<HistoryPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(e is ApiException ? e.message : '打开短文失败，请重试。'),
+            action: SnackBarAction(
+              label: '重试',
+              onPressed: () {
+                if (mounted && ModalRoute.isCurrentOf(context) == true) {
+                  _open(entry);
+                }
+              },
+            ),
           ),
         );
       }
@@ -89,74 +112,128 @@ class _HistoryPageState extends State<HistoryPage> {
 
   @override
   Widget build(BuildContext context) {
+    final busy = _loading || _opening != null;
     return Scaffold(
-      appBar: AppBar(title: const Text('练习历史')),
+      appBar: AppBar(
+        title: const Text('练习历史'),
+        actions: [
+          IconButton(
+            tooltip: '刷新历史',
+            icon: const Icon(Icons.refresh),
+            onPressed: busy ? null : () => _refresh.currentState?.show(),
+          ),
+        ],
+      ),
       body: SafeArea(
         child: RefreshIndicator(
+          key: _refresh,
           onRefresh: () => _load(refresh: true),
-          child: ListView.separated(
+          child: CustomScrollView(
+            controller: _scroll,
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-            itemCount: _items.length + 1,
-            separatorBuilder: (_, _) =>
-                const Divider(height: 1, color: AppColors.line),
-            itemBuilder: (_, index) {
-              if (index == _items.length) {
-                if (_loading) {
-                  return const Padding(
-                    padding: EdgeInsets.all(28),
-                    child: Center(child: CircularProgressIndicator()),
-                  );
-                }
-                if (_error != null) {
-                  return Column(
-                    children: [
-                      Text(_error!),
-                      TextButton(
-                        onPressed: () =>
-                            _load(refresh: _items.isEmpty || !_more),
-                        child: const Text('重试'),
-                      ),
-                    ],
-                  );
-                }
-                if (_items.isEmpty) {
-                  return const Padding(
-                    padding: EdgeInsets.only(top: 80),
-                    child: Center(child: Text('还没有短文，先去学习台导入一篇吧。')),
-                  );
-                }
-                return _more
-                    ? TextButton(onPressed: _load, child: const Text('加载更多'))
-                    : const SizedBox.shrink();
-              }
-              final item = _items[index];
-              final resume =
-                  widget.drafts.readPractice(widget.scope, item.id) != null;
-              return ListTile(
-                contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                onTap: () => _open(item),
-                title: Text(
-                  item.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: readingStyle.copyWith(height: 1.35),
+            slivers: [
+              if (_refreshFailed)
+                SliverToBoxAdapter(child: _retry(refresh: true)),
+              if (_items.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(
+                    child: _loading
+                        ? _progress()
+                        : _error != null
+                        ? _retry(refresh: true)
+                        : const Text(
+                            '暂无练习记录',
+                            style: TextStyle(color: AppColors.muted),
+                          ),
+                  ),
+                )
+              else ...[
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  sliver: SliverList.separated(
+                    itemCount: _items.length,
+                    separatorBuilder: (_, _) => const Divider(),
+                    itemBuilder: (context, index) => _row(_items[index], busy),
+                  ),
                 ),
-                subtitle: Text(
-                  [if (resume) '作答中', item.caption].join(' · '),
-                  style: const TextStyle(color: AppColors.muted, height: 1.7),
-                ),
-                trailing: _opening == item.id
-                    ? const SizedBox.square(
-                        dimension: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.chevron_right),
-              );
-            },
+                if (_more)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: _loading
+                          ? _progress()
+                          : _error != null && !_refreshFailed
+                          ? _retry(refresh: false)
+                          : TextButton(
+                              onPressed: busy ? null : _load,
+                              child: const Text('加载更多'),
+                            ),
+                    ),
+                  ),
+              ],
+            ],
           ),
         ),
       ),
+    );
+  }
+
+  Widget _progress() => const Center(
+    child: SizedBox.square(
+      dimension: 22,
+      child: CircularProgressIndicator(
+        strokeWidth: 2,
+        semanticsLabel: '加载练习历史',
+      ),
+    ),
+  );
+
+  Widget _retry({required bool refresh}) => Padding(
+    padding: const EdgeInsets.fromLTRB(24, 14, 24, 4),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Semantics(
+          liveRegion: true,
+          child: Text(_error!, style: const TextStyle(color: AppColors.red)),
+        ),
+        TextButton(
+          onPressed: () => _load(refresh: refresh),
+          child: const Text('重试'),
+        ),
+      ],
+    ),
+  );
+
+  Widget _row(StorySummary item, bool busy) {
+    final resume = widget.drafts.readPractice(widget.scope, item.id) != null;
+    return ListTile(
+      key: ValueKey('history-${item.id}'),
+      contentPadding: const EdgeInsets.symmetric(vertical: 8),
+      onTap: busy ? null : () => _open(item),
+      title: Text(
+        item.title,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: readingStyle.copyWith(height: 1.35),
+      ),
+      subtitle: Text(
+        [if (resume) '作答中', item.caption].join(' · '),
+        style: TextStyle(
+          color: resume ? AppColors.green : AppColors.muted,
+          height: 1.7,
+        ),
+      ),
+      trailing: _opening == item.id
+          ? const SizedBox.square(
+              dimension: 20,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                semanticsLabel: '正在打开短文',
+              ),
+            )
+          : const Icon(Icons.chevron_right),
     );
   }
 }

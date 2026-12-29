@@ -65,8 +65,10 @@ class SecureCredentialStore implements CredentialStore {
 
   @override
   Future<void> clearCredentials() async {
-    await _storage.delete(key: _cookieKey);
-    await _storage.delete(key: _tagKey);
+    await Future.wait([
+      _storage.delete(key: _cookieKey),
+      _storage.delete(key: _tagKey),
+    ]);
   }
 }
 

@@ -48,7 +48,11 @@ class HttpStoryApi implements StoryApi {
   Future<StoryList> history(int page) async {
     final data = await _client.get('/generations?page=$page');
     final rows = data['items'];
-    if (rows is! List) throw ApiException('历史记录格式有误。');
+    if (rows is! List ||
+        rows.any((item) => item is! Map) ||
+        (data['page'] != null && data['page'] != page)) {
+      throw ApiException('历史记录格式有误。');
+    }
     return (
       items: [for (final row in rows) StorySummary.fromJson(row as Map)],
       hasMore: data['has_more'] == true,

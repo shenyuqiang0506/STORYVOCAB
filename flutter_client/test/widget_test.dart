@@ -85,7 +85,7 @@ void main() {
     expect(controller.status, AuthStatus.unauthenticated);
   });
 
-  testWidgets('登录后进入学习台，账号菜单只提供退出登录', (tester) async {
+  testWidgets('登录后进入学习台，从我的查看账号和退出登录', (tester) async {
     final api = FakeAuthApi();
     final controller = buildController(api: api);
     await tester.pumpWidget(buildApp(controller: controller));
@@ -97,11 +97,12 @@ void main() {
     await tester.tap(find.widgetWithText(ElevatedButton, '登录'));
     await tester.pumpAndSettle();
 
-    expect(find.text('reader@example.com'), findsOneWidget);
     expect(find.text('已选 0 / 30'), findsOneWidget);
     expect(find.text('选择至少 2 个目标词'), findsOneWidget);
-    await tester.tap(find.byTooltip('账号'));
+    await tester.tap(find.text('我的'));
     await tester.pumpAndSettle();
+    expect(find.text('reader@example.com'), findsOneWidget);
+    expect(find.text('练习历史'), findsOneWidget);
     expect(find.text('退出登录'), findsOneWidget);
     expect(find.text('服务器地址'), findsNothing);
   });

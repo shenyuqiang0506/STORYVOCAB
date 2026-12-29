@@ -85,6 +85,8 @@ class Session {
     return topics is List ? topics.whereType<String>().toList() : const [];
   }
 
+  bool get connected => const {'token', 'oidc', 'fixture'}.contains(mode);
+
   bool get isAuthenticated => email != null && email!.isNotEmpty;
 
   bool get registrationOpen => registrationMode == 'open';

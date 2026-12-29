@@ -1,6 +1,7 @@
 import 'package:storyvocab_flutter/core/models/generation_request.dart';
 import 'package:storyvocab_flutter/features/generation/generation_api.dart';
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -92,6 +93,64 @@ Future<void> _json(
 }
 
 void main() {
+  test('受保护接口的 401 触发校验，登录和会话探测自身的 401 不递归', () async {
+    final server = _TestServer((request, _) async {
+      await _json(request, 401, {'message': '登录已过期'});
+    });
+    await server.start();
+    addTearDown(server.close);
+    final client = ApiClient(
+      credentials: MemoryCredentialStore(),
+      dio: server.localTransport(),
+    );
+    var invalidations = 0;
+    client.onSessionInvalidated = () => invalidations++;
+    for (final path in [
+      '/auth/session',
+      '/auth/email/login',
+      '/generations?page=1',
+    ]) {
+      await expectLater(client.get(path), throwsA(isA<ApiException>()));
+    }
+    await Future<void>.delayed(Duration.zero);
+    expect(invalidations, 1);
+  });
+
+  test('退出前发出的会话探测迟到时，不得写回旧的 Cookie 和标签', () async {
+    final received = Completer<void>();
+    final reply = Completer<void>();
+    final server = _TestServer((request, _) async {
+      received.complete();
+      await reply.future;
+      await _json(
+        request,
+        200,
+        {'session_tag': 'late-tag'},
+        setCookies: ['sv_session=old'],
+      );
+    });
+    await server.start();
+    addTearDown(server.close);
+    final credentials = MemoryCredentialStore(
+      cookie: 'sv_session=initial',
+      tag: 'initial',
+    );
+    final client = ApiClient(
+      credentials: credentials,
+      dio: server.localTransport(),
+    );
+    await client.loadSession();
+    final pending = client.get('/auth/session');
+    await received.future;
+    client.clearSessionCache();
+    await credentials.clearCredentials();
+    reply.complete();
+    await expectLater(pending, throwsA(isA<ApiException>()));
+    expect(credentials.cookie, isNull);
+    expect(credentials.tag, isNull);
+    expect(client.sessionTag, isNull);
+  });
+
   test('后台生成、查询和取消携带相同的提交编号和会话', () async {
     final input = GenerationRequest(
       words: ['art', 'recall'],

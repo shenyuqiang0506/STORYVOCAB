@@ -27,7 +27,13 @@ class AuthController extends ChangeNotifier {
   Session? _session;
   String? _startupError;
   bool _initialized = false;
-  bool _handlingInvalidation = false;
+  bool _refreshing = false;
+  bool _signingOut = false;
+  int _revision = 0;
+  String? _notice;
+
+  bool get signingOut => _signingOut;
+  String? get notice => _notice;
 
   AuthStatus get status => _status;
 
@@ -41,8 +47,7 @@ class AuthController extends ChangeNotifier {
   Future<void> init() async {
     if (_initialized) return;
     _initialized = true;
-    await _client.loadSession();
-    _client.onSessionInvalidated = _handleSessionInvalidated;
+    _client.onSessionInvalidated = refreshSession;
     await restore();
   }
 
@@ -52,6 +57,7 @@ class AuthController extends ChangeNotifier {
     _startupError = null;
     notifyListeners();
     try {
+      await _client.loadSession();
       final session = await _api.fetchSession();
       _session = session;
       if (session.isAuthenticated) {
@@ -61,8 +67,15 @@ class AuthController extends ChangeNotifier {
         _status = AuthStatus.unauthenticated;
       }
     } on ApiException catch (error) {
-      _startupError = error.message;
-      _status = AuthStatus.startupError;
+      if (error.status == 401 || error.isSessionError) {
+        await _clearLocalSession();
+        _session = null;
+        _status = AuthStatus.unauthenticated;
+        _notice = '登录状态已失效，请重新登录。';
+      } else {
+        _startupError = error.message;
+        _status = AuthStatus.startupError;
+      }
     } catch (_) {
       _startupError = '启动时遇到问题，请重试。';
       _status = AuthStatus.startupError;
@@ -71,6 +84,7 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> login({required String email, required String password}) async {
+    _beginSignIn();
     await _api.login(email: email, password: password);
     await _completeSignIn();
   }
@@ -80,12 +94,19 @@ class AuthController extends ChangeNotifier {
     required String password,
     String? inviteCode,
   }) async {
+    _beginSignIn();
     await _api.register(
       email: email,
       password: password,
       inviteCode: inviteCode,
     );
     await _completeSignIn();
+  }
+
+  void _beginSignIn() {
+    _revision++;
+    _client.clearSessionCache();
+    _notice = null;
   }
 
   Future<void> _completeSignIn() async {
@@ -100,56 +121,84 @@ class AuthController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> logout() async {
-    try {
-      await _api.logout();
-    } on ApiException {
-      // 服务端不可达时也要清掉本地凭据，避免停留在“假登录”状态。
-    }
-    await _clearLocalSession();
-    _session = null;
-    _status = AuthStatus.unauthenticated;
+  Future<void> logout({Future<void> Function()? clearDrafts}) async {
+    if (_signingOut || !isAuthenticated) return;
+    _signingOut = true;
+    final revision = ++_revision;
     notifyListeners();
-    await _refreshPublicSession();
-  }
-
-  Future<void> _refreshPublicSession() async {
+    final warnings = <String>[];
     try {
-      _session = await _api.fetchSession();
+      try {
+        await _api.logout();
+      } on ApiException catch (error) {
+        if (!error.isSessionError && error.status != 401) {
+          warnings.add('本机已退出，未能确认服务器退出状态。');
+        }
+      }
+      await _clearLocalSession();
+      if (clearDrafts != null) {
+        try {
+          await clearDrafts();
+        } catch (_) {
+          warnings.add('本机草稿未能全部清除。');
+        }
+      }
+      _session = null;
+      _status = AuthStatus.unauthenticated;
+      _notice = warnings.isEmpty ? null : warnings.join('\n');
+    } finally {
+      _signingOut = false;
       notifyListeners();
+    }
+    try {
+      final session = await _api.fetchSession();
+      if (revision == _revision && !session.isAuthenticated) {
+        _session = session;
+        notifyListeners();
+      }
     } on ApiException {
-      // 保留登录页的静态状态；不因一次探测失败覆盖既有信息。
+      // 服务不可达时仍然可以登录。
     }
   }
 
   Future<void> _clearLocalSession() async {
-    await _credentials.clearCredentials();
     _client.clearSessionCache();
+    await _credentials.clearCredentials();
   }
 
-  Future<void> _handleSessionInvalidated() async {
-    if (_handlingInvalidation || _status != AuthStatus.authenticated) return;
-    _handlingInvalidation = true;
+  /// 前台恢复和受保护请求失效时共用。断网保留当前路由和输入。
+  Future<void> refreshSession() async {
+    if (_refreshing || _signingOut || !isAuthenticated) return;
+    _refreshing = true;
+    final revision = _revision;
     try {
-      final session = await _api.fetchSession();
-      if (session.isAuthenticated) {
+      Session? session;
+      try {
+        session = await _api.fetchSession();
+      } on ApiException catch (error) {
+        if (error.status != 401 && !error.isSessionError) return;
+      }
+      if (_revision != revision) return;
+      if (session != null &&
+          session.isAuthenticated &&
+          session.email == _session?.email) {
         _session = session;
-        notifyListeners();
       } else {
         await _clearLocalSession();
-        _session = session;
+        if (_revision != revision) return;
+        _session = session?.isAuthenticated == true ? null : session;
+        _notice = '登录状态已失效，请重新登录。';
         _status = AuthStatus.unauthenticated;
-        notifyListeners();
       }
-    } on ApiException {
-      // 先重新探测，确认失效才清登录态；网络错误时保留当前界面。
+      notifyListeners();
     } finally {
-      _handlingInvalidation = false;
+      _refreshing = false;
     }
   }
 
   @override
   void dispose() {
+    _revision++;
     _client.onSessionInvalidated = null;
     super.dispose();
   }

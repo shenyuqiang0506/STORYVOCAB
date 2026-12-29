@@ -27,6 +27,28 @@ Widget _wrapImport({
 }
 
 void main() {
+  testWidgets('过长和超段数时能看到错误，修正后服务不可用仍保存本机内容', (tester) async {
+    final api = FakeStoryApi()
+      ..importError = ApiException('服务暂不可用，请稍后重试。', status: 503);
+    final drafts = MemoryStudyDraftStore();
+    await tester.pumpWidget(_wrapImport(drafts: drafts, storyApi: api));
+    await tester.pumpAndSettle();
+    final en = find.byKey(const ValueKey('import-en'));
+    for (final (input, error) in [
+      ('a' * 5001, '英文段落单段最多 5000 个字符。'),
+      (List.filled(31, 'Art.').join('\n\n'), '英文原文最多 30 段。'),
+      ('I recall the art.', '服务暂不可用，请稍后重试。'),
+    ]) {
+      await tester.enterText(en, input);
+      await tester.tap(find.byKey(const ValueKey('import-submit')));
+      await tester.pumpAndSettle();
+      expect(find.text(error).hitTestable(), findsOneWidget);
+      expect(tester.widget<TextField>(en).controller?.text, input);
+    }
+    expect(api.importCount, 1);
+    expect(drafts.importDrafts['scope']?.english, 'I recall the art.');
+  });
+
   testWidgets('恢复草稿、编辑释义并提交导入', (tester) async {
     final drafts = MemoryStudyDraftStore(
       importDrafts: {

@@ -61,7 +61,7 @@ class _ImportPageState extends State<ImportPage> {
   @override
   void dispose() {
     _saveTimer?.cancel();
-    if (!_completed) {
+    if (_draftLoaded && !_completed) {
       _persistDraftNow();
     }
     _title.dispose();
@@ -160,6 +160,7 @@ class _ImportPageState extends State<ImportPage> {
 
   Future<void> _submit() async {
     if (_busy || !_draftLoaded) return;
+    FocusScope.of(context).unfocus();
     final title = _title.text.trim();
     if (title.length > 150) {
       setState(() => _error = '标题最多 150 个字符。');
@@ -198,6 +199,7 @@ class _ImportPageState extends State<ImportPage> {
     }
 
     _saveTimer?.cancel();
+    _persistDraftNow();
     setState(() {
       _busy = true;
       _error = null;
@@ -357,26 +359,31 @@ class _ImportPageState extends State<ImportPage> {
                               ),
                             ),
                           ],
-                          if (_error != null) ...[
-                            const SizedBox(height: 16),
-                            const SizedBox(height: 12),
-                            Semantics(
-                              liveRegion: true,
-                              child: Text(
-                                _error!,
-                                key: const ValueKey('import-error'),
-                                style: const TextStyle(
-                                  color: AppColors.red,
-                                  fontSize: 13.5,
-                                  height: 1.45,
-                                ),
-                              ),
-                            ),
-                          ],
                         ],
                       ),
                     ),
                   ),
+                  if (_error != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 6, 24, 2),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 72),
+                        child: SingleChildScrollView(
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              _error!,
+                              key: const ValueKey('import-error'),
+                              style: const TextStyle(
+                                color: AppColors.red,
+                                fontSize: 13.5,
+                                height: 1.45,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
                     child: ElevatedButton(

@@ -55,7 +55,7 @@ class _StoryVocabAppState extends State<StoryVocabApp> {
             AuthStatus.startupError => StartupErrorPage(controller: controller),
             AuthStatus.unauthenticated => LoginPage(controller: controller),
             AuthStatus.authenticated => StudyDeskPage(
-              key: ValueKey('desk:${session?.mode}:${session?.email}'),
+              key: ValueKey('desk:${session?.email}'),
               auth: controller,
               studyApi: widget.studyApi,
               storyApi: widget.storyApi,

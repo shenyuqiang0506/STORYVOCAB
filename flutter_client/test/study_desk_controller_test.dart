@@ -54,6 +54,61 @@ StudyDeskController _desk({
 }
 
 void main() {
+  test('全部筛选中先去重再截取，排除已选项并保留释义，近期词可手动加入', () async {
+    final drafts = MemoryStudyDraftStore(
+      selections: {
+        'scope': const [VocabularyEntry(word: 'art', meaning: '艺术')],
+      },
+    );
+    final api = FakeStudyApi(
+      snapshot: StudySnapshot(
+        recentWords: const ['RECALL'],
+        items: [
+          const StudyItem(vocId: '0', spelling: 'ART', firstResponse: 'FORGET'),
+          const StudyItem(
+            vocId: '1',
+            spelling: 'take off',
+            firstResponse: 'FORGET',
+          ),
+          const StudyItem(
+            vocId: '2',
+            spelling: 'easy',
+            firstResponse: 'FAMILIAR',
+          ),
+          for (final (i, word) in _thirtyWords.indexed)
+            StudyItem(
+              vocId: 'i$i',
+              order: i + 3,
+              spelling: word,
+              firstResponse: i < 2 ? 'FORGET' : 'VAGUE',
+            ),
+        ],
+      ),
+    );
+    final desk = _desk(api: api, drafts: drafts);
+    await desk.init();
+    desk.setFilter('all');
+    expect(desk.batchAdditions(ReviewBatch.forgotten), ['recall']);
+    expect(
+      desk.batchAdditions(ReviewBatch.first15),
+      _thirtyWords.sublist(1, 15),
+    );
+    desk.setSkipRecent(true);
+    expect(desk.batchAdditions(ReviewBatch.forgotten), isEmpty);
+    expect(
+      desk.batchAdditions(ReviewBatch.first15),
+      // 跳过 recall 后，已选的 art 仍占前 15 个中的一个位置。
+      _thirtyWords.sublist(2, 16),
+    );
+    expect(desk.addWords(desk.batchAdditions(ReviewBatch.first30)), isTrue);
+    expect(desk.selectedCount, 29);
+    desk.toggleWord('recall');
+    expect(desk.selectedCount, 30);
+    expect(desk.selected.first.meaning, '艺术');
+    expect(desk.selectedKeys, isNot(contains('easy')));
+    expect(desk.batchAdditions(ReviewBatch.first30), isEmpty);
+  });
+
   test('加载快照：按忘记→模糊排序，默认只显示需要复习的词', () async {
     final api = FakeStudyApi(
       snapshot: connectedSnapshot(

@@ -7,6 +7,7 @@ import 'package:storyvocab_flutter/core/network/api_exception.dart';
 import 'package:storyvocab_flutter/core/storage/study_draft_store.dart';
 import 'package:storyvocab_flutter/features/practice/practice_page.dart';
 import 'package:storyvocab_flutter/features/story/story.dart';
+import 'package:storyvocab_flutter/features/story/story_page.dart';
 
 import 'support/fakes.dart';
 
@@ -79,6 +80,68 @@ void main() {
     );
     expect(drafts.readPractice('me', 'a'), isNull);
     expect(find.text('1 / 2'), findsOneWidget);
+  });
+
+  testWidgets('长文末段译文和滚动位置在练习返回后保留，全错复盘显示词形', (tester) async {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final story = Story.fromJson({
+      'id': 'reading',
+      'story': {
+        'title': 'A school sketchbook',
+        'paragraphs': [
+          for (var i = 1; i <= 20; i++)
+            {'en': 'I recalled our art room. ' * 3, 'zh': '第 $i 段译文'},
+        ],
+        'vocabulary': [
+          {'word': 'art'},
+          {
+            'word': 'recall',
+            'forms': ['recalled'],
+          },
+        ],
+      },
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: StoryPage(
+          story: story,
+          api: FakeStoryApi(),
+          drafts: MemoryStudyDraftStore(),
+          scope: 'me',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('显示译文'));
+    await tester.pumpAndSettle();
+    final last = find.text('第 20 段译文');
+    await tester.scrollUntilVisible(last, 410);
+    await tester.pumpAndSettle();
+    final before = tester.getTopLeft(last).dy;
+    await tester.tap(find.text('开始挖空练习'));
+    await tester.pumpAndSettle();
+    for (final i in [2, 1]) {
+      await tester.enterText(find.byKey(ValueKey('answer-$i')), 'wrong');
+    }
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('提交答案  2 / 2'));
+    await tester.pumpAndSettle();
+    expect(find.text('0 / 2'), findsOneWidget);
+    expect(find.text('文中词形  recalled'), findsOneWidget);
+    expect(find.text('你的答案  wrong'), findsNWidgets(2));
+    await tester.tap(find.text('返回阅读'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(last).dy, closeTo(before, 1));
+    await tester.tap(find.text('隐藏译文'));
+    await tester.pumpAndSettle();
+    expect(last, findsNothing);
+    expect(find.text('显示译文'), findsOneWidget);
   });
 
   testWidgets('旋转屏幕和打开键盘后保留输入，长答案能换行复盘', (tester) async {

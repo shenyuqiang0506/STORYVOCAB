@@ -6,6 +6,48 @@ import 'package:storyvocab_flutter/features/auth/auth_controller.dart';
 import 'support/fakes.dart';
 
 void main() {
+  test('冷启动会话已过期时进入登录页，避免持续重试', () async {
+    final store = MemoryCredentialStore(cookie: 'old', tag: 'old');
+    final api = FakeAuthApi()..fetchError = ApiException('会话过期', status: 401);
+    final auth = buildController(api: api, credentials: store);
+    await auth.init();
+    expect(auth.status, AuthStatus.unauthenticated);
+    expect(store.cookie, isNull);
+    expect(store.tag, isNull);
+  });
+
+  test('并行校验合并为一次，临时断网保留会话，返回不同账号要求重新登录', () async {
+    final api = FakeAuthApi()..loggedIn = true;
+    final store = MemoryCredentialStore(cookie: 'active', tag: 'tag');
+    final auth = buildController(api: api, credentials: store);
+    await auth.init();
+    api.fetchError = ApiException('网络中断', isNetwork: true);
+    await Future.wait([auth.refreshSession(), auth.refreshSession()]);
+    expect(api.fetchCount, 2);
+    expect(auth.isAuthenticated, isTrue);
+    expect(store.cookie, 'active');
+    api.fetchError = null;
+    api.authenticatedEmail = 'other@example.com';
+    await auth.refreshSession();
+    expect(auth.isAuthenticated, isFalse);
+    expect(auth.session, isNull);
+    expect(store.cookie, isNull);
+    expect(store.tag, isNull);
+  });
+
+  test('退出连点只发一次，草稿清理失败不影响本机退出', () async {
+    final api = FakeAuthApi()..loggedIn = true;
+    final auth = buildController(api: api);
+    await auth.init();
+    await Future.wait([
+      auth.logout(clearDrafts: () async => throw StateError('disk')),
+      auth.logout(),
+    ]);
+    expect(api.logoutCount, 1);
+    expect(auth.isAuthenticated, isFalse);
+    expect(auth.notice, contains('草稿未能全部清除'));
+  });
+
   test('启动时已登录：恢复会话', () async {
     final api = FakeAuthApi()..loggedIn = true;
     final credentials = MemoryCredentialStore(

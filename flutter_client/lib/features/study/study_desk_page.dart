@@ -6,6 +6,7 @@ import '../../core/models/vocabulary.dart';
 import '../../core/network/base_url.dart';
 import '../../core/storage/study_draft_store.dart';
 import '../../core/utils/word_utils.dart';
+import '../account/account_page.dart';
 import '../auth/auth_controller.dart';
 import '../story/history_page.dart';
 import '../generation/generation_api.dart';
@@ -13,11 +14,10 @@ import '../generation/generation_controller.dart';
 import '../generation/generation_page.dart';
 import '../story/story_api.dart';
 import '../importing/import_page.dart';
+import 'batch_selection_sheet.dart';
 import 'data/study_api.dart';
 import 'data/study_models.dart';
 import 'study_desk_controller.dart';
-
-enum _DeskMenuAction { logout }
 
 class StudyDeskPage extends StatefulWidget {
   const StudyDeskPage({
@@ -44,13 +44,15 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
   late final GenerationController _generation;
   late final AppLifecycleListener _lifecycle;
   final _manual = TextEditingController();
+  bool _account = false;
+  bool _historyOpen = false;
 
   @override
   void initState() {
     super.initState();
     final session = widget.auth.session;
     final scope = '$serviceOrigin|${session?.email ?? ''}';
-    final connected = session?.mode != null && session?.mode != 'email';
+    final connected = session?.connected ?? false;
     _desk = StudyDeskController(
       api: widget.studyApi,
       drafts: widget.drafts,
@@ -66,9 +68,18 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
     );
     _lifecycle = AppLifecycleListener(
       onPause: _generation.pause,
-      onResume: _generation.resume,
+      onResume: () {
+        widget.auth.refreshSession();
+        _generation.resume();
+      },
     );
     _generation.restore();
+  }
+
+  @override
+  void didUpdateWidget(StudyDeskPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _desk.updateConnection(widget.auth.session?.connected ?? false);
   }
 
   @override
@@ -80,8 +91,10 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
     super.dispose();
   }
 
-  void _openHistory() {
-    Navigator.push<void>(
+  Future<void> _openHistory() async {
+    if (_historyOpen) return;
+    _historyOpen = true;
+    await Navigator.push<void>(
       context,
       MaterialPageRoute(
         builder: (_) => HistoryPage(
@@ -91,11 +104,13 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
         ),
       ),
     );
+    _historyOpen = false;
   }
 
   List<String> get _words => [for (final entry in _desk.selected) entry.word];
 
   void _openGeneration() {
+    if (ModalRoute.isCurrentOf(context) != true) return;
     final session = widget.auth.session!;
     final words = _generation.pending ? _generation.request!.words : _words;
     _generation.prepare(words);
@@ -119,7 +134,7 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
   }
 
   Future<void> _openImport() async {
-    if (!_desk.canImport) return;
+    if (!_desk.canImport || ModalRoute.isCurrentOf(context) != true) return;
     final selection = List<VocabularyEntry>.of(_desk.selected);
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -145,64 +160,99 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
 
   @override
   Widget build(BuildContext context) {
-    final email = widget.auth.session?.email ?? '';
-    return Scaffold(
-      body: SafeArea(
-        child: ListenableBuilder(
-          listenable: _desk,
-          builder: (context, _) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 18, 8, 6),
-                  child: Row(
-                    children: [
-                      const Wordmark(fontSize: 28),
-                      const Spacer(),
-                      if (email.isNotEmpty)
-                        Flexible(
-                          child: Text(
-                            email,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              color: AppColors.muted,
-                            ),
-                          ),
-                        ),
-                      IconButton(
-                        tooltip: '练习历史',
-                        icon: const Icon(Icons.history),
-                        onPressed: _openHistory,
-                      ),
-                      PopupMenuButton<_DeskMenuAction>(
-                        tooltip: '账号',
-                        color: AppColors.paper,
-                        elevation: 2,
-                        icon: const Icon(
-                          Icons.more_horiz,
-                          color: AppColors.ink,
-                        ),
-                        onSelected: (_) => widget.auth.logout(),
-                        itemBuilder: (context) => const [
-                          PopupMenuItem(
-                            value: _DeskMenuAction.logout,
-                            child: Text('退出登录'),
-                          ),
-                        ],
-                      ),
-                    ],
+    final signingOut = widget.auth.signingOut;
+    return PopScope(
+      canPop: !_account && !signingOut,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _account && !signingOut) {
+          setState(() => _account = false);
+        }
+      },
+      child: Scaffold(
+        body: AbsorbPointer(
+          absorbing: signingOut,
+          child: _account
+              ? AccountPage(
+                  auth: widget.auth,
+                  drafts: widget.drafts,
+                  scope: _desk.scope,
+                  onHistory: _openHistory,
+                )
+              : _home(),
+        ),
+        bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
+            ? null
+            : NavigationBar(
+                selectedIndex: _account ? 1 : 0,
+                height: 64,
+                backgroundColor: AppColors.paper,
+                surfaceTintColor: Colors.transparent,
+                elevation: 0,
+                indicatorColor: AppColors.tint,
+                indicatorShape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                animationDuration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
+                onDestinationSelected: (index) {
+                  if (signingOut || _account == (index == 1)) return;
+                  FocusScope.of(context).unfocus();
+                  setState(() => _account = index == 1);
+                },
+                destinations: const [
+                  NavigationDestination(
+                    icon: Icon(Icons.home_outlined),
+                    selectedIcon: Icon(Icons.home),
+                    label: '首页',
                   ),
+                  NavigationDestination(
+                    icon: Icon(Icons.person_outline),
+                    selectedIcon: Icon(Icons.person),
+                    label: '我的',
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+
+  Widget _home() {
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final compact =
+        keyboard > 0 && MediaQuery.sizeOf(context).height - keyboard < 300;
+    return SafeArea(
+      bottom: false,
+      child: ListenableBuilder(
+        listenable: _desk,
+        builder: (context, _) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!compact)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 12, 12, 4),
+                child: Row(
+                  children: [
+                    const Wordmark(fontSize: 28),
+                    const Spacer(),
+                    IconButton(
+                      tooltip: '练习历史',
+                      icon: const Icon(Icons.history),
+                      onPressed: _openHistory,
+                    ),
+                  ],
                 ),
-                Expanded(child: _buildBody(context)),
-                ListenableBuilder(
-                  listenable: _generation,
-                  builder: (_, _) => _buildBottomBar(),
-                ),
-              ],
-            );
-          },
+              ),
+            Expanded(
+              key: const ValueKey('desk-content'),
+              child: _buildBody(context),
+            ),
+            if (!compact)
+              ListenableBuilder(
+                listenable: _generation,
+                builder: (_, _) => _buildBottomBar(),
+              ),
+          ],
         ),
       ),
     );
@@ -214,7 +264,10 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
         child: SizedBox(
           width: 22,
           height: 22,
-          child: CircularProgressIndicator(strokeWidth: 2),
+          child: CircularProgressIndicator(
+            strokeWidth: 2,
+            semanticsLabel: '加载今日词',
+          ),
         ),
       );
     }
@@ -235,6 +288,8 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
         }
       },
       child: SingleChildScrollView(
+        key: const PageStorageKey('desk-scroll'),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(24, 10, 24, 24),
         child: Column(
@@ -272,6 +327,14 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
                 ),
               ),
             ],
+            if (_desk.loadError != null && _desk.snapshot != null)
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _desk.loadError!,
+                  style: const TextStyle(color: AppColors.red),
+                ),
+              ),
             if (_desk.syncError != null) ...[
               const SizedBox(height: 12),
               Semantics(
@@ -327,11 +390,19 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
         ),
       );
     }
+    final selected = _desk.selectedKeys;
+    final recent = _desk.recentKeys;
     return Wrap(
       spacing: 8,
       runSpacing: 8,
       children: [
-        for (final item in items) _WordTile(controller: _desk, item: item),
+        for (final item in items)
+          _WordTile(
+            controller: _desk,
+            item: item,
+            selected: selected.contains(item.normalizedWord),
+            recent: recent.contains(item.normalizedWord),
+          ),
       ],
     );
   }
@@ -375,7 +446,7 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
     final info = widget.auth.session?.generation;
     if (info == null) return const SizedBox.shrink();
     final pending = _generation.pending;
-    if (!pending && (!_desk.loaded || _desk.loadError != null)) {
+    if (!pending && !_desk.loaded && _desk.snapshot == null) {
       return const SizedBox.shrink();
     }
     final reason = info.unavailableReason(_words);
@@ -471,7 +542,7 @@ class _SelectedPanel extends StatelessWidget {
                 TextButton(
                   key: const ValueKey('selection-clear'),
                   style: TextButton.styleFrom(
-                    minimumSize: const Size(44, 32),
+                    minimumSize: const Size(48, 48),
                     padding: const EdgeInsets.symmetric(horizontal: 8),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
@@ -484,6 +555,7 @@ class _SelectedPanel extends StatelessWidget {
           ClipRRect(
             borderRadius: BorderRadius.circular(2),
             child: LinearProgressIndicator(
+              semanticsLabel: '已选目标词',
               value: count / maxTargetWords,
               minHeight: 4,
               backgroundColor: AppColors.tint,
@@ -529,11 +601,14 @@ class _SelectedWordChip extends StatelessWidget {
     return Semantics(
       button: true,
       label: '移除 $word',
+      excludeSemantics: true,
+      onTap: onRemove,
       child: InkWell(
         key: ValueKey('selected-word-$word'),
         borderRadius: BorderRadius.circular(6),
         onTap: onRemove,
         child: Container(
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
           padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
           decoration: BoxDecoration(
             color: AppColors.tint,
@@ -543,13 +618,15 @@ class _SelectedWordChip extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                word,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: AppColors.ink,
-                  height: 1.3,
+              Flexible(
+                child: Text(
+                  word,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.ink,
+                    height: 1.3,
+                  ),
                 ),
               ),
               const SizedBox(width: 4),
@@ -572,6 +649,8 @@ class _TodayHeader extends StatelessWidget {
     final snapshot = controller.snapshot;
     final date = _formatStudyDate(snapshot?.studyDate ?? '');
     final showFilters = snapshot?.items.isNotEmpty ?? false;
+    final time = snapshot?.syncedAt?.toLocal();
+    final full = controller.selectedCount >= maxTargetWords;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -586,10 +665,22 @@ class _TodayHeader extends StatelessWidget {
               ),
             ],
             const Spacer(),
+            if (showFilters)
+              TextButton(
+                key: const ValueKey('study-batch-button'),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(48, 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                ),
+                onPressed: full || controller.syncing
+                    ? null
+                    : () => showBatchSelection(context, controller),
+                child: Text(full ? '已选满' : '批量选词'),
+              ),
             TextButton(
               key: const ValueKey('study-sync-button'),
               style: TextButton.styleFrom(
-                minimumSize: const Size(44, 36),
+                minimumSize: const Size(48, 48),
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
@@ -598,6 +689,15 @@ class _TodayHeader extends StatelessWidget {
             ),
           ],
         ),
+        if (time != null || snapshot?.possiblyIncomplete == true)
+          Text(
+            [
+              if (time != null)
+                '上次同步 ${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}',
+              if (snapshot?.possiblyIncomplete == true) '今日词可能不完整',
+            ].join(' · '),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
         if (showFilters) ...[
           const SizedBox(height: 10),
           _FilterBar(controller: controller),
@@ -632,7 +732,7 @@ class _FilterBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 38,
+      height: 54,
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: AppColors.tint,
@@ -642,6 +742,7 @@ class _FilterBar extends StatelessWidget {
         children: [
           for (final (value, label) in _options)
             Expanded(
+              flex: value == 'focus' ? 3 : 2,
               child: Semantics(
                 button: true,
                 selected: controller.filter == value,
@@ -650,7 +751,9 @@ class _FilterBar extends StatelessWidget {
                   borderRadius: BorderRadius.circular(6),
                   onTap: () => controller.setFilter(value),
                   child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 150),
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
                       color: controller.filter == value
@@ -684,33 +787,54 @@ class _FilterBar extends StatelessWidget {
 }
 
 class _WordTile extends StatelessWidget {
-  const _WordTile({required this.controller, required this.item});
+  const _WordTile({
+    required this.controller,
+    required this.item,
+    required this.selected,
+    required this.recent,
+  });
 
   final StudyDeskController controller;
   final StudyItem item;
+  final bool selected;
+  final bool recent;
 
   @override
   Widget build(BuildContext context) {
-    final selected = controller.selectedKeys.contains(item.normalizedWord);
-    final recent = controller.recentKeys.contains(item.normalizedWord);
-    final feedback = item.feedbackLabel;
+    final feedback = [
+      if (item.feedbackLabel.isNotEmpty) item.feedbackLabel,
+      if (item.isNew) '新学',
+      if (!item.isFinished) '未完成',
+      if (recent) '近期已选用',
+    ].join(' · ');
     final feedbackColor = switch (item.firstResponse) {
       'FORGET' => AppColors.red,
       'VAGUE' => AppColors.warning,
       _ => AppColors.muted,
     };
-    final label =
-        '${item.spelling}${feedback.isNotEmpty ? '，$feedback' : ''}${recent ? '，近期已选用' : ''}';
+    final label = [
+      item.spelling,
+      item.isNew ? '新学' : '复习',
+      item.isFinished ? '已完成' : '未完成',
+      if (item.feedbackLabel.isNotEmpty) item.feedbackLabel,
+      if (recent) '近期已选用',
+    ].join('，');
     return Semantics(
       button: true,
       selected: selected,
       label: label,
+      excludeSemantics: true,
+      onTap: () => controller.toggleWord(item.spelling),
       child: InkWell(
         key: ValueKey('study-word-${item.spelling}'),
         borderRadius: BorderRadius.circular(8),
         onTap: () => controller.toggleWord(item.spelling),
         child: Container(
-          constraints: const BoxConstraints(maxWidth: 240),
+          constraints: const BoxConstraints(
+            minWidth: 48,
+            minHeight: 48,
+            maxWidth: 240,
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
             color: selected ? AppColors.tint : AppColors.paper,
