@@ -1,5 +1,3 @@
-# Launch Screen Assets
+# 词境启动图
 
-You can customize the launch screen with your own desired assets by replacing the image files in this directory.
-
-You can also do it by opening your Flutter project's Xcode project with `open ios/Runner.xcworkspace`, selecting `Runner/Assets.xcassets` in the Project Navigator and dropping in the desired images.
+复用 Android 的 48、96、144 像素启动图标，分别对应 iOS 的 1x、2x、3x。背景在 LaunchScreen.storyboard 中使用与 Flutter 主题一致的米白色。
