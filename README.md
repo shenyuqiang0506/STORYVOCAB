@@ -2,7 +2,7 @@
 
 词境是一个在本机运行的英语词汇练习工具。它读取墨墨背单词的当日首次反馈，让你优先挑选「忘记」和「模糊」的词，生成或导入双语短文，再用挖空练习巩固。
 
-Flutter 学习端位于 [flutter_client/](flutter_client/README.md)，支持登录、今日选词、AI 生成短文、粘贴导入、双语精读、挖空练习、成绩复盘与历史重开。Android 和 iOS 固定连接[词境公网](https://momo.nifawh.xyz)，按[客户端说明](flutter_client/README.md#运行)即可启动，无需运行本地 Docker。
+Flutter 学习端位于 [flutter_client/](flutter_client/README.md)，支持登录、今日选词、AI 生成短文、粘贴导入、双语精读、挖空练习、成绩复盘、历史重开与个人中心。Android 和 iOS 固定连接[词境公网](https://momo.nifawh.xyz)，按[客户端说明](flutter_client/README.md#运行)即可启动，无需运行本地 Docker。
 
 ## 本地启动
 
