@@ -5,6 +5,7 @@ import {useReadingProgress} from './useReadingProgress';
 import {ReadingReview} from './ReadingReview';
 import {ReadingQuiz} from './ReadingQuiz';
 import {Icon} from './Icons';
+import {useListPreview} from './ListPreview';
 import {closeSpelling, isTargetWord, normalizeWord, readingSentences, segmentText, type Sentence} from '../../shared/cloze.mjs';
 import {renderEnglish} from './english';
 import {
@@ -106,6 +107,18 @@ function mergePracticeHistory(current: Result[], incoming: Result[]): Result[] {
     return [...byId.values()]
         .sort((a, b) => new Date(b.checked_at).getTime() - new Date(a.checked_at).getTime())
         .slice(0, 30);
+}
+
+function PracticeHistory({past}: {past: Result[]}) {
+    const {id, visible, toggle} = useListPreview(past, '条记录');
+    return <section className="surface">
+        <h2>练习记录</h2>
+        <ul className="simple-list" id={id}>{visible.map(item => <li key={item.attempt_id}>
+            {formatTime(item.checked_at)}
+            <strong>{item.correct_count} / {item.total_count}</strong>
+        </li>)}</ul>
+        {toggle}
+    </section>;
 }
 
 function Translation({text, error, load}: { text?: string; error?: string; load: () => void }) {
@@ -395,6 +408,8 @@ export function Practice({id, session}: { id: string; session: Session }) {
     const grades = new Map(score?.answer_items.map(item => [item.group_id, item.correct]));
     const quiz = mode === 'quiz' && !!story.questions?.length;
     const filling = mode === 'cloze' && !reveal;
+    const hasMeanings = story.vocabulary.some(item => item.meaning?.trim());
+    const showHints = hints && hasMeanings;
 
     function marks(word:string) {
         const labels = record?.reading_marks?.[normalizeWord(word)];
@@ -510,12 +525,16 @@ export function Practice({id, session}: { id: string; session: Session }) {
                 {quiz ? <ReadingQuiz key={id + String(retry)} retry={retry} onRetry={setRetry} record={record} draftKey={draftKey + ':comprehension'}
                     onScore={comprehension => setRecord(prev => prev?.id === id ? {...prev, comprehension} : prev)}/>
                     : <form onSubmit={check}>
-                    {filling && restored && <p className="muted small" role="status">已恢复上次作答。</p>}
-                    {filling && (!score || score.correct_count < score.total_count) && <p className="muted small">{score
-                        ? '错题旁为原文答案。「接近」表示差一个字母，仍计错。'
-                        : '回车跳到下一处未填空格，填完后再按回车检查。'}</p>}
-                    {filling && story.vocabulary.some(item => item.forms?.length) &&
-                        <p className="muted small">每个编号填一次，原形和文中词形均可。</p>}
+                    {filling && !score && <div className="cloze-help muted small">
+                        {restored && <span role="status">已恢复上次作答。</span>}
+                        <details>
+                            <summary>作答说明</summary>
+                            <p>相同编号只填一次。{story.vocabulary.some(item => item.forms?.length) && '原形和文中词形均可。'}
+                                按回车跳到下一处空格，填完后再按回车检查。</p>
+                        </details>
+                    </div>}
+                    {filling && score && score.correct_count < score.total_count &&
+                        <p className="muted small">错题旁为原文答案。「接近」表示差一个字母，仍计错。</p>}
                     <div key={mode} ref={reading} className="reading-text" role="region" aria-label="短文正文"
                          data-plain={mode === 'reading' && hideHighlights ? 'true' : undefined}
                          style={journal ? {'--reader-size':reader.options.size ? reader.options.size+'px' : undefined,
@@ -562,7 +581,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
                     <div className="button-row">
                         {filling && <button className="button primary" type="submit"
                                             disabled={busy}>{busy ? '检查中…' : '检查答案'}</button>}
-                        {!exam && !focused && <button className="button subtle" type="button" aria-pressed={hints}
+                        {!exam && !focused && hasMeanings && <button className="button subtle" type="button" aria-pressed={hints}
                                 onClick={() => setHints(!hints)}>{hints ? '隐藏提示' : '显示提示'}</button>}
                         {mode === 'reading' && !journal && <button className="button subtle" type="button" aria-pressed={hideHighlights}
                                                        onClick={() => setHideHighlights(v => !v)}>
@@ -608,20 +627,13 @@ export function Practice({id, session}: { id: string; session: Session }) {
                     </div>}
                 </div>}
             </section>
-            {!quiz && !exam && !focused && <aside className="practice-tools">
-                <section className="surface">
+            {!quiz && !exam && !focused && (showHints || past.length > 0) && <aside className="practice-tools">
+                {showHints && <section className="surface">
                     <h2>词义提示</h2>
-                    {hints ? <ol className="notes">{story.vocabulary.map(({word, meaning}) => <li
-                            key={word}>{meaning || '暂无释义'}</li>)}</ol> :
-                        <p className="muted">点击「显示提示」查看每组的中文释义。</p>}
-                </section>
-                <section className="surface">
-                    <h2>练习记录</h2>
-                    {past.length ? <ul className="simple-list">{past.map(item => <li
-                            key={item.attempt_id}>{formatTime(item.checked_at)}
-                            <strong>{item.correct_count} / {item.total_count}</strong></li>)}</ul> :
-                        <p className="muted">提交检查后，成绩会保存在这里。</p>}
-                </section>
+                    <ol className="notes">{story.vocabulary.map(({word, meaning}) =>
+                        <li key={word}>{meaning || '暂无释义'}</li>)}</ol>
+                </section>}
+                {past.length > 0 && <PracticeHistory past={past}/>}
             </aside>}
         </div>
     </>;

@@ -1,4 +1,4 @@
-import {Suspense, useEffect, useMemo, useRef, useState} from 'react';
+import {Suspense, useEffect, useId, useMemo, useRef, useState} from 'react';
 import {normalizeWord, segmentText} from '../../shared/cloze.mjs';
 import {examNames} from '../../shared/exam-paper.mjs';
 import {api, masteryLabels, message, type Reviews, type Session} from './api';
@@ -72,7 +72,11 @@ export default function PaperVocabulary({params,mode,version}:{params:URLSearchP
     const {value,status} = useResource<Listing>('/paper-words?'+query,refreshKey);
     const reviews = useResource<Reviews>('/reviews',refreshKey);
     const [category,setCategory] = useState<Category>(params.get('wrong')==='1'?'wrong':'all');
-    const [state,setState] = useState('');
+    const [state,setState] = useState<WordStatus | ''>('');
+    const [filtersOpen,setFiltersOpen] = useState(Boolean(!paper && (exam || year)));
+    const filterId = useId();
+    const applied = [!paper && Object.hasOwn(examNames,exam) && examNames[exam as keyof typeof examNames],
+        !paper && year && year+' 年',state && states[state]].filter(Boolean);
     const [search,setSearch] = useState('');
     const [selected,setSelected] = useState(new Set<string>());
     const [limit,setLimit] = useState(pageSize);
@@ -98,7 +102,9 @@ export default function PaperVocabulary({params,mode,version}:{params:URLSearchP
     const needle = normalizeWord(search);
     const chosen = rows.filter(({term})=>selected.has(term.word));
     const counts = {all:rows.length,new:0,wrong:0,pending:0,selected:chosen.length};
+    const statusCounts = {learned:0,unlearned:0,unknown:0};
     const matches = rows.filter(({term,candidate,status})=>{
+        statusCounts[status]++;
         if (candidate) counts.new++;
         if (term.wrong) counts.wrong++;
         if (term.pending) counts.pending++;
@@ -110,7 +116,12 @@ export default function PaperVocabulary({params,mode,version}:{params:URLSearchP
     });
     const allSelected = matches.length>0 && matches.every(({term})=>selected.has(term.word));
     const url = (where:string)=>'/exams?words='+where+(category==='wrong'?'&wrong=1':'');
-    function filter(key:string,val:string) {
+    function clearFilters() {
+        setState('');
+        setLimit(pageSize);
+        if (!paper && (exam || year)) navigate(url(scope),{replace:true,scroll:false});
+    }
+    function filter(key:'exam'|'year',val:string) {
         const next = new URLSearchParams(params);
         if (val) next.set(key,val); else next.delete(key);
         if (key==='exam') next.delete('year');
@@ -193,52 +204,64 @@ export default function PaperVocabulary({params,mode,version}:{params:URLSearchP
         {!paper && <nav className="terms-scope" aria-label="词频来源">
             {Object.entries(scopes).map(([key,label])=><a key={key} href={url(key)} aria-current={scope===key?'page':undefined}>{label}</a>)}
         </nav>}
-        <p className="muted small">{queue?'按原文词形复练，每轮最多 10 词。':
-            '只统计已交卷的当前版本。合并常见词形，略去常用虚词，重做不累加。'}</p>
-        {!paper && <div className="terms-filters">
-            <select aria-label="筛选考试" value={exam} onChange={e=>filter('exam',e.target.value)}>
-                <option value="">全部考试</option>
-                {Object.entries(examNames).map(([id,label])=><option key={id} value={id}>{label}</option>)}
-            </select>
-            <select aria-label="筛选年份" value={year} onChange={e=>filter('year',e.target.value)}>
-                <option value="">全部年份</option>
-                {value?.years.map(y=><option key={y} value={y}>{y} 年</option>)}
-            </select>
-            {(exam || year) && <a href={url(scope)}>清空筛选</a>}
+        {!status && rows.length > 0 && <div className="book-tabs" role="group" aria-label="真题词汇分类">
+            {(Object.keys(categories) as Category[]).map(key=><button key={key} aria-pressed={key===category}
+                onClick={()=>{setCategory(key);setLimit(pageSize);}}>{categories[key]} <span>{counts[key]}</span></button>)}
         </div>}
+        {((!status && rows.length > 0) || (!paper && (exam || year))) && <>
+            <div className="terms-search">
+                <label className="book-search"><Icon name="search" size={17}/><input type="search" aria-label="搜索真题词汇"
+                    value={search} placeholder="单词、词形或释义" onChange={e=>{setSearch(e.target.value);setLimit(pageSize);}}/></label>
+                <button className="button subtle" type="button" aria-expanded={filtersOpen} aria-controls={filterId}
+                    onClick={()=>setFiltersOpen(open=>!open)}>筛选<Icon name="back" size={16}/></button>
+            </div>
+            <div id={filterId} className="terms-filters" hidden={!filtersOpen}>
+                {!paper && <>
+                    <select aria-label="筛选考试" value={exam} disabled={!!busy} onChange={e=>filter('exam',e.target.value)}>
+                        <option value="">全部考试</option>
+                        {Object.entries(examNames).map(([id,label])=><option key={id} value={id}>{label}</option>)}
+                    </select>
+                    <select aria-label="筛选年份" value={year} disabled={!!busy} onChange={e=>filter('year',e.target.value)}>
+                        <option value="">全部年份</option>
+                        {value?.years.map(y=><option key={y} value={y}>{y} 年</option>)}
+                    </select>
+                </>}
+                {!status && rows.length > 0 && <select aria-label="筛选墨墨状态" value={state}
+                    onChange={e=>{setState(e.target.value as WordStatus | '');setLimit(pageSize);}}>
+                    <option value="">全部墨墨状态</option>
+                    {(Object.keys(states) as WordStatus[]).map(key=><option key={key} value={key}>{states[key]}（{statusCounts[key]}）</option>)}
+                </select>}
+                {!paper && chosen.length > 0 && <small>切换考试或年份会清空勾选。</small>}
+            </div>
+            {(filtersOpen || applied.length > 0) && <div className="terms-applied small">
+                {filtersOpen ? <span className="muted">{queue?'按原文词形复练，每轮最多 10 词。':
+                    '只统计已交卷的当前版本。合并常见词形，略去常用虚词，重做不累加。'}</span> : <span>{applied.join(' · ')}</span>}
+                {applied.length > 0 && <button className="text-button" type="button" disabled={!!busy} onClick={clearFilters}>清空筛选</button>}
+            </div>}
+        </>}
         {status || (value && (!rows.length ? <div className="book-empty">
             <h3>{queue?'当前没有可复练的词':'当前没有可统计的词汇'}</h3>
             <p>{queue?'交卷后，从「本卷词汇」中勾选单词加入清单。':''}作答或错题复练期间，该卷词汇暂时隐藏。</p>
             <a className="button subtle" href={queue?'/exams?words=public':back}>{queue?'去选词':'返回练习'}</a>
         </div> : <>
-            <div className="terms-query small">
-                {connected ? <>
-                    <span>{mode==='fixture'?'使用模拟墨墨学习记录。':'只发送去重排序后的单词。'}</span>
-                    <button className="text-button" disabled={!!busy} onClick={()=>void queryStatus()}>
-                        {busy==='query'?'正在查询…':statuses?'重新查询墨墨':'查询墨墨状态'}</button>
-                </> : <span><a href="/account">连接墨墨</a>后可对照学习状态。未查询的词保留为状态未知。</span>}
-            </div>
+            {category==='new' && <p className="muted small">墨墨未学，或状态未知且词境中尚未达到「基本掌握」的词。</p>}
+            {(category==='wrong'||category==='pending') && <p className="muted small">与错题关联，可能包含已学词。</p>}
             {reviews.status}
-            <div className="book-tabs" role="group" aria-label="真题词汇分类">
-                {(Object.keys(categories) as Category[]).map(key=><button key={key} aria-pressed={key===category}
-                    onClick={()=>{setCategory(key);setLimit(pageSize);}}>{categories[key]} <span>{counts[key]}</span></button>)}
-            </div>
-            {category==='new' && <p className="muted small">包含墨墨未学词，以及墨墨状态未知且词境中尚未达到熟悉或掌握的词。</p>}
-            {(category==='wrong'||category==='pending') && <p className="muted small">标记与错题关联的词，答错题不代表没学过该词。</p>}
-            <div className="terms-search">
-                <label className="book-search"><Icon name="search" size={17}/><input type="search" aria-label="搜索真题词汇" value={search}
-                    placeholder="搜单词、词形或释义" onChange={e=>{setSearch(e.target.value);setLimit(pageSize);}}/></label>
-                <select aria-label="筛选墨墨状态" value={state} onChange={e=>{setState(e.target.value);setLimit(pageSize);}}>
-                    <option value="">墨墨状态</option>
-                    {Object.entries(states).map(([key,label])=><option key={key} value={key}>{label}（{rows.filter(r=>r.status===key).length}）</option>)}
-                </select>
-            </div>
-            <div className="book-tools small">
-                <span>符合条件 {matches.length} 词</span>
-                {queue && matches.length>10 && <button className="text-button" disabled={!!busy}
-                    onClick={()=>check(matches.slice(0,10).map(r=>r.term.word),true)}>选前 10 词</button>}
-                <button className="text-button" disabled={!!busy || !matches.length}
-                    onClick={()=>check(matches.map(r=>r.term.word),!allSelected)}>{allSelected?'取消本组':'全选本组'}</button>
+            <div className="terms-actions">
+                <div className="terms-query small">
+                    {connected ? <>
+                        <button className="text-button" disabled={!!busy} onClick={()=>void queryStatus()}>
+                            {busy==='query'?'正在查询…':statuses?'重新查询墨墨':'查询墨墨状态'}</button>
+                        <span>{mode==='fixture'?'模拟学习记录':'仅发送去重排序后的单词'}</span>
+                    </> : <span><a href="/account">连接墨墨</a>后可查询学习状态</span>}
+                </div>
+                <div className="book-tools small">
+                    <span role="status">匹配 {matches.length} 词</span>
+                    {queue && matches.length>10 && <button className="text-button" disabled={!!busy}
+                        onClick={()=>check(matches.slice(0,10).map(r=>r.term.word),true)}>选前 10 词</button>}
+                    <button className="text-button" disabled={!!busy || !matches.length}
+                        onClick={()=>check(matches.map(r=>r.term.word),!allSelected)}>{allSelected?'取消本组':'全选本组'}</button>
+                </div>
             </div>
             {!matches.length && <p className="exam-empty">没有符合条件的词，试试其他分类或学习状态。</p>}
             {matches.slice(0,limit).map(({term,progress,status})=>{

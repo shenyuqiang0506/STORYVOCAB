@@ -31,7 +31,8 @@ body:has(.reading-review[open]) {overflow:hidden}
 .reading-report dl div {background:var(--tint); border-radius:var(--radius-control); padding:.8rem}
 .reading-report dt {font-size:var(--text-small); color:var(--muted)}
 .reading-report dd {margin:0; font-weight:650; color:var(--green); font-size:1.1rem}
-.reading-report p {font:1.2rem/1.6 var(--font-reading)}
+.review-words {display:flex; align-items:center; flex-wrap:wrap; gap:.3rem 1rem; margin-top:.4rem}
+.review-words span {font:1.2rem/1.6 var(--font-reading); overflow-wrap:anywhere}
 @media(max-width:560px) {
     .reading-review[open] {gap:.7rem}
     .review-settings label {display:grid; gap:.2rem; flex:1 1 8rem; min-width:0}

@@ -5,6 +5,7 @@ import {
 } from '../../shared/cloze.mjs';
 import {api, invalidateReviewsAndContexts, message, type MarkKind, type Practice, type Session, type StoryRecord} from './api';
 import {ReadingWords, type WordList} from './ReadingWords';
+import {WordPreview} from './ListPreview';
 import {categories} from './ReaderBar';
 import './reading-review.css';
 
@@ -199,11 +200,17 @@ export function ReadingReview({record,draftKey,active,complete,onScore,mode,onSa
                     <strong>读后词汇 · {unique.length} 词</strong>
                     <span>查看墨墨学习状态、反复出错词，批量收藏或练习</span>
                 </button>
-                {review.length > 0 && <><strong>建议复习</strong>
-                    <p lang="en">{review.slice(0,maxTargetWords).map(t=>t.text).join(' · ')}</p></>}
+                {review.length > 0 && <section>
+                    <strong>建议复习 · {review.length} 词</strong>
+                    <WordPreview className="review-words" words={review}>
+                        {term => <span lang="en" key={term.position}>{term.text}</span>}
+                    </WordPreview>
+                </section>}
                 <div className="button-row">
                     {current ? <button className="button primary" onClick={() => open('round')}>继续挖空练习</button> :
-                        !!review.length && <button className="button primary" onClick={() => start(review)}>练习这 {Math.min(review.length,maxTargetWords)} 个词</button>}
+                        !!review.length && <button className="button primary" onClick={() => start(review)}>
+                            {review.length > maxTargetWords ? `练前 ${maxTargetWords} 词` : `练习全部 ${review.length} 词`}
+                        </button>}
                     {!current && <button className="button subtle" onClick={() => open('choose')}>自己选词</button>}
                 </div>
             </div>}

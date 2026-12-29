@@ -1,20 +1,6 @@
-import {useId, useState} from 'react';
 import {feedback, type Statistics} from './api';
-import {Icon} from './Icons';
+import {useListPreview} from './ListPreview';
 import {useResource} from './useResource';
-
-const previewSize = 5;
-
-export function useWordPreview<T>(words: T[]) {
-    const id = useId();
-    const [expanded, setExpanded] = useState(false);
-    const visible = expanded ? words : words.slice(0, previewSize);
-    const toggle = words.length > previewSize && <button type="button" className="preview-toggle"
-        aria-controls={id} aria-expanded={expanded} onClick={() => setExpanded(open => !open)}>
-        {expanded ? '收起' : `查看全部 ${words.length} 词`} <Icon name="back" size={16}/>
-    </button>;
-    return {id, visible, toggle};
-}
 
 function FeedbackSummary({stats}: {stats: Statistics}) {
     const counts = Object.entries(stats.counts).filter(([, count]) => count > 0);
@@ -37,7 +23,7 @@ function FeedbackSummary({stats}: {stats: Statistics}) {
 }
 
 function DifficultWords({words}: {words: Statistics['difficult']}) {
-    const {id, visible, toggle} = useWordPreview(words);
+    const {id, visible, toggle} = useListPreview(words, '词');
     return <section className="report-difficult">
         <h3>近期难词</h3>
         <ul id={id}>

@@ -11,11 +11,9 @@ import {
     formatTime,
     initialSession,
     masteryLabels,
-    masteryLevels,
     message,
     prefetchInitialData,
     type History,
-    type MasteryLevel,
     type Reviews,
     type Session
 } from './api';
@@ -23,6 +21,8 @@ import {BrandMark, Icon} from './Icons';
 import {sectionFor, sections} from './navigation';
 import {ExamWordsProvider} from './ExamWords';
 import {Platform} from './Platform';
+import {MasteryTiers} from './MasteryTiers';
+import {WordPreview} from './ListPreview';
 import {ChunkBoundary, lazyWithRetry} from './lazy';
 import {Practice} from './Practice';
 import {navigate, useLocation} from './router';
@@ -188,7 +188,6 @@ function HistoryPage({session, search}: { session: Session; search: string }) {
     const page = useMemo(() => Math.max(1, Number(new URLSearchParams(search).get('page')) || 1), [search]);
     const [history, setHistory] = useState<History | null>(null);
     const [reviews, setReviews] = useState<Reviews | null>(null);
-    const [activeTier, setActiveTier] = useState<MasteryLevel | null>(null);
     const [lookup, setLookup] = useState<string | null>(null);
     const [error, setError] = useState('');
     const [deleting, setDeleting] = useState<string | null>(null);
@@ -218,10 +217,6 @@ function HistoryPage({session, search}: { session: Session; search: string }) {
     const masteryByKey = useMemo(() => new Map(
         (reviews?.mastery ?? []).map(item => [item.key, item])
     ), [reviews]);
-    const tierWords = useMemo(
-        () => activeTier ? (reviews?.mastery ?? []).filter(item => item.level === activeTier) : [],
-        [reviews, activeTier]
-    );
 
     async function deleteStory(id: string, title: string) {
         if (!window.confirm(`永久删除「${title}」及其练习成绩？`)) return;
@@ -245,43 +240,17 @@ function HistoryPage({session, search}: { session: Session; search: string }) {
     }
 
     return <>
-        <header className="page-header"><h1><Icon name="history" size={30}/>练习历史</h1>
-            <p>重开已保存的短文，或点击任意已练单词查看一词多境与掌握度。</p></header>
+        <header className="page-header"><h1><Icon name="history" size={30}/>练习历史</h1></header>
         {reviews && reviews.mastery_counts.total > 0 &&
             <section className="surface mastery-panel" aria-label="个人词库掌握度">
-                <div className="section-head mastery-head">
-                    <div>
-                        <h2 className="mastery-title">个人词库掌握度 · 共 {reviews.mastery_counts.total} 词</h2>
-                        <p className="muted small">点击下方档位筛选单词，点击单词查看历史原句与多语境词义</p>
-                    </div>
-                </div>
-                <div className="mastery-tiers" role="group" aria-label="掌握度梯队">
-                    {masteryLevels.map(level => {
-                        const open = activeTier === level;
-                        return <button key={level} type="button"
-                                       className="mastery-tier-btn"
-                                       data-level={level}
-                                       aria-pressed={open}
-                                       onClick={() => setActiveTier(open ? null : level)}>
-                        <span className="mastery-tier-label">
-                            <i className="mastery-dot" data-level={level} aria-hidden="true"/>
-                            <span>{masteryLabels[level]}</span>
-                        </span>
-                            <strong
-                                className="mastery-tier-count">{reviews.mastery_counts[level]}<small>词</small></strong>
-                        </button>;
-                    })}
-                </div>
-                {activeTier && <div className="mastery-drawer">
-                    {tierWords.length > 0 ? <div className="word-tray">
-                        {tierWords.map(item => <button key={item.key} type="button" className="word-chip"
-                                                       onClick={() => setLookup(item.word)}>
-                            <i className="mastery-dot" data-level={item.level} aria-hidden="true"/>
-                            <span lang="en">{item.word}</span>
-                            <small className="muted">{Math.round(item.accuracy * 100)}%</small>
-                        </button>)}
-                    </div> : <p className="muted small">该档位当前暂无单词。</p>}
-                </div>}
+                <h2 className="mastery-title">词库掌握度 · {reviews.mastery_counts.total} 词</h2>
+                <MasteryTiers reviews={reviews}>{item =>
+                    <button key={item.key} type="button" className="word-chip" onClick={() => setLookup(item.word)}>
+                        <i className="mastery-dot" data-level={item.level} aria-hidden="true"/>
+                        <span lang="en">{item.word}</span>
+                        <small className="muted">{Math.round(item.accuracy * 100)}%</small>
+                    </button>}
+                </MasteryTiers>
             </section>}
         <section className="surface" aria-label="历史短文">
             {error && <p className="error" role="alert">{error}</p>}
@@ -302,8 +271,8 @@ function HistoryPage({session, search}: { session: Session; search: string }) {
                             </button>
                         </div>
                     </div>
-                    <div className="history-words">
-                        {item.input_words.map(word => {
+                    <WordPreview words={item.input_words} className="history-words">
+                        {word => {
                             const m = masteryByKey.get(normalizeWord(word));
                             return <button key={word} type="button" className="history-word-tag"
                                            title={m ? `${masteryLabels[m.level]}（正确率 ${Math.round(m.accuracy * 100)}%）· 点击查看一词多境` : '点击查看词典与一词多境'}
@@ -311,13 +280,13 @@ function HistoryPage({session, search}: { session: Session; search: string }) {
                                 {m && <i className="mastery-dot" data-level={m.level} aria-hidden="true"/>}
                                 <span lang="en">{word}</span>
                             </button>;
-                        })}
-                    </div>
+                        }}
+                    </WordPreview>
                 </div>
             </li>)}</ul>}
-            <div className="button-row">{page > 1 &&
+            {(page > 1 || history?.has_more) && <div className="button-row">{page > 1 &&
                 <a className="button subtle" href={`/history?page=${page - 1}`}>上一页</a>}
-                {history?.has_more && <a className="button subtle" href={`/history?page=${page + 1}`}>下一页</a>}</div>
+                {history?.has_more && <a className="button subtle" href={`/history?page=${page + 1}`}>下一页</a>}</div>}
         </section>
         {lookup && <ChunkBoundary key={lookup} onDismiss={() => setLookup(null)}>
             <Suspense fallback={null}>

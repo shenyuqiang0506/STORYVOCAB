@@ -192,6 +192,11 @@
 .preview-toggle:hover {background: var(--tint)}
 .preview-toggle .ui-icon {transform: rotate(-90deg)}
 .preview-toggle[aria-expanded=true] .ui-icon {transform: rotate(90deg)}
+.history-words .preview-toggle, .word-tray .preview-toggle, .review-words .preview-toggle {
+    position: static; width: auto; min-height: var(--compact-height); border: 0;
+    padding: .15rem .35rem; gap: .2rem; border-radius: var(--radius-small); font-size: var(--text-small);
+}
+.history-words .preview-toggle {min-height: 1.75rem; font-size: var(--text-caption)}
 
 @media (max-width: 1020px) {
     .study-nav {gap: .75rem}

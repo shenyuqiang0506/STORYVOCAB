@@ -2,7 +2,9 @@ import {Suspense, useDeferredValue, useEffect, useMemo, useRef, useState, type F
 import {goalList, lists, planWordAddition, randomWords, recommendWords, selectable, type ListId} from '../../shared/study-plan.mjs';
 import {ListPicker, ListStatus, useExamWords} from './ExamWords';
 import {currentGoal} from './StudyGoal';
-import {FeedbackReport, useWordPreview} from './FeedbackReport';
+import {FeedbackReport} from './FeedbackReport';
+import {MasteryTiers} from './MasteryTiers';
+import {useListPreview} from './ListPreview';
 import {Icon} from './Icons';
 import {ChunkBoundary, lazyWithRetry} from './lazy';
 import {navigate, useLocation} from './router';
@@ -27,10 +29,8 @@ import {
     formatTime,
     invalidateReviewsAndContexts,
     masteryLabels,
-    masteryLevels,
     message,
     type MasteryItem,
-    type MasteryLevel,
     type Reviews,
     type Session,
     type StudyItem,
@@ -54,7 +54,7 @@ function RecentDifficult({selected, busy, toggle, add}: {
     selected: Set<string>; busy: boolean; toggle: (word: string) => void; add: (words: string[]) => void
 }) {
     const {value, status} = useResource<{items: DifficultWord[]}>('/study/recent-difficult');
-    const {id, visible, toggle: previewToggle} = useWordPreview(value?.items ?? []);
+    const {id, visible, toggle: previewToggle} = useListPreview(value?.items ?? [], '词');
     if (status) return status;
     if (!visible.length) return null;
     const batch = visible.filter(item => !selected.has(normalizeWord(item.spelling))).slice(0, Math.min(10, maxTargetWords - selected.size));
@@ -181,11 +181,6 @@ function MasteryOverview({reviews, selected, busy, flashOpen, toggle, onLookup, 
     onOpenFlash: () => void;
 }) {
     const [expanded, setExpanded] = useState(false);
-    const [activeTier, setActiveTier] = useState<MasteryLevel | null>(null);
-    const filtered = useMemo(
-        () => activeTier && reviews ? reviews.mastery.filter(item => item.level === activeTier) : [],
-        [reviews, activeTier]
-    );
     if (!reviews || reviews.mastery_counts.total === 0) return null;
     const {mastery_counts, flash_available, due, next_date} = reviews;
     const showFlashTrigger = due.length === 0 && !flashOpen && flash_available > 0;
@@ -206,45 +201,24 @@ function MasteryOverview({reviews, selected, busy, flashOpen, toggle, onLookup, 
                 错词闪练 · {Math.min(8, flash_available)} 词
             </button>}
         </div>
-        {expanded && <div className="mastery-tiers" role="group" aria-label="按掌握度筛选词库">
-            {masteryLevels.map(level => {
-                const count = mastery_counts[level];
-                const open = activeTier === level;
-                return <button key={level} type="button"
-                               className="mastery-tier-btn"
-                               data-level={level}
-                               aria-pressed={open}
-                               onClick={() => setActiveTier(open ? null : level)}>
-                    <span className="mastery-tier-label">
-                        <i className="mastery-dot" data-level={level} aria-hidden="true"/>
-                        <span>{masteryLabels[level]}</span>
-                    </span>
-                    <strong className="mastery-tier-count">{count}<small>词</small></strong>
-                </button>;
-            })}
-        </div>}
-        {expanded && activeTier && <div className="mastery-drawer">
-            {filtered.length > 0 ? <div className="word-tray">
-                {filtered.map(item => {
-                    const isPicked = selected.has(item.key);
-                    const atLimit = !isPicked && selected.size >= maxTargetWords;
-                    return <span key={item.key} className="word-chip mastery-word-chip" data-level={item.level}>
-                        <button type="button" className="word-lookup" lang="en" onClick={() => onLookup(item.word)}
-                                aria-label={`查询 ${item.word} 的一词多境`}>
-                            {item.word}
-                        </button>
-                        <small className="mastery-chip-acc">{Math.round(item.accuracy * 100)}%</small>
-                        <button type="button" className="word-remove mastery-chip-action"
-                                disabled={busy || atLimit}
-                                title={isPicked ? `从已选中移除 ${item.word}` : atLimit ? '已选满 30 词' : '加入今日选词'}
-                                aria-label={isPicked ? `移除 ${item.word}` : `选入 ${item.word}`}
-                                onClick={() => toggle(item.word)}>
-                            <Icon name={isPicked ? 'check' : 'plus'} size={16}/>
-                        </button>
-                    </span>;
-                })}
-            </div> : <p className="muted small">该档位当前暂无单词。</p>}
-        </div>}
+        {expanded && <MasteryTiers reviews={reviews}>{item => {
+            const isPicked = selected.has(item.key);
+            const atLimit = !isPicked && selected.size >= maxTargetWords;
+            return <span key={item.key} className="word-chip mastery-word-chip" data-level={item.level}>
+                <button type="button" className="word-lookup" lang="en" onClick={() => onLookup(item.word)}
+                        aria-label={`查询 ${item.word} 的一词多境`}>
+                    {item.word}
+                </button>
+                <small className="mastery-chip-acc">{Math.round(item.accuracy * 100)}%</small>
+                <button type="button" className="word-remove mastery-chip-action"
+                        disabled={busy || atLimit}
+                        title={isPicked ? `从已选中移除 ${item.word}` : atLimit ? '已选满 30 词' : '加入今日选词'}
+                        aria-label={isPicked ? `移除 ${item.word}` : `选入 ${item.word}`}
+                        onClick={() => toggle(item.word)}>
+                    <Icon name={isPicked ? 'check' : 'plus'} size={16}/>
+                </button>
+            </span>;
+        }}</MasteryTiers>}
     </section>;
 }
 

@@ -506,10 +506,6 @@ summary {
     font-size: var(--text-subhead);
 }
 
-.mastery-head p {
-    margin-top: .18rem;
-}
-
 .small-button {
     min-height: var(--compact-height);
     padding: .35rem .78rem;
@@ -1362,6 +1358,21 @@ summary {
     gap: var(--section-gap);
 }
 
+.practice-tools > :only-child {
+    grid-column: 1 / -1;
+}
+
+.cloze-help {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: .35rem 1rem;
+}
+
+.cloze-help details[open] p {
+    margin-top: .3rem;
+}
+
 .score-actions {
     display: flex;
     justify-content: space-between;
@@ -1641,11 +1652,13 @@ summary {
 .history-words {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: .3rem .45rem;
 }
 
 .history-word-tag {
     display: inline-flex;
+    min-height: 1.75rem;
     max-width: 100%;
     overflow-wrap: anywhere;
     align-items: center;
