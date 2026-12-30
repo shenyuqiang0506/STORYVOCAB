@@ -6,6 +6,15 @@
 
 未交卷时可从首页右上角或「我的 → 练习历史」重新打开文章，点「继续挖空练习」恢复本机答案。断线重试沿用同一提交编号，改动答案后使用新编号。提交成功后清除该篇的作答草稿。
 
+## V3.0 手机功能
+
+- **离线阅读**　在精读页点下载，到「阅读 → 离线阅读」打开副本。断网启动时可从连接提示页进入。退出登录会移除本次会话的离线副本。
+- **发音与听写**　点单词旁的扬声器听发音，或点精读页的耳机逐句跟读、慢速回放和听写目标词。
+- **分享与拍照**　在其他应用选中正文后分享给词境，或点首页相机选择拍照、相册或手动粘贴。校对正文，选取 2–30 个目标词，最后点「导入短文」。
+- **学习提醒与小组件**　在「我的 → 学习提醒」选择每天的提醒时间。系统桌面可添加词境小组件，直达离线阅读或导入。
+
+签名配置、离线同步行为和设备验收方法见 [V3.0 手机功能](docs/v3-mobile.md)。
+
 ## V2.0 考试训练
 
 - **考试**　底部「考试」可选四六级、考研英语一和英语二的专项、公开卷或私密卷。点筛选图标选择考试，公开卷和私密卷还可按年份、卷名或卷别查找。在精读页，有至少 10 个目标词时可尝试「选词填空 · 15 选 10」。
@@ -74,7 +83,7 @@ flutter run -d "iPhone 18 Pro"
 - `xcode-select -p` 应指向完整 Xcode。若显示 `/Library/Developer/CommandLineTools`，在 Xcode 的 Settings → Locations → Command Line Tools 选择已安装的 Xcode，重启 IDE。
 - 本机 Xcode 27.2 使用 DeviceHub 管理模拟器。用 `xcrun simctl list devices available` 查看设备，可执行 `xcrun simctl boot "iPhone 18 Pro"` 启动关机状态的设备，再打开 DeviceHub。若列表为空，在 Xcode 的 Settings → Components 安装 iOS 运行时。
 
-模拟器调试无需开发者签名。使用真机时，打开 `ios/Runner.xcworkspace`，在 Runner 的 Signing & Capabilities 中配置自己的 Team 和可用的 Bundle ID。
+模拟器调试无需开发者签名。使用真机时，打开 `ios/Runner.xcworkspace`，为 Runner、ShareExtension、StudyWidget 配置同一 Team 和可用的 Bundle ID，并为 Runner 与 ShareExtension 配置[同一个 App Group](docs/v3-mobile.md)。
 
 ### Android
 
@@ -100,7 +109,7 @@ flutter build apk --debug
 
 挖空规则变化时，运行 `node tool/cloze_fixtures.mjs`，对照 [Node 规则](../shared/cloze.mjs)检查生成的测试样本后再执行 `flutter test`。
 
-在专用模拟器上执行八组流程测试，覆盖考试续答与错题复练、私密导入与真题词汇、外刊收藏与原句复练、墨墨预览与核对、批量选词、账号与历史分页、AI 生成与取消、导入与练习复盘。设备 ID 替换为 `flutter devices` 中的值。测试使用内存账号和模拟接口，不会写入公网。两端共享测试构建目录，逐台运行。测试结束后用上面的构建命令重新生成正常应用。
+在专用模拟器上执行十组流程测试，覆盖本机离线读写和系统提醒查询、校对选词与听写、考试续答与错题复练、私密导入与真题词汇、外刊收藏与原句复练、墨墨预览与核对、批量选词、账号与历史分页、AI 生成与取消、导入与练习复盘。设备 ID 替换为 `flutter devices` 中的值。测试使用内存账号和模拟接口，不会写入公网。两端共享测试构建目录，逐台运行。测试结束后用上面的构建命令重新生成正常应用。
 
 ```sh
 flutter test integration_test/practice_test.dart -d <设备ID>
@@ -118,7 +127,7 @@ adb devices
 adb -s <设备ID> install app-debug.apk
 ```
 
-安装提示签名不一致时，先确认设备是否装过另一套签名的同名应用。换用全新模拟器可保留旧设备的草稿。考试训练调试包在 `build/v20/`，阅读与词汇调试包在 `build/v15/`，早期版本的校验信息见 [P6 验收记录](docs/p6-acceptance.md)。
+安装提示签名不一致时，先确认设备是否装过另一套签名的同名应用。换用全新模拟器可保留旧设备的草稿。手机功能调试包在 `build/v30/`，考试训练调试包在 `build/v20/`，阅读与词汇调试包在 `build/v15/`，早期版本的校验信息见 [P6 验收记录](docs/p6-acceptance.md)。
 
 **App 内的操作会写入线上数据。** 联调时使用专用测试账号，可手动添加 `art` 和 `recall`，填写标题，粘贴 `I recall the art we saw.` 并导入。精读后开始练习，原文的第一空应标为 2，第二空标为 1。先答对两个词，再重练并只答对一个，核对成绩依次为 2/2 和 1/2。用同一账号登录公网 Web 可核对记录。
 
