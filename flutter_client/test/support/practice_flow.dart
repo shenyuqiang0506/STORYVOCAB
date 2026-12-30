@@ -68,6 +68,7 @@ Future<void> runPracticeFlow(WidgetTester tester) async {
   await tester.pageBack();
   await tester.pumpAndSettle();
   expect(find.text('已选 2 / 30'), findsOneWidget);
+  expect(find.text('The Saturday Sketch'), findsOneWidget);
   await tap(find.byTooltip('练习历史'));
   await tap(find.text('The Saturday Sketch'));
   expect(find.text('开始挖空练习'), findsOneWidget);

@@ -54,6 +54,25 @@ StudyDeskController _desk({
 }
 
 void main() {
+  test('跨日刷新失败时不回填旧请求，保留用户已选目标词', () async {
+    final api = FakeStudyApi(snapshot: connectedSnapshot());
+    final desk = _desk(api: api);
+    await desk.init();
+    desk.addManual('library');
+    final yesterday = desk.syncToday();
+    api.fetchError = ApiException('当天数据暂不可用');
+    await desk.startNewDay();
+    await yesterday;
+    expect(desk.snapshot, isNull);
+    expect(desk.loadError, '当天数据暂不可用');
+    expect(desk.selectedKeys, {'library'});
+    api.fetchError = null;
+    api.snapshot = const StudySnapshot(studyDate: '2026-12-29');
+    await desk.loadToday();
+    expect(desk.snapshot?.studyDate, '2026-12-29');
+    expect(desk.loadError, isNull);
+    desk.dispose();
+  });
   test('全部筛选中先去重再截取，排除已选项并保留释义，近期词可手动加入', () async {
     final drafts = MemoryStudyDraftStore(
       selections: {

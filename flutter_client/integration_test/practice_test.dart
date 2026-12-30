@@ -5,6 +5,7 @@ import 'package:storyvocab_flutter/features/mobile/offline_library.dart';
 import 'package:storyvocab_flutter/features/story/story.dart';
 
 import '../test/support/batch_flow.dart';
+import '../test/support/today_flow.dart';
 import '../test/support/exam_flow.dart';
 import '../test/support/learning_flow.dart';
 import '../test/support/mobile_flow.dart';
@@ -15,6 +16,7 @@ import '../test/support/generation_flow.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('学习目标冲突、今日进度与难词复练', runTodayFlow);
   testWidgets('读取系统提醒并在本机重新打开离线副本', (tester) async {
     final minutes = await MobileTools.reminder();
     expect(minutes, anyOf(isNull, inInclusiveRange(0, 1439)));
