@@ -4,6 +4,7 @@ import 'package:storyvocab_flutter/features/story/story.dart';
 import 'package:storyvocab_flutter/features/practice/practice.dart';
 import 'package:storyvocab_flutter/app/app.dart';
 import 'package:storyvocab_flutter/features/learning/learning_api.dart';
+import 'package:storyvocab_flutter/features/mobile/offline_library.dart';
 import 'package:storyvocab_flutter/core/models/session.dart';
 import 'package:storyvocab_flutter/core/models/vocabulary.dart';
 import 'package:storyvocab_flutter/core/network/api_client.dart';
@@ -119,10 +120,12 @@ class FakeAuthApi implements AuthApi {
 AuthController buildController({
   FakeAuthApi? api,
   MemoryCredentialStore? credentials,
+  OfflineLibrary? library,
 }) {
   final store = credentials ?? MemoryCredentialStore();
   final client = ApiClient(credentials: store);
   return AuthController(
+    library: library,
     client: client,
     api: api ?? FakeAuthApi(),
     credentials: store,
