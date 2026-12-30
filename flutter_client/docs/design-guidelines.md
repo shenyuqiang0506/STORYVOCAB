@@ -104,7 +104,7 @@
 
 ## iOS 液态玻璃
 
-**计划状态**　作为 [V3.5 设计专项](development-plan.md#ios-设计专项)，先在 iOS 26 及以上系统试做。现有版本尚未启用。Apple 将 Liquid Glass 用于悬浮在内容上的导航与操作控件，适合词境的底部导航和精读工具栏。[Apple 材质指南](https://developer.apple.com/design/human-interface-guidelines/materials) · [UIKit 导航与工具栏示例](https://developer.apple.com/videos/play/wwdc2025/284/)
+**原型状态**　[P8 原生导航](p8-today.md#ios-导航原型)可在 iOS 26 及以上系统通过构建开关试用，默认关闭。精读工具栏与真机评估按 [V3.5 设计专项](development-plan.md#ios-设计专项)推进。Apple 将 Liquid Glass 用于悬浮在内容上的导航与操作控件，适合词境的底部导航和精读工具栏。[Apple 材质指南](https://developer.apple.com/design/human-interface-guidelines/materials) · [UIKit 导航与工具栏示例](https://developer.apple.com/videos/play/wwdc2025/284/)
 
 | 场景 | 设计决定 | 需要验证 |
 | --- | --- | --- |
@@ -115,8 +115,8 @@
 
 ### 原型与验收
 
-1. **先验证导航。** [学习台](../lib/features/study/study_desk_page.dart)使用 Flutter 的 `NavigationBar`，[精读页](../lib/features/story/story_page.dart)使用 `AppBar`。Flutter 自行绘制这些控件，单独升级 Xcode 不会让它们自动采用原生玻璃材质。[Flutter 控件渲染说明](https://docs.flutter.dev/resources/faq)
-2. **按系统能力接入。** 使用支持 iOS 26 的 SDK 和运行时可用性判断。先验证通过 Flutter 平台视图承载 UIKit 导航控件，检查背景是否能正确呈现下方滚动的 Flutter 内容。若效果依赖完整的原生导航容器，再评估宿主集成成本。Flutter 负责页面和选中状态，避免同时出现两套导航。保持原有最低系统版本。[Flutter iOS 平台视图](https://docs.flutter.dev/platform-integration/ios/platform-views)
+1. **先验证导航。** [学习台导航](../lib/features/study/study_navigation.dart)默认使用 Flutter 的 `NavigationBar`，原型通过 `UiKitView` 承载系统 `UITabBar`，[精读页](../lib/features/story/story_page.dart)使用 `AppBar`。Flutter 自行绘制这些控件，单独升级 Xcode 不会让它们自动采用原生玻璃材质。[Flutter 控件渲染说明](https://docs.flutter.dev/resources/faq)
+2. **按系统能力接入。** 使用支持 iOS 26 的 SDK 和运行时可用性判断。在「我的」长列表检查材质是否能正确呈现下方滚动的 Flutter 内容，并核对最后一项的安全区与点击范围。若效果依赖完整的原生导航容器，再评估宿主集成成本。Flutter 负责页面和选中状态，避免同时出现两套导航。保持原有最低系统版本。[Flutter iOS 平台视图](https://docs.flutter.dev/platform-integration/ios/platform-views)
 3. **保持原有视觉规则。** 只采用系统材质自身的表现。禁止手绘渐变、高光描边、发光、玻璃卡片堆叠和全屏模糊。米白纸面、深绿操作色、英文衬线和目标词强调保持不变。背景无法正确合成时保留原有实色控件。
 4. **跟随辅助功能。** 测试「降低透明度」「增强对比度」「减弱动态效果」、大字号和旁白。优先使用系统响应，必要时改为不透明背景。减少自定义运动，确保旁白只读出一组控件，选中态不只靠颜色传达。[Apple 对 Liquid Glass 辅助功能的说明](https://developer.apple.com/videos/play/wwdc2025/219/)
 5. **用相同任务对照。** 在支持的 iPhone 真机上，用同一篇长文和相同字号对比原界面与原型。记录滚动、切换底部标签、输入、侧滑返回及旋转时的帧耗时、卡顿、误触和遮挡，附截图与设备信息。同步回归旧版 iOS 和 Android。出现持续掉帧、文字难辨、手势冲突或重复语义时，相关界面沿用原控件，单独记录待修问题。
