@@ -1,18 +1,21 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/network/api_exception.dart';
+import '../exams/exam_preferences.dart';
 import 'learning_api.dart';
 import '../mobile/offline_library.dart';
 
 class LearningScope extends InheritedWidget {
-  const LearningScope({
+  LearningScope({
+    ExamPreferences? examPreferences,
     super.key,
     required this.api,
     this.library,
     required this.canWrite,
     this.canTranslate = false,
     required super.child,
-  });
+  }) : examPreferences = examPreferences ?? ExamPreferences();
+  final ExamPreferences examPreferences;
   final LearningApi api;
   final OfflineLibrary? library;
   final bool canWrite;
@@ -23,6 +26,7 @@ class LearningScope extends InheritedWidget {
       context.dependOnInheritedWidgetOfExactType<LearningScope>();
   @override
   bool updateShouldNotify(LearningScope oldWidget) =>
+      oldWidget.examPreferences != examPreferences ||
       oldWidget.canWrite != canWrite ||
       oldWidget.canTranslate != canTranslate ||
       oldWidget.library != library ||

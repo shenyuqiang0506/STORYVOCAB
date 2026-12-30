@@ -5,6 +5,7 @@ import '../learning/learning_scope.dart';
 import 'attempt_controller.dart';
 import 'exam_models.dart';
 import 'exam_files.dart';
+import 'exam_settings_page.dart';
 import 'exam_widgets.dart';
 import 'mistakes_page.dart';
 import 'paper_words_page.dart';
@@ -25,6 +26,14 @@ class PaperPage extends StatelessWidget {
     final api = LearningScope.of(context).api.exams;
     return Scaffold(
       appBar: AppBar(
+        actions: [
+          if (mistake == null)
+            IconButton(
+              tooltip: '答题设置',
+              onPressed: () => ExamSettingsPage.open(context),
+              icon: const Icon(Icons.tune),
+            ),
+        ],
         title: Text(
           mistake != null
               ? '错题解析'
@@ -532,7 +541,7 @@ class _SessionState extends State<_Session> {
           const ListeningAudio(),
         Expanded(
           child: QuestionView(
-            key: ValueKey((_index, c.attempt.finished)),
+            key: ValueKey((sheet.questions[_index].section, c.finished)),
             sheet: sheet,
             index: _index,
             answers: c.answers,

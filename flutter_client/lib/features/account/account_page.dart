@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../app/theme.dart';
+import '../exams/exam_settings_page.dart';
 import '../mobile/reminder_page.dart';
 import '../../core/models/session.dart';
 import '../../core/storage/study_draft_store.dart';
@@ -146,6 +147,12 @@ class _AccountPageState extends State<AccountPage> {
                   ),
                   leading: const Icon(Icons.notifications_none),
                   title: const Text('学习提醒'),
+                  trailing: const Icon(Icons.chevron_right),
+                ),
+                ListTile(
+                  onTap: () => ExamSettingsPage.open(context),
+                  leading: const Icon(Icons.tune),
+                  title: const Text('答题设置'),
                   trailing: const Icon(Icons.chevron_right),
                 ),
                 ListTile(

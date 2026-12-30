@@ -40,6 +40,7 @@ Future<void> main() async {
       storyApi: stories,
       generationApi: HttpGenerationApi(client),
       drafts: drafts,
+      preferences: sharedPreferences,
     ),
   );
 }

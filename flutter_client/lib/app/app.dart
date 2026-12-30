@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/storage/study_draft_store.dart';
 import '../features/auth/auth_controller.dart';
 import '../features/auth/login_page.dart';
 import '../features/auth/startup_error_page.dart';
+import '../features/exams/exam_preferences.dart';
 import '../features/generation/generation_api.dart';
 import '../features/story/story_api.dart';
 import '../features/study/data/study_api.dart';
@@ -22,6 +24,7 @@ class StoryVocabApp extends StatefulWidget {
     required this.storyApi,
     required this.generationApi,
     required this.drafts,
+    this.preferences,
   });
 
   final AuthController controller;
@@ -30,12 +33,21 @@ class StoryVocabApp extends StatefulWidget {
   final StoryApi storyApi;
   final GenerationApi generationApi;
   final StudyDraftStore drafts;
+  final SharedPreferences? preferences;
 
   @override
   State<StoryVocabApp> createState() => _StoryVocabAppState();
 }
 
 class _StoryVocabAppState extends State<StoryVocabApp> {
+  late final _examPreferences = ExamPreferences(widget.preferences);
+
+  @override
+  void dispose() {
+    _examPreferences.dispose();
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -56,6 +68,7 @@ class _StoryVocabAppState extends State<StoryVocabApp> {
           theme: AppTheme.light(),
           builder: (context, child) => LearningScope(
             api: widget.learning,
+            examPreferences: _examPreferences,
             library: controller.library,
             canTranslate:
                 session != null &&
