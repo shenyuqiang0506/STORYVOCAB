@@ -2,16 +2,19 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/network/api_exception.dart';
 import 'learning_api.dart';
+import '../mobile/offline_library.dart';
 
 class LearningScope extends InheritedWidget {
   const LearningScope({
     super.key,
     required this.api,
+    this.library,
     required this.canWrite,
     this.canTranslate = false,
     required super.child,
   });
   final LearningApi api;
+  final OfflineLibrary? library;
   final bool canWrite;
   final bool canTranslate;
   static LearningScope of(BuildContext context) =>
@@ -22,6 +25,7 @@ class LearningScope extends InheritedWidget {
   bool updateShouldNotify(LearningScope oldWidget) =>
       oldWidget.canWrite != canWrite ||
       oldWidget.canTranslate != canTranslate ||
+      oldWidget.library != library ||
       oldWidget.api != api;
 }
 

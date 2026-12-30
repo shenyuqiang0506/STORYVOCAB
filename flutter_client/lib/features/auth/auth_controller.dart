@@ -6,6 +6,7 @@ import '../../core/network/api_client.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/storage/credential_store.dart';
 import 'data/auth_api.dart';
+import '../mobile/offline_library.dart';
 
 enum AuthStatus { starting, unauthenticated, authenticated, startupError }
 
@@ -15,10 +16,12 @@ class AuthController extends ChangeNotifier {
     required ApiClient client,
     required AuthApi api,
     required CredentialStore credentials,
+    this.library,
   }) : _client = client,
        _api = api,
        _credentials = credentials;
 
+  final OfflineLibrary? library;
   final ApiClient _client;
   final AuthApi _api;
   final CredentialStore _credentials;
@@ -56,27 +59,35 @@ class AuthController extends ChangeNotifier {
     _status = AuthStatus.starting;
     _startupError = null;
     notifyListeners();
+    String? storedTag;
     try {
       await _client.loadSession();
+      storedTag = _client.sessionTag;
       final session = await _api.fetchSession();
       _session = session;
       if (session.isAuthenticated) {
+        await library?.bind(session.sessionTag, online: true);
         _status = AuthStatus.authenticated;
       } else {
-        await _clearLocalSession();
+        await _clearLocalSession(storedTag: storedTag);
         _status = AuthStatus.unauthenticated;
       }
     } on ApiException catch (error) {
       if (error.status == 401 || error.isSessionError) {
-        await _clearLocalSession();
+        await _clearLocalSession(storedTag: storedTag);
         _session = null;
         _status = AuthStatus.unauthenticated;
         _notice = '登录状态已失效，请重新登录。';
       } else {
+        await library?.bind(
+          error.isNetwork && _client.hasStoredSession ? storedTag : null,
+          online: false,
+        );
         _startupError = error.message;
         _status = AuthStatus.startupError;
       }
     } catch (_) {
+      await library?.bind(null, online: false);
       _startupError = '启动时遇到问题，请重试。';
       _status = AuthStatus.startupError;
     }
@@ -115,6 +126,7 @@ class AuthController extends ChangeNotifier {
       await _clearLocalSession();
       throw ApiException('登录后未能建立会话，请重试。');
     }
+    await library?.bind(session.sessionTag, online: true);
     _session = session;
     _startupError = null;
     _status = AuthStatus.authenticated;
@@ -161,9 +173,13 @@ class AuthController extends ChangeNotifier {
     }
   }
 
-  Future<void> _clearLocalSession() async {
+  Future<void> _clearLocalSession({String? storedTag}) async {
     _client.clearSessionCache();
-    await _credentials.clearCredentials();
+    try {
+      await library?.clear(storedTag: storedTag);
+    } finally {
+      await _credentials.clearCredentials();
+    }
   }
 
   /// 前台恢复和受保护请求失效时共用。断网保留当前路由和输入。
@@ -182,6 +198,12 @@ class AuthController extends ChangeNotifier {
       if (session != null &&
           session.isAuthenticated &&
           session.email == _session?.email) {
+        if (session.sessionTag != _session?.sessionTag) {
+          await library?.bind(session.sessionTag, online: true);
+          if (revision != _revision) return;
+        } else if ((library?.pending ?? 0) > 0) {
+          library?.sync();
+        }
         _session = session;
       } else {
         await _clearLocalSession();

@@ -6,6 +6,7 @@ import 'core/network/api_client.dart';
 import 'core/storage/credential_store.dart';
 import 'core/storage/study_draft_store.dart';
 import 'features/auth/auth_controller.dart';
+import 'features/mobile/offline_library.dart';
 import 'features/learning/learning_api.dart';
 import 'features/auth/data/auth_api.dart';
 import 'features/generation/generation_api.dart';
@@ -19,7 +20,14 @@ Future<void> main() async {
   await credentials.migrateLegacySession(sharedPreferences);
   final drafts = SharedPreferencesStudyDraftStore(sharedPreferences);
   final client = ApiClient(credentials: credentials);
+  final stories = HttpStoryApi(client);
+  final learning = LearningApi(client);
   final controller = AuthController(
+    library: OfflineLibrary(
+      readPosition: (id) async =>
+          (await stories.fetchStory(id)).reading.position,
+      writePosition: learning.savePosition,
+    ),
     client: client,
     api: HttpAuthApi(client),
     credentials: credentials,
@@ -27,9 +35,9 @@ Future<void> main() async {
   runApp(
     StoryVocabApp(
       controller: controller,
-      learning: LearningApi(client),
+      learning: learning,
       studyApi: HttpStudyApi(client),
-      storyApi: HttpStoryApi(client),
+      storyApi: stories,
       generationApi: HttpGenerationApi(client),
       drafts: drafts,
     ),

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme.dart';
 import '../../core/storage/study_draft_store.dart';
+import '../mobile/offline_page.dart';
 import '../story/story_api.dart';
 import '../story/story_page.dart';
 import 'learning_models.dart';
@@ -151,6 +152,16 @@ class _ReadingPageState extends State<ReadingPage> {
                     style: Theme.of(context).textTheme.headlineMedium,
                   ),
                 ),
+                if (LearningScope.of(context).library case final library?
+                    when library.available)
+                  IconButton(
+                    tooltip: '离线阅读',
+                    icon: const Icon(Icons.offline_pin_outlined),
+                    onPressed: () => Navigator.push<void>(
+                      context,
+                      MaterialPageRoute(builder: (_) => OfflinePage(library)),
+                    ),
+                  ),
                 IconButton(
                   tooltip: '刷新文章',
                   onPressed: _loading ? null : _load,

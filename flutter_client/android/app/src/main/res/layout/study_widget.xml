@@ -1,0 +1,12 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="#FFFDF7" android:orientation="horizontal" android:gravity="center">
+    <TextView android:id="@+id/offline" android:layout_width="0dp" android:layout_weight="1"
+        android:layout_height="match_parent" android:gravity="center" android:text="离线阅读"
+        android:drawableTop="@drawable/ic_reading" android:drawableTint="#23523F"
+        android:paddingVertical="10dp" android:textColor="#23523F" android:textSize="15sp"/>
+    <TextView android:id="@+id/quick_import" android:layout_width="0dp" android:layout_weight="1"
+        android:layout_height="match_parent" android:gravity="center" android:text="导入短文"
+        android:drawableTop="@android:drawable/ic_menu_camera" android:drawableTint="#FFFDF7"
+        android:paddingVertical="10dp" android:background="#23523F" android:textColor="#FFFDF7" android:textSize="15sp"/>
+</LinearLayout>

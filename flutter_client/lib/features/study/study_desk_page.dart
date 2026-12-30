@@ -17,6 +17,8 @@ import '../generation/generation_controller.dart';
 import '../generation/generation_page.dart';
 import '../story/story_api.dart';
 import '../importing/import_page.dart';
+import '../mobile/mobile_tools.dart';
+import '../mobile/offline_page.dart';
 import 'batch_selection_sheet.dart';
 import 'data/study_api.dart';
 import 'data/study_models.dart';
@@ -74,9 +76,16 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
       onResume: () {
         widget.auth.refreshSession();
         _generation.resume();
+        _incoming();
       },
     );
     _generation.restore();
+    MobileTools.channel.setMethodCallHandler((call) async {
+      if (call.method == 'incoming') await _incoming();
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _incoming();
+    });
   }
 
   @override
@@ -87,12 +96,55 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
 
   @override
   void dispose() {
+    MobileTools.channel.setMethodCallHandler(null);
     _lifecycle.dispose();
     _generation.dispose();
     _manual.dispose();
     _desk.dispose();
     super.dispose();
   }
+
+  // Each native read consumes one item. A second system action can open
+  // above a draft without discarding it or waiting for the first route to pop.
+  Future<void> _incoming() async {
+    if (!mounted || !widget.auth.isAuthenticated || widget.auth.signingOut) {
+      return;
+    }
+    final data = await MobileTools.takeIncoming();
+    if (!mounted ||
+        data == null ||
+        !widget.auth.isAuthenticated ||
+        widget.auth.signingOut) {
+      return;
+    }
+    if (data['kind'] == 'offline') {
+      final library = widget.auth.library;
+      if (library == null) return;
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(builder: (_) => OfflinePage(library)),
+      );
+    } else if (data['kind'] == 'share' || data['kind'] == 'import') {
+      await _quickImport(data['text']);
+    } else {
+      return;
+    }
+    if (mounted) _incoming();
+  }
+
+  Future<void> _quickImport([String? text]) => Navigator.push<void>(
+    context,
+    MaterialPageRoute(
+      builder: (_) => ImportPage(
+        quick: true,
+        sharedText: text,
+        selection: const [],
+        scope: _desk.scope,
+        storyApi: widget.storyApi,
+        drafts: widget.drafts,
+      ),
+    ),
+  );
 
   Future<void> _openHistory() async {
     if (_historyOpen) return;
@@ -261,6 +313,11 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
                   children: [
                     const Wordmark(fontSize: 28),
                     const Spacer(),
+                    IconButton(
+                      tooltip: '拍照或粘贴导入',
+                      onPressed: () => _quickImport(),
+                      icon: const Icon(Icons.add_a_photo_outlined),
+                    ),
                     IconButton(
                       tooltip: '练习历史',
                       icon: const Icon(Icons.history),

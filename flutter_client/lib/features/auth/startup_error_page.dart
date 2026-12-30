@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme.dart';
 import '../../app/wordmark.dart';
+import '../mobile/offline_page.dart';
 import 'auth_controller.dart';
 
 class StartupErrorPage extends StatelessWidget {
@@ -43,6 +44,16 @@ class StartupErrorPage extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 28),
+                  if (controller.library case final library?
+                      when !library.online && library.list.isNotEmpty)
+                    TextButton.icon(
+                      icon: const Icon(Icons.offline_pin_outlined),
+                      label: const Text('离线阅读'),
+                      onPressed: () => Navigator.push<void>(
+                        context,
+                        MaterialPageRoute(builder: (_) => OfflinePage(library)),
+                      ),
+                    ),
                   ElevatedButton(
                     onPressed: () => controller.restore(),
                     child: const Text('重试'),

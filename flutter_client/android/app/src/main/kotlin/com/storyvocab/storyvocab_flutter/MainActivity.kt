@@ -13,6 +13,18 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
+    private lateinit var mobile: MobileBridge
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        mobile.receive(intent)
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        mobile.permissionResult(code, results)
+    }
+
     private val files = Executors.newSingleThreadExecutor()
     private val pickerCode = 23081
     private var pending: MethodChannel.Result? = null
@@ -21,6 +33,8 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        mobile = MobileBridge(this, flutterEngine.dartExecutor.binaryMessenger)
+        mobile.receive(intent, cold = true)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "storyvocab/exam_files")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -84,6 +98,7 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Flutter activity result bridge")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        mobile.activityResult(requestCode, resultCode, data)
         if (requestCode != pickerCode || pending == null) return
         val uri = data?.data
         if (resultCode != RESULT_OK || uri == null) return finishPick(null)
@@ -173,10 +188,12 @@ class MainActivity : FlutterActivity() {
 
     override fun onStop() {
         player?.let { if (runCatching { it.isPlaying }.getOrDefault(false)) it.pause() }
+        if (::mobile.isInitialized) mobile.stopSpeech()
         super.onStop()
     }
 
     override fun onDestroy() {
+        if (::mobile.isInitialized) mobile.close()
         files.shutdownNow()
         releasePlayer()
         pending = null

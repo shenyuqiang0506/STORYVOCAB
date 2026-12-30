@@ -4,6 +4,7 @@ import '../../app/theme.dart';
 import '../../core/utils/word_utils.dart';
 import '../story/story.dart';
 import 'learning_models.dart';
+import '../mobile/mobile_tools.dart';
 import 'learning_scope.dart';
 
 typedef Origin = ({String id, int sentence, bool target});
@@ -123,13 +124,20 @@ class _WordSheetState extends State<_WordSheet> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    widget.word,
-                    style: readingStyle.copyWith(
-                      fontSize: 32,
-                      fontWeight: FontWeight.w600,
-                      height: 1.25,
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          widget.word,
+                          style: readingStyle.copyWith(
+                            fontSize: 32,
+                            fontWeight: FontWeight.w600,
+                            height: 1.25,
+                          ),
+                        ),
+                      ),
+                      SpeakButton(widget.word),
+                    ],
                   ),
                   if (widget.surface.isNotEmpty &&
                       widget.surface != widget.word)

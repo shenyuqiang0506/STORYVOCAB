@@ -2,9 +2,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../app/theme.dart';
+import '../mobile/reminder_page.dart';
 import '../../core/models/session.dart';
 import '../../core/storage/study_draft_store.dart';
 import '../auth/auth_controller.dart';
+import '../learning/learning_scope.dart';
 import '../learning/report_page.dart';
 
 class AccountPage extends StatefulWidget {
@@ -65,86 +67,100 @@ class _AccountPageState extends State<AccountPage> {
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 640),
-          child: ListView(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 28, 24, 28),
-            children: [
-              Semantics(
-                header: true,
-                child: Text(session.email ?? '', style: theme.headlineMedium),
-              ),
-              const SizedBox(height: 10),
-              _Connection(session: session),
-              const SizedBox(height: 34),
-              Material(
-                color: AppColors.green,
-                borderRadius: BorderRadius.circular(10),
-                clipBehavior: Clip.antiAlias,
-                child: ListTile(
-                  onTap: widget.onHistory,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 18,
-                    vertical: 10,
-                  ),
-                  leading: const Icon(Icons.history, color: AppColors.paper),
-                  title: Text(
-                    '练习历史',
-                    style: theme.titleMedium?.copyWith(color: AppColors.paper),
-                  ),
-                  trailing: const Icon(
-                    Icons.chevron_right,
-                    color: AppColors.paper,
-                  ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Semantics(
+                  header: true,
+                  child: Text(session.email ?? '', style: theme.headlineMedium),
                 ),
-              ),
-              const SizedBox(height: 8),
-              ListTile(
-                onTap: () => Navigator.push<void>(
-                  context,
-                  MaterialPageRoute(builder: (_) => const ReportPage()),
-                ),
-                leading: const Icon(Icons.bar_chart_outlined),
-                title: const Text('学习报告'),
-                trailing: const Icon(Icons.chevron_right),
-              ),
-              if (announcement != null && announcement.isNotEmpty) ...[
-                const SizedBox(height: 32),
-                Text('公告', style: theme.titleMedium),
-                const SizedBox(height: 8),
-                Text(announcement, style: theme.bodyMedium),
-              ],
-              const SizedBox(height: 32),
-              const Divider(),
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 18),
-                child: Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  spacing: 12,
-                  children: [
-                    const Text('应用版本'),
-                    FutureBuilder<PackageInfo>(
-                      future: _version,
-                      builder: (context, snapshot) {
-                        final info = snapshot.data;
-                        return Text(
-                          info == null
-                              ? (snapshot.hasError ? '暂时无法读取' : '…')
-                              : '${info.version} (${info.buildNumber})',
-                          key: const ValueKey('app-version'),
-                          style: const TextStyle(color: AppColors.muted),
-                        );
-                      },
+                const SizedBox(height: 10),
+                _Connection(session: session),
+                const SizedBox(height: 34),
+                Material(
+                  color: AppColors.green,
+                  borderRadius: BorderRadius.circular(10),
+                  clipBehavior: Clip.antiAlias,
+                  child: ListTile(
+                    onTap: widget.onHistory,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 10,
                     ),
-                  ],
+                    leading: const Icon(Icons.history, color: AppColors.paper),
+                    title: Text(
+                      '练习历史',
+                      style: theme.titleMedium?.copyWith(
+                        color: AppColors.paper,
+                      ),
+                    ),
+                    trailing: const Icon(
+                      Icons.chevron_right,
+                      color: AppColors.paper,
+                    ),
+                  ),
                 ),
-              ),
-              const Divider(),
-              const SizedBox(height: 24),
-              TextButton(
-                onPressed: widget.auth.signingOut ? null : _logout,
-                style: TextButton.styleFrom(foregroundColor: AppColors.red),
-                child: Text(widget.auth.signingOut ? '正在退出…' : '退出登录'),
-              ),
-            ],
+                const SizedBox(height: 8),
+                ListTile(
+                  onTap: () => Navigator.push<void>(
+                    context,
+                    MaterialPageRoute(builder: (_) => const ReportPage()),
+                  ),
+                  leading: const Icon(Icons.bar_chart_outlined),
+                  title: const Text('学习报告'),
+                  trailing: const Icon(Icons.chevron_right),
+                ),
+                ListTile(
+                  onTap: () => Navigator.push<void>(
+                    context,
+                    MaterialPageRoute(builder: (_) => const ReminderPage()),
+                  ),
+                  leading: const Icon(Icons.notifications_none),
+                  title: const Text('学习提醒'),
+                  trailing: const Icon(Icons.chevron_right),
+                ),
+                if (announcement != null && announcement.isNotEmpty) ...[
+                  const SizedBox(height: 32),
+                  Text('公告', style: theme.titleMedium),
+                  const SizedBox(height: 8),
+                  Text(announcement, style: theme.bodyMedium),
+                ],
+                const SizedBox(height: 32),
+                const Divider(),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 18),
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    spacing: 12,
+                    children: [
+                      const Text('应用版本'),
+                      FutureBuilder<PackageInfo>(
+                        future: _version,
+                        builder: (context, snapshot) {
+                          final info = snapshot.data;
+                          return Text(
+                            info == null
+                                ? (snapshot.hasError ? '暂时无法读取' : '…')
+                                : '${info.version} (${info.buildNumber})',
+                            key: const ValueKey('app-version'),
+                            style: const TextStyle(color: AppColors.muted),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(),
+                const SizedBox(height: 24),
+                TextButton(
+                  onPressed: widget.auth.signingOut ? null : _logout,
+                  style: TextButton.styleFrom(foregroundColor: AppColors.red),
+                  child: Text(widget.auth.signingOut ? '正在退出…' : '退出登录'),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -201,6 +217,16 @@ class _LogoutDialogState extends State<_LogoutDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text('已保存的短文和成绩会保留在账号中。'),
+          if (LearningScope.maybeOf(context)?.library case final library?
+              when library.list.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                library.pending > 0
+                    ? '本机离线副本会被移除，${library.pending} 篇进度尚未同步。'
+                    : '本机离线副本会被移除。',
+              ),
+            ),
           const SizedBox(height: 10),
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,

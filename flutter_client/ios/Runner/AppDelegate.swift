@@ -17,6 +17,7 @@ import UniformTypeIdentifiers
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    MobileBridge.shared.register(engineBridge.applicationRegistrar.messenger())
     let channel = FlutterMethodChannel(
       name: "storyvocab/exam_files",
       binaryMessenger: engineBridge.applicationRegistrar.messenger())

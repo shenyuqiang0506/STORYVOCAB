@@ -56,6 +56,7 @@ class _StoryVocabAppState extends State<StoryVocabApp> {
           theme: AppTheme.light(),
           builder: (context, child) => LearningScope(
             api: widget.learning,
+            library: controller.library,
             canTranslate:
                 session != null &&
                 session.generation.mode == 'compatible' &&

@@ -7,6 +7,8 @@ import '../learning/learning_scope.dart';
 import '../learning/memo_page.dart';
 import '../learning/reading_paragraph.dart';
 import '../learning/word_sheet.dart';
+import '../mobile/listening_page.dart';
+import '../mobile/mobile_tools.dart';
 import '../practice/practice_page.dart';
 import 'story.dart';
 import '../exams/paper_page.dart';
@@ -16,13 +18,18 @@ class StoryPage extends StatefulWidget {
   const StoryPage({
     super.key,
     required this.story,
-    required this.api,
-    required this.drafts,
+    required StoryApi this.api,
+    required StudyDraftStore this.drafts,
     required this.scope,
   });
+  const StoryPage.offline({super.key, required this.story})
+    : api = null,
+      drafts = null,
+      scope = '';
   final Story story;
-  final StoryApi api;
-  final StudyDraftStore drafts;
+  final StoryApi? api;
+  final StudyDraftStore? drafts;
+  bool get offline => api == null;
   final String scope;
 
   @override
@@ -41,10 +48,45 @@ class _StoryPageState extends State<StoryPage> {
   bool _sending = false;
   int? _queued;
   int? _failed;
+  int? _lastPosition;
 
   bool get _track =>
-      widget.story.summary.source != 'ai' &&
-      LearningScope.maybeOf(context) != null;
+      LearningScope.maybeOf(context) != null &&
+      (widget.story.summary.source != 'ai' ||
+          LearningScope.of(context).library
+                  ?.contains(widget.story.summary.id) ==
+              true);
+
+  Future<void> _cache() async {
+    final library = LearningScope.of(context).library!;
+    try {
+      await library.save(widget.story, _lines, position: _lastPosition);
+      if (mounted) {
+        setState(() {});
+        notifyLearner(context, '已保存到离线阅读');
+      }
+    } catch (_) {
+      if (mounted) notifyLearner(context, '保存失败，请检查剩余空间。');
+    }
+  }
+
+  void _listen() {
+    final sentences = [
+      for (final p in _lines)
+        for (final l in p)
+          if (l.en.trim().isNotEmpty) l.en,
+    ];
+    if (sentences.isEmpty) return;
+    Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ListeningPage(
+          sentences: sentences,
+          words: widget.story.vocabulary.map((e) => e.word).toList(),
+        ),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -69,15 +111,21 @@ class _StoryPageState extends State<StoryPage> {
   }
 
   Future<void> _record(int position) async {
+    _lastPosition = position;
     _queued = position;
     if (_sending) return;
     _sending = true;
-    final api = LearningScope.of(context).api;
+    final learning = LearningScope.of(context);
     while (mounted && _queued != null) {
       final current = _queued!;
       _queued = null;
       try {
-        await api.savePosition(widget.story.summary.id, current);
+        final id = widget.story.summary.id;
+        if (learning.library?.contains(id) == true) {
+          await learning.library!.record(id, current);
+        } else if (!widget.offline) {
+          await learning.api.savePosition(id, current);
+        }
         if (mounted && (_failed != null || current == 10000)) {
           setState(() {
             _failed = null;
@@ -95,6 +143,23 @@ class _StoryPageState extends State<StoryPage> {
     final target = group == null ? null : widget.story.vocabulary[group - 1];
     final word = target?.word ?? normalizeWord(surface);
     if (LearningScope.maybeOf(context) == null) return;
+    if (widget.offline) {
+      await showModalBottomSheet<void>(
+        context: context,
+        useSafeArea: true,
+        builder: (_) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: ListTile(
+              title: Text(word, style: readingStyle),
+              subtitle: Text(target?.meaning ?? ''),
+              trailing: SpeakButton(surface),
+            ),
+          ),
+        ),
+      );
+      return;
+    }
     final key = (normalizeWord(word), sentence);
     final saved = await showWordSheet(
       context,
@@ -126,7 +191,8 @@ class _StoryPageState extends State<StoryPage> {
 
   List<Widget> _paragraphs() {
     final panels = <Widget>[];
-    final canTranslate = LearningScope.maybeOf(context)?.canTranslate == true;
+    final canTranslate =
+        !widget.offline && LearningScope.maybeOf(context)?.canTranslate == true;
     var first = 1;
     for (final (i, lines) in _lines.indexed) {
       panels.add(
@@ -206,8 +272,8 @@ class _StoryPageState extends State<StoryPage> {
       MaterialPageRoute(
         builder: (_) => PracticePage(
           story: widget.story,
-          api: widget.api,
-          drafts: widget.drafts,
+          api: widget.api!,
+          drafts: widget.drafts!,
           scope: widget.scope,
         ),
       ),
@@ -226,14 +292,30 @@ class _StoryPageState extends State<StoryPage> {
   @override
   Widget build(BuildContext context) {
     final story = widget.story;
+    final library = LearningScope.maybeOf(context)?.library;
+    final cached = library?.contains(story.summary.id) == true;
     final resume =
-        widget.drafts.readPractice(widget.scope, story.summary.id) != null;
+        widget.drafts?.readPractice(widget.scope, story.summary.id) != null;
     return Scaffold(
       appBar: AppBar(
         title: const Text('精读'),
         actions: [
+          IconButton(
+            tooltip: '发音与听写',
+            onPressed: _listen,
+            icon: const Icon(Icons.headphones),
+          ),
+          if (!widget.offline && library?.available == true)
+            IconButton(
+              tooltip: cached ? '更新离线副本' : '保存到离线阅读',
+              onPressed: _cache,
+              icon: Icon(
+                cached ? Icons.download_done : Icons.download_outlined,
+              ),
+            ),
           if (story.hasTranslation ||
-              LearningScope.maybeOf(context)?.canTranslate == true ||
+              (!widget.offline &&
+                  LearningScope.maybeOf(context)?.canTranslate == true) ||
               _lines.any((p) => p.any((line) => line.zh.isNotEmpty)))
             TextButton.icon(
               onPressed: () => setState(() => _translated = !_translated),
@@ -321,14 +403,16 @@ class _StoryPageState extends State<StoryPage> {
                           for (final (i, entry) in story.vocabulary.indexed)
                             _WordLine(entry: entry, id: i + 1),
                         ],
-                        if (story.vocabulary.length >= 10 &&
+                        if (!widget.offline &&
+                            story.vocabulary.length >= 10 &&
                             LearningScope.maybeOf(context) != null)
                           TextButton.icon(
                             onPressed: _openingBank ? null : _bank,
                             icon: const Icon(Icons.grid_view),
                             label: const Text('选词填空 · 15 选 10'),
                           ),
-                        if (story.vocabulary.isNotEmpty &&
+                        if (!widget.offline &&
+                            story.vocabulary.isNotEmpty &&
                             LearningScope.maybeOf(context)?.canWrite == true &&
                             story.summary.source != 'ai')
                           TextButton.icon(
@@ -350,7 +434,7 @@ class _StoryPageState extends State<StoryPage> {
                 onPressed: () => _record(_failed!),
                 child: const Text('进度未保存，点此重试'),
               ),
-            if (story.vocabulary.isNotEmpty)
+            if (!widget.offline && story.vocabulary.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
                 child: ElevatedButton(

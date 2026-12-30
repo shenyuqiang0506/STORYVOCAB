@@ -48,6 +48,9 @@ class ApiClient {
   }
 
   String? get sessionTag => _sessionTag;
+  bool get hasStoredSession =>
+      (_cookieHeader?.isNotEmpty ?? false) &&
+      (_sessionTag?.isNotEmpty ?? false);
 
   Future<Map<String, dynamic>> get(String path) => _request('GET', path);
 
