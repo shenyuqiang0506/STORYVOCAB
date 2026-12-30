@@ -1,5 +1,6 @@
 import {useLayoutEffect, useRef, useState, type ReactNode} from 'react';
 import {initialQuestion, reveal, type SheetProps} from './sheetNavigation';
+import {useAnswerFill} from './AnswerFill';
 import type {StudentSection} from '../../shared/exam-paper.mjs';
 
 type Props = SheetProps & {options:(q:StudentSection['questions'][number])=>ReactNode};
@@ -7,6 +8,7 @@ type Props = SheetProps & {options:(q:StudentSection['questions'][number])=>Reac
 export function PostgraduateSheet({section,work,pictures,options}:Props) {
     const {questions,passage,choices,order,mode,kind} = section;
     const {responses,answer,locked} = work;
+    const fill = useAnswerFill() && kind==='cloze';
     const [current,setCurrent] = useState(()=>initialQuestion(section,work));
     const index = questions.findIndex(q=>q.number===current);
     const question = questions[index];
@@ -25,15 +27,16 @@ export function PostgraduateSheet({section,work,pictures,options}:Props) {
             if (selected) reveal(pool.current,'pg-option-'+selected);
             else pool.current.scrollTop=0;
         }
-    },[current,reading,selected]);
+    },[current,reading,selected,fill]);
 
     function slot(n:number) {
         if (!slots.has(n)) return <span key={n}>【{n}】</span>;
         const letter = responses[n];
-        const word = matching ? letter : questions.find(q=>q.number===n)?.options[letter];
+        const word = fill && questions.find(q=>q.number===n)?.options[letter];
         return <button type="button" className="cet-blank" key={n} id={'pg-slot-'+n} disabled={locked}
-            aria-label={'选择原文第 '+n+' 题'} aria-pressed={current===n} onClick={()=>setCurrent(n)}>
-            <b>{n}</b>{word && ' '+word}</button>;
+            aria-label={'选择原文第 '+n+' 题'} aria-description={word || (letter ? '已作答' : undefined)}
+            aria-pressed={current===n} onClick={()=>setCurrent(n)}>
+            <b>{n}</b>{matching && letter && ' '+letter}{word && <mark className="answer-word">{word}</mark>}</button>;
     }
     return <div className="exam-columns cet-active pg-active">
         <article lang="en" ref={pane} aria-label={order?'段落顺序':'答题原文'}>

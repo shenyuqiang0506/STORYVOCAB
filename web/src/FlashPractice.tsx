@@ -1,5 +1,6 @@
 import {useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent} from 'react';
 import {Icon} from './Icons';
+import {AnswerFillSwitch, useAnswerFill} from './AnswerFill';
 import {normalizeWord, segmentText} from '../../shared/cloze.mjs';
 import {renderEnglish} from './english';
 import {
@@ -28,6 +29,7 @@ export function FlashPractice({onReviewsUpdated, onPickWords, pickIssue, onLooku
     const paper = !!sources;
     const title = paper ? '真题词汇复练' : words ? '原句练习' : '错词闪练';
     const [mode, setMode] = useState<FlashMode>('choice');
+    const fill = useAnswerFill();
     const [round, setRound] = useState<FlashRound | null>(null);
     const [loading, setLoading] = useState(true);
     const [submitting, setSubmitting] = useState(false);
@@ -38,6 +40,10 @@ export function FlashPractice({onReviewsUpdated, onPickWords, pickIssue, onLooku
     const [reloadTick, setReloadTick] = useState(0);
     const attemptId = useRef<string | null>(null);
     const containerRef = useRef<HTMLElement>(null);
+    const advanceTimer = useRef<number>(undefined);
+
+    // Never advance a different card after a manual jump, mode change or submission.
+    useEffect(() => () => window.clearTimeout(advanceTimer.current), [activeIndex, mode, fill, round, submitting]);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -66,14 +72,13 @@ export function FlashPractice({onReviewsUpdated, onPickWords, pickIssue, onLooku
 
     function setAnswer(index: number, value: string, autoAdvance = false) {
         attemptId.current = null;
-        setAnswers(prev => {
-            const next = {...prev, [index]: value};
-            if (autoAdvance && index < items.length - 1) {
-                const nextUnanswered = items.findIndex((_, idx) => idx > index && !next[idx]?.trim());
-                setActiveIndex(nextUnanswered !== -1 ? nextUnanswered : index + 1);
-            }
-            return next;
-        });
+        setAnswers(prev => ({...prev, [index]: value}));
+        window.clearTimeout(advanceTimer.current);
+        if (!autoAdvance || index >= items.length - 1) return;
+        const unanswered = items.findIndex((_, idx) => idx > index && !answers[idx]?.trim());
+        const next = unanswered !== -1 ? unanswered : index + 1;
+        if (fill) advanceTimer.current = window.setTimeout(() => setActiveIndex(next), 1000);
+        else setActiveIndex(next);
     }
 
     async function submitRound(event?: FormEvent) {
@@ -156,9 +161,9 @@ export function FlashPractice({onReviewsUpdated, onPickWords, pickIssue, onLooku
                 }
                 if (mode === 'choice') {
                     return <button type="button"
-                                   className={`flash-slot ${answer ? 'filled' : ''} ${activeIndex === index ? 'active' : ''}`}
+                                   className={`flash-slot ${fill && answer ? 'filled' : ''} ${activeIndex === index ? 'active' : ''}`}
                                    onClick={() => setActiveIndex(index)}>
-                        {answer || `第 ${index + 1} 题`}
+                        {fill && answer ? <mark className="answer-word">{answer}</mark> : `第 ${index + 1} 题`}
                     </button>;
                 }
                 const blankWidth = answer.length > 6
@@ -216,6 +221,7 @@ export function FlashPractice({onReviewsUpdated, onPickWords, pickIssue, onLooku
                 <span className="muted small">
                     已答 {answeredCount} / {items.length} 题{round?.due_count ? `（含 ${round.due_count} 个今日到期词）` : ''}
                 </span>
+                {mode === 'choice' && <AnswerFillSwitch/>}
             </div>
 
             {mode === 'choice' && currentCard ? <div className="flash-card">
@@ -238,7 +244,7 @@ export function FlashPractice({onReviewsUpdated, onPickWords, pickIssue, onLooku
                     {currentCard.options.map(option => {
                         const chosen = answers[activeIndex] === option;
                         return <button key={option} type="button"
-                                       className={`button subtle flash-option ${chosen ? 'chosen' : ''}`}
+                                       className="button subtle flash-option"
                                        aria-pressed={chosen}
                                        disabled={submitting}
                                        onClick={() => setAnswer(activeIndex, option, true)}>

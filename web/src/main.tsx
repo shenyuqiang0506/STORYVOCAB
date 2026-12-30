@@ -3,6 +3,7 @@ import {Suspense, useEffect, useMemo, useRef, useState, type ReactNode} from 're
 import {createRoot} from 'react-dom/client';
 import {normalizeWord} from '../../shared/cloze.mjs';
 import {Account, Login} from './Account';
+import {AnswerFillProvider} from './AnswerFill';
 import {
     api,
     bindSession,
@@ -164,7 +165,10 @@ function Shell({path, session, children}: { path: string; session: Session | nul
                 <button type="button" className="text-button" onClick={dismissReadyJobStory}>关闭</button>
             </div>
         </div>}
-        <main className="wrap">{error && <p className="error" role="alert">{error}</p>}{children}</main>
+        <main className="wrap">
+            {error && <p className="error" role="alert">{error}</p>}
+            <AnswerFillProvider key={owner} owner={owner}>{children}</AnswerFillProvider>
+        </main>
         <footer className="footer">
             <span>词境 · STORYVOCAB</span>
             <span>从每日反馈开始复习</span>

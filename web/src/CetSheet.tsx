@@ -1,5 +1,6 @@
 import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {initialQuestion, reveal, type SheetProps as Props} from './sheetNavigation';
+import {useAnswerFill} from './AnswerFill';
 
 // A recording belongs only to the current page. Never include it in a draft.
 export function ListeningAudio({visible}:{visible:boolean}) {
@@ -33,10 +34,11 @@ export function ListeningAudio({visible}:{visible:boolean}) {
 export function WordBank({section,work,pictures}:Props) {
     const {questions,choices,passage} = section;
     const {responses,locked,answer} = work;
+    const fill = useAnswerFill();
     const [current,setCurrent] = useState(()=>initialQuestion(section,work));
     const pane = useRef<HTMLElement>(null);
     const slots = new Set(questions.map(q=>q.number));
-    useLayoutEffect(()=>reveal(pane.current,'exam-q-'+current),[current]);
+    useLayoutEffect(()=>reveal(pane.current,'exam-q-'+current),[current,fill,responses]);
     function choose(letter:string) {
         if (responses[current]===letter) return answer(current,'');
         const from = questions.find(q=>responses[q.number]===letter);
@@ -52,11 +54,11 @@ export function WordBank({section,work,pictures}:Props) {
             {passage.split(/(【\d+】)/).map((part,i)=>{
                 const n = Number(part.slice(1,-1));
                 if (i%2===0 || !slots.has(n)) return part;
-                const word = choices?.[responses[n]];
+                const word = fill && choices?.[responses[n]];
                 return <button className="cet-blank" key={n} id={'exam-q-'+n} type="button" disabled={locked}
-                    aria-pressed={current===n} aria-label={'第 '+n+' 空'+(word?' '+word:'')}
+                    aria-pressed={current===n} aria-label={'第 '+n+' 空'+(word?' '+word:responses[n]?'，已作答':'')}
                     onFocus={()=>setCurrent(n)} onClick={()=>setCurrent(n)}>
-                    <b>{n}</b>{word && ' '+word}</button>;
+                    <b>{n}</b>{word && <mark className="answer-word">{word}</mark>}</button>;
             })}
         </article>
         <div className="cet-panel">

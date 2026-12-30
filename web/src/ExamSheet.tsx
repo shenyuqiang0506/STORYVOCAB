@@ -1,6 +1,7 @@
 import {useState} from 'react';
 import type {PaperImage, StudentSection, PaperSolution} from '../../shared/exam-paper.mjs';
 import {PostgraduateSheet} from './PostgraduateSheet';
+import {AnswerFillSwitch} from './AnswerFill';
 import {WordBank, LongMatch, ListeningAudio} from './CetSheet';
 import {Icon} from './Icons';
 import './exam-papers.css';
@@ -162,6 +163,7 @@ export function PaperSheet({sections, images, work, exam, compactPreview}: Sheet
             </select> : <h3>{section.title}</h3>}
             <span>{sections.length > 1 ? `第 ${index+1} / ${sections.length} 部分` : `共 ${section.questions.length} 题`}
                 {collapsed && moreQuestions && ` · 预览前 ${previewLimit} 题`}</span>
+            {work && !work.score && (section.kind==='cloze' || section.kind==='bank') && <AnswerFillSwitch/>}
         </div>
         {work && sections.some(s=>s.kind==='listening') && <ListeningAudio visible={section.kind==='listening'}/>}
         {section.order && work?.score && <div className="pg-order" aria-label="段落顺序核对">

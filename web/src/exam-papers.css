@@ -43,6 +43,7 @@
 .exam-section-head h3 {font-size:1rem; margin:0}
 .exam-section-head span {font-size:var(--text-small); color:var(--muted)}
 .exam-section-head select {width:auto; max-width:100%}
+.exam-section-head .answer-fill-switch {margin-left:auto}
 .exam-columns {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:clamp(1rem,3vw,2rem)}
 .exam-columns article, .exam-question {white-space:pre-wrap; font:1.1rem/1.72 var(--font-reading)}
 .exam-question {font-size:1rem}
@@ -125,6 +126,8 @@
     .exam-columns[data-preview=full] article {position:sticky; top:1rem; align-self:start; max-height:calc(100vh - 5rem); overflow:auto; padding-right:.7rem}
 }
 @media(max-width:36rem) {
+    .exam-section-head:has(.answer-fill-switch) {padding:.5rem; gap:.25rem}
+    .exam-section-head h3 + span:has(+ .answer-fill-switch) {display:none}
     .exam-start {gap:.6rem}
     .exam-start .button {width:100%}
     .exam-start input[type=number] {width:4.25rem}
@@ -135,6 +138,8 @@
     .exam-options.matching {grid-template-columns:repeat(7,minmax(0,1fr)); gap:.25rem}
 }
 @media(max-width:22rem) {
+    .exam-section-head:has(.answer-fill-switch) h3 {font-size:var(--text-small)}
+    .exam-section-head .answer-fill-switch {font-size:var(--text-caption); gap:.35rem}
     .exam-detail > .exam-start {column-gap:.4rem}
     .exam-start .exam-modes button {padding-inline:.35rem}
     .exam-start input[type=number] {width:3.8rem; padding-inline:.25rem}
@@ -239,6 +244,7 @@
 }
 .cet-active article .cet-blank {min-width:3rem; max-width:100%; overflow-wrap:anywhere; border-bottom:2px solid var(--green)}
 .cet-blank b {font:600 .86rem var(--font-ui)}
+.cet-blank .answer-word {margin-left:.35em}
 .cet-active article button[aria-pressed=true] {background:var(--green); color:white}
 .cet-active article p {margin:.15rem 0 1rem; padding:.4rem .5rem; border-radius:var(--radius-control)}
 .cet-active article p.selected {background:var(--tint)}

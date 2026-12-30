@@ -453,6 +453,56 @@ input[type='checkbox'] {
     accent-color: var(--green);
 }
 
+.answer-fill-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
+    min-height: var(--compact-height);
+    color: var(--green);
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+@media (forced-colors: none) {
+    .answer-fill-switch input[role='switch'] {
+        appearance: none;
+        width: 2.25rem;
+        height: 1.25rem;
+        padding: .1875rem;
+        border-radius: 1rem;
+        background: var(--muted);
+        cursor: pointer;
+    }
+    .answer-fill-switch input::before {
+        content: '';
+        display: block;
+        width: .875rem;
+        height: .875rem;
+        border-radius: 50%;
+        background: white;
+    }
+    .answer-fill-switch input[role='switch']:checked {
+        background: var(--green);
+    }
+    .answer-fill-switch input:checked::before {
+        transform: translateX(1rem);
+    }
+}
+
+.answer-settings {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .5rem;
+    border-top: 1px solid var(--line);
+    padding-top: .75rem;
+}
+
+.answer-settings p {
+    flex-basis: 100%;
+}
+
 .check-row {
     display: inline-flex;
     align-items: center;
@@ -797,7 +847,7 @@ summary {
     font-size: 1.05rem;
 }
 
-.flash-option.chosen {
+.button.flash-option[aria-pressed=true] {
     background: var(--green);
     color: #fff;
     border-color: var(--green);
@@ -1467,6 +1517,15 @@ summary {
 .english mark {
     background: transparent;
     color: #21736b;
+}
+
+mark.answer-word {
+    padding: .04em .24em;
+    border-radius: .22em;
+    background: var(--highlight);
+    color: var(--ink);
+    font-weight: 700;
+    overflow-wrap: anywhere;
 }
 
 .reading-text[data-plain='true'] .english mark {

@@ -1,5 +1,6 @@
 import {useState, type FormEvent} from 'react';
 import {Icon} from './Icons';
+import {AnswerFillSwitch} from './AnswerFill';
 import {api, clearClientCaches, message, type Session} from './api';
 import {navigate, useLocation} from './router';
 import {clearLearningStorage} from './storage';
@@ -364,6 +365,11 @@ export function Account({session, onRefresh}: { session: Session; onRefresh?: ()
                 <a href="/login">登录已有邮箱账号</a>
             </>}
             {authMessage && <p className="error" role="alert">{authMessage}</p>}
+            <div className="answer-settings">
+                <h2>答题设置</h2>
+                <AnswerFillSwitch/>
+                <p className="muted small">完形填空、选词填空和四选一闪练中，选中的词会显示在原文空格里。关闭后仍保留答案。</p>
+            </div>
         </section>
     </>;
 }
