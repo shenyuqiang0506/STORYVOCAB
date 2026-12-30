@@ -56,6 +56,9 @@ abstract class StudyDraftStore {
   /// 仅在用户主动勾选时清除当前账号的选词、导入、生成任务与作答。
   Future<void> clearAccountDrafts(String scope);
 
+  /// 云端历史清空时，仅移除关联的任务和作答，保留未提交的选词与导入。
+  Future<void> clearHistoryDrafts(String scope);
+
   GenerationRequest? readGeneration(String scope);
   Future<void> saveGeneration(String scope, GenerationRequest? request);
 
@@ -145,11 +148,16 @@ class SharedPreferencesStudyDraftStore implements StudyDraftStore {
       '$_prefix.import_draft.${_hash(scope)}';
 
   @override
-  Future<void> clearAccountDrafts(String scope) async {
+  Future<void> clearAccountDrafts(String scope) => _clear(scope, all: true);
+
+  @override
+  Future<void> clearHistoryDrafts(String scope) => _clear(scope, all: false);
+
+  Future<void> _clear(String scope, {required bool all}) async {
     final practicePrefix = _practiceKey(scope, '');
     final keys = {
-      _selectionKey(scope),
-      _importDraftKey(scope),
+      if (all) _selectionKey(scope),
+      if (all) _importDraftKey(scope),
       _generationKey(scope),
       ..._prefs.getKeys().where((key) => key.startsWith(practicePrefix)),
     };
@@ -227,6 +235,11 @@ class MemoryStudyDraftStore implements StudyDraftStore {
   Future<void> clearAccountDrafts(String scope) async {
     selections.remove(scope);
     importDrafts.remove(scope);
+    await clearHistoryDrafts(scope);
+  }
+
+  @override
+  Future<void> clearHistoryDrafts(String scope) async {
     _generation.remove(scope);
     _practice.removeWhere((key, _) => key.$1 == scope);
   }

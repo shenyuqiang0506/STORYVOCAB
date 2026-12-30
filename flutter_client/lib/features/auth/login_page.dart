@@ -3,6 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/theme.dart';
 import '../../app/wordmark.dart';
 import '../../core/network/api_exception.dart';
+import '../account/account_form.dart';
+import '../account/maimemo_page.dart';
+import '../account/password_page.dart';
 import 'auth_controller.dart';
 
 class LoginPage extends StatefulWidget {
@@ -20,6 +23,16 @@ class _LoginPageState extends State<LoginPage> {
   final _invite = TextEditingController();
 
   bool _registerMode = false;
+  bool _keepHistory = false;
+  bool get _legacy => widget.controller.session?.legacyAccount == true;
+  bool get _needsInvite => !_legacy && _registrationMode == 'invite';
+
+  @override
+  void initState() {
+    super.initState();
+    _registerMode = _legacy;
+  }
+
   bool _submitting = false;
   String? _error;
 
@@ -35,20 +48,40 @@ class _LoginPageState extends State<LoginPage> {
       widget.controller.session?.registrationMode ?? 'closed';
 
   bool get _canRegister =>
-      _registrationMode == 'open' || _registrationMode == 'invite';
+      _legacy || _registrationMode == 'open' || _registrationMode == 'invite';
 
-  String? _validateEmail(String email) {
-    if (email.isEmpty) return '请输入邮箱。';
-    final pattern = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
-    if (!pattern.hasMatch(email)) return '请输入有效的邮箱地址。';
-    return null;
+  Future<void> _recover() async {
+    final recovered = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => MaimemoPage(auth: widget.controller, recover: true),
+      ),
+    );
+    if (!mounted || recovered != true) return;
+    setState(() {
+      _registerMode = true;
+      _error = null;
+      _password.clear();
+      _invite.clear();
+    });
+  }
+
+  void _reset() {
+    _password.clear();
+    Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            PasswordPage(auth: widget.controller, resetEmail: _email.text),
+      ),
+    );
   }
 
   Future<void> _submit() async {
     if (_submitting) return;
     final email = _email.text.trim();
     final password = _password.text;
-    final emailError = _validateEmail(email);
+    final emailError = validateEmail(email);
     if (emailError != null) {
       setState(() => _error = emailError);
       return;
@@ -58,7 +91,7 @@ class _LoginPageState extends State<LoginPage> {
         setState(() => _error = '密码须为 12–128 个字符。');
         return;
       }
-      if (_registrationMode == 'invite' && _invite.text.trim().isEmpty) {
+      if (_needsInvite && _invite.text.trim().isEmpty) {
         setState(() => _error = '请输入邀请码。');
         return;
       }
@@ -76,9 +109,8 @@ class _LoginPageState extends State<LoginPage> {
         await widget.controller.register(
           email: email,
           password: password,
-          inviteCode: _registrationMode == 'invite'
-              ? _invite.text.trim()
-              : null,
+          keepHistory: _legacy || _keepHistory,
+          inviteCode: _needsInvite ? _invite.text.trim() : null,
         );
       } else {
         await widget.controller.login(email: email, password: password);
@@ -102,6 +134,8 @@ class _LoginPageState extends State<LoginPage> {
     if (!_canRegister) return;
     setState(() {
       _registerMode = !_registerMode;
+      _keepHistory = false;
+      _password.clear();
       _error = null;
       _invite.clear();
     });
@@ -138,6 +172,12 @@ class _LoginPageState extends State<LoginPage> {
                   ],
                   if (hasAnnouncement) ...[
                     _Announcement(text: announcement),
+                    const SizedBox(height: 20),
+                  ],
+                  if (_registerMode && _legacy) ...[
+                    Text('绑定邮箱', style: Theme.of(context).textTheme.titleLarge),
+                    const SizedBox(height: 6),
+                    const Text('旧账号的学习历史会保留在新邮箱下。'),
                     const SizedBox(height: 20),
                   ],
                   AutofillGroup(
@@ -180,7 +220,7 @@ class _LoginPageState extends State<LoginPage> {
                             helperText: _registerMode ? '12–128 个字符' : null,
                           ),
                         ),
-                        if (_registerMode && _registrationMode == 'invite') ...[
+                        if (_registerMode && _needsInvite) ...[
                           const SizedBox(height: 12),
                           TextField(
                             controller: _invite,
@@ -195,6 +235,16 @@ class _LoginPageState extends State<LoginPage> {
                       ],
                     ),
                   ),
+                  if (_registerMode &&
+                      widget.controller.session?.canKeepHistory == true)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('将本机旧记录保留到新账号'),
+                      value: _keepHistory,
+                      onChanged: _submitting
+                          ? null
+                          : (v) => setState(() => _keepHistory = v ?? false),
+                    ),
                   if (_error != null) ...[
                     const SizedBox(height: 12),
                     Semantics(
@@ -215,16 +265,39 @@ class _LoginPageState extends State<LoginPage> {
                     child: Text(
                       _submitting
                           ? (_registerMode ? '正在注册…' : '正在登录…')
-                          : (_registerMode ? '注册' : '登录'),
+                          : (_registerMode
+                                ? (_legacy ? '绑定邮箱并保留历史' : '注册')
+                                : '登录'),
                     ),
                   ),
-                  if (_canRegister) ...[
-                    const SizedBox(height: 6),
-                    TextButton(
-                      onPressed: _submitting ? null : _toggleMode,
-                      child: Text(_registerMode ? '已有账号，去登录' : '注册新账号'),
-                    ),
-                  ],
+                  const SizedBox(height: 6),
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 4,
+                    children: [
+                      if (_canRegister)
+                        TextButton(
+                          onPressed: _submitting ? null : _toggleMode,
+                          child: Text(
+                            _registerMode
+                                ? '已有账号，去登录'
+                                : _legacy
+                                ? '绑定邮箱'
+                                : '注册新账号',
+                          ),
+                        ),
+                      if (!_registerMode)
+                        TextButton(
+                          onPressed: _submitting ? null : _reset,
+                          child: const Text('忘记密码'),
+                        ),
+                      if (!_registerMode && !_legacy)
+                        TextButton(
+                          onPressed: _submitting ? null : _recover,
+                          child: const Text('找回旧账号'),
+                        ),
+                    ],
+                  ),
                 ],
               ),
             ),

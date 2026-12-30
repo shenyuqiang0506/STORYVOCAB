@@ -1,10 +1,29 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/network/base_url.dart';
 import '../learning/learning_scope.dart';
+
+enum AccountLink {
+  tokens('https://open.maimemo.com/open/api/v1/tokens/openapi'),
+  account('$serviceOrigin/account'),
+  legacy('$serviceOrigin/login');
+
+  const AccountLink(this.url);
+  final String url;
+}
 
 abstract final class MobileTools {
   static const channel = MethodChannel('storyvocab/mobile');
+
+  static Future<bool> openAccountLink(AccountLink link) async {
+    try {
+      return await channel.invokeMethod<bool>('openAccountLink', link.url) ==
+          true;
+    } catch (_) {
+      return false;
+    }
+  }
 
   static Future<void> speak(
     BuildContext context,

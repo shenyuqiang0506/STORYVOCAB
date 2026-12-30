@@ -2,9 +2,11 @@ package com.storyvocab.storyvocab_flutter
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.speech.tts.TextToSpeech
@@ -36,6 +38,7 @@ class MobileBridge(private val activity: Activity, messenger: BinaryMessenger) {
     init {
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
+                "openAccountLink" -> result.success(openAccountLink(call.arguments as? String))
                 "takeIncoming" -> result.success(inbox.removeFirstOrNull())
                 "scan", "photo" -> pick(call.method == "scan", result)
                 "speak" -> speak(call.argument<String>("text").orEmpty(), call.argument<Boolean>("slow") == true, result)
@@ -44,6 +47,20 @@ class MobileBridge(private val activity: Activity, messenger: BinaryMessenger) {
                 "setReminder" -> schedule(call.arguments as Int, result)
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    private fun openAccountLink(address: String?): Boolean {
+        val url = Uri.parse(address ?: return false)
+        if (url.scheme != "https" || url.userInfo != null || url.query != null || url.fragment != null ||
+            url.host !in setOf("momo.nifawh.xyz", "open.maimemo.com")) return false
+        return try {
+            activity.startActivity(Intent(Intent.ACTION_VIEW, url))
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
         }
     }
 

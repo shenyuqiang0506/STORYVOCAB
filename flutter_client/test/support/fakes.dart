@@ -36,12 +36,14 @@ Session publicSession({
 Session authenticatedSession({
   String email = 'reader@example.com',
   String mode = 'email',
+  String tag = 'tag-test',
+  String authMode = 'fixture',
 }) {
   return Session(
     mode: mode,
     email: email,
-    sessionTag: 'tag-test',
-    authMode: 'fixture',
+    sessionTag: tag,
+    authMode: authMode,
     registrationMode: 'open',
     generation: const GenerationInfo(
       mode: 'compatible',
@@ -61,6 +63,7 @@ class FakeAuthApi implements AuthApi {
   bool loggedIn = false;
   String authenticatedEmail = 'reader@example.com';
   String sessionMode = 'email';
+  String authMode = 'fixture';
 
   int fetchCount = 0;
   int loginCount = 0;
@@ -69,6 +72,65 @@ class FakeAuthApi implements AuthApi {
   String? lastEmail;
   String? lastPassword;
   String? lastInviteCode;
+  bool keptHistory = false;
+  int changes = 0;
+  int clears = 0;
+  int connections = 0;
+  int disconnections = 0;
+  int resets = 0;
+  ApiException? accountError;
+
+  void _checkAccount() {
+    if (accountError case final error?) throw error;
+  }
+
+  @override
+  Future<void> recoverLegacy(String token) async {
+    _checkAccount();
+    loggedIn = false;
+    session = const Session(mode: 'token', sessionTag: 'legacy');
+  }
+
+  @override
+  Future<void> resetPassword(
+    String email,
+    String resetToken,
+    String newPassword,
+  ) async {
+    _checkAccount();
+    resets++;
+    authenticatedEmail = email;
+    loggedIn = true;
+  }
+
+  @override
+  Future<void> changePassword(
+    String currentPassword,
+    String newPassword,
+  ) async {
+    _checkAccount();
+    changes++;
+  }
+
+  @override
+  Future<void> connectMaimemo(String token) async {
+    _checkAccount();
+    connections++;
+    sessionMode = 'token';
+  }
+
+  @override
+  Future<void> disconnectMaimemo() async {
+    _checkAccount();
+    disconnections++;
+    sessionMode = 'email';
+  }
+
+  @override
+  Future<void> clearHistory() async {
+    _checkAccount();
+    clears++;
+  }
 
   @override
   Future<Session> fetchSession() async {
@@ -76,7 +138,12 @@ class FakeAuthApi implements AuthApi {
     final error = fetchError;
     if (error != null) throw error;
     if (loggedIn) {
-      return authenticatedSession(email: authenticatedEmail, mode: sessionMode);
+      return authenticatedSession(
+        email: authenticatedEmail,
+        mode: sessionMode,
+        tag: changes > 0 ? 'changed-$changes' : 'tag-test',
+        authMode: authMode,
+      );
     }
     return session;
   }
@@ -97,7 +164,10 @@ class FakeAuthApi implements AuthApi {
     required String email,
     required String password,
     String? inviteCode,
+    bool keepHistory = false,
   }) async {
+    keptHistory = keepHistory;
+    if (session.legacyAccount && keepHistory) sessionMode = session.mode!;
     registerCount++;
     lastEmail = email;
     lastPassword = password;

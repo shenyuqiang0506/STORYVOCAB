@@ -89,6 +89,9 @@ class Session {
 
   bool get isAuthenticated => email != null && email!.isNotEmpty;
 
+  bool get legacyAccount =>
+      !isAuthenticated && const {'token', 'oidc'}.contains(mode);
+
   bool get registrationOpen => registrationMode == 'open';
 
   bool get registrationInvite => registrationMode == 'invite';

@@ -30,7 +30,11 @@ class AuthController extends ChangeNotifier {
   Session? _session;
   String? _startupError;
   bool _initialized = false;
-  bool _refreshing = false;
+  Future<void>? _refresh;
+  bool _changing = false;
+  bool _awaitingAuthorization = false;
+  int _connectionVersion = 0;
+  int get connectionVersion => _connectionVersion;
   bool _signingOut = false;
   int _revision = 0;
   String? _notice;
@@ -68,6 +72,10 @@ class AuthController extends ChangeNotifier {
       if (session.isAuthenticated) {
         await library?.bind(session.sessionTag, online: true);
         _status = AuthStatus.authenticated;
+      } else if (session.legacyAccount || session.canKeepHistory) {
+        // 只允许凭旧会话绑定邮箱，不进入邮箱账号的学习台。
+        await library?.clear(storedTag: storedTag);
+        _status = AuthStatus.unauthenticated;
       } else {
         await _clearLocalSession(storedTag: storedTag);
         _status = AuthStatus.unauthenticated;
@@ -97,32 +105,67 @@ class AuthController extends ChangeNotifier {
   Future<void> login({required String email, required String password}) async {
     _beginSignIn();
     await _api.login(email: email, password: password);
-    await _completeSignIn();
+    await _completeSignIn(email);
   }
 
   Future<void> register({
     required String email,
     required String password,
     String? inviteCode,
+    bool keepHistory = false,
   }) async {
-    _beginSignIn();
+    final legacy = _session?.legacyAccount ?? false;
+    if (keepHistory && !legacy && _session?.canKeepHistory != true) {
+      throw ApiException('旧记录凭据已失效，请重新找回。');
+    }
+    _beginSignIn(preserveSession: keepHistory || legacy);
     await _api.register(
       email: email,
       password: password,
-      inviteCode: inviteCode,
+      inviteCode: legacy ? null : inviteCode,
+      keepHistory: legacy || keepHistory,
     );
-    await _completeSignIn();
+    await _completeSignIn(email);
   }
 
-  void _beginSignIn() {
+  Future<void> recoverLegacy(String token) async {
+    _beginSignIn();
+    await _api.recoverLegacy(token);
+    final session = await _api.fetchSession();
+    if (!session.legacyAccount) {
+      await _clearLocalSession();
+      throw ApiException('未能确认旧账号，请重新找回。');
+    }
+    _session = session;
+    notifyListeners();
+  }
+
+  Future<void> resetPassword(
+    String email,
+    String resetToken,
+    String password,
+  ) async {
+    _beginSignIn();
+    await _api.resetPassword(email, resetToken, password);
+    try {
+      await _completeSignIn(email);
+    } catch (_) {
+      await _expire('密码已重置，请使用新密码登录。');
+      throw ApiException('密码已重置，请使用新密码登录。');
+    }
+  }
+
+  void _beginSignIn({bool preserveSession = false}) {
+    if (isAuthenticated) throw ApiException('请先退出当前账号。');
     _revision++;
-    _client.clearSessionCache();
+    if (!preserveSession) _client.clearSessionCache();
     _notice = null;
   }
 
-  Future<void> _completeSignIn() async {
+  Future<void> _completeSignIn(String email) async {
     final session = await _api.fetchSession();
-    if (!session.isAuthenticated) {
+    if (!session.isAuthenticated ||
+        session.email!.toLowerCase() != email.trim().toLowerCase()) {
       await _clearLocalSession();
       throw ApiException('登录后未能建立会话，请重试。');
     }
@@ -133,8 +176,150 @@ class AuthController extends ChangeNotifier {
     notifyListeners();
   }
 
+  // 等待前台会话探测结束，避免改密换发的 Cookie 搭配旧标签。
+  Future<void> _accountAction(Future<void> Function(Session) perform) async {
+    final current = _session;
+    if (_changing || _signingOut || !isAuthenticated || current == null) {
+      throw ApiException('账号状态正在变化，请稍后重试。');
+    }
+    _changing = true;
+    try {
+      await _refresh;
+      if (!isAuthenticated ||
+          current.email != _session?.email ||
+          current.sessionTag != _session?.sessionTag) {
+        throw ApiException('登录状态已变更，请重新确认。');
+      }
+      await perform(_session!);
+    } on ApiException catch (error) {
+      if (isAuthenticated &&
+          (error.isSessionError ||
+              const {
+                'email_required',
+                'credentials_changed',
+                'account_disabled',
+              }.contains(error.code))) {
+        await _expire('登录状态已失效，请重新登录。');
+      }
+      rethrow;
+    } finally {
+      _changing = false;
+    }
+  }
+
+  Future<void> changePassword(String currentPassword, String newPassword) =>
+      _accountAction((current) async {
+        await _api.changePassword(currentPassword, newPassword);
+        try {
+          final next = await _api.fetchSession();
+          final tag = next.sessionTag;
+          if (next.email != current.email ||
+              tag == null ||
+              tag.isEmpty ||
+              tag == current.sessionTag) {
+            throw ApiException('无法确认新会话。');
+          }
+          await library?.rotateSession(tag);
+          _session = next;
+          notifyListeners();
+        } catch (_) {
+          await _expire('密码已修改，请使用新密码登录。');
+        }
+      });
+
+  Future<void> connectMaimemo(String token) =>
+      _changeConnection(() => _api.connectMaimemo(token), 'token');
+
+  Future<void> disconnectMaimemo() =>
+      _changeConnection(_api.disconnectMaimemo, 'email');
+
+  Future<void> _changeConnection(
+    Future<void> Function() submit,
+    String expected,
+  ) => _accountAction((current) async {
+    await submit();
+    try {
+      await _probeConnection(current, force: true);
+    } on ApiException catch (error) {
+      if (!error.isNetwork) rethrow;
+      throw ApiException('请求已提交，请联网后刷新连接状态。');
+    }
+    if (_session?.mode != expected) {
+      throw ApiException('墨墨连接已变更，请核对当前状态。');
+    }
+  });
+
+  // 授权前后可能都是 oidc。返回时需要重新同步，不能只比较连接方式。
+  void expectAuthorization(bool pending) {
+    _awaitingAuthorization = pending && isAuthenticated;
+  }
+
+  Future<void> checkConnection() =>
+      _accountAction((current) => _probeConnection(current, force: true));
+
+  Future<void> _probeConnection(Session current, {bool force = false}) async {
+    final revision = _revision;
+    final session = await _api.fetchSession();
+    if (_revision != revision) return;
+    if (session.email != current.email || !session.isAuthenticated) {
+      await _expire('登录状态已失效，请重新登录。');
+      throw ApiException('请重新登录。');
+    }
+    if (session.sessionTag != current.sessionTag) {
+      await library?.bind(session.sessionTag, online: true);
+      if (_revision != revision) return;
+    } else if ((library?.pending ?? 0) > 0) {
+      library?.sync();
+    }
+    if (force ||
+        session.mode != current.mode ||
+        (_awaitingAuthorization && session.mode == 'oidc')) {
+      _connectionVersion++;
+    }
+    _awaitingAuthorization = false;
+    _session = session;
+    notifyListeners();
+  }
+
+  Future<void> clearHistory(Future<void> Function() clearDrafts) =>
+      _accountAction((current) async {
+        try {
+          await _api.clearHistory();
+        } on ApiException catch (error) {
+          if (!error.isNetwork) rethrow;
+          throw ApiException('未能确认清空结果，请联网后先核对练习历史。');
+        }
+        try {
+          await Future.wait([
+            clearDrafts(),
+            if (library != null)
+              library!
+                  .clear(storedTag: current.sessionTag, reportFailure: true)
+                  .then((_) => library!.bind(current.sessionTag, online: true)),
+          ]);
+        } catch (_) {
+          throw ApiException(
+            '云端历史已清空，本机副本未能全部清除。',
+            code: 'local_cleanup_failed',
+          );
+        }
+      });
+
+  Future<void> _expire(String message) async {
+    _revision++;
+    try {
+      await _clearLocalSession();
+    } catch (_) {
+      message = '$message\n本机登录凭据未能全部清除。';
+    }
+    _session = null;
+    _notice = message;
+    _status = AuthStatus.unauthenticated;
+    notifyListeners();
+  }
+
   Future<void> logout({Future<void> Function()? clearDrafts}) async {
-    if (_signingOut || !isAuthenticated) return;
+    if (_signingOut || _changing || !isAuthenticated) return;
     _signingOut = true;
     final revision = ++_revision;
     notifyListeners();
@@ -174,6 +359,7 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> _clearLocalSession({String? storedTag}) async {
+    _awaitingAuthorization = false;
     _client.clearSessionCache();
     try {
       await library?.clear(storedTag: storedTag);
@@ -183,38 +369,20 @@ class AuthController extends ChangeNotifier {
   }
 
   /// 前台恢复和受保护请求失效时共用。断网保留当前路由和输入。
-  Future<void> refreshSession() async {
-    if (_refreshing || _signingOut || !isAuthenticated) return;
-    _refreshing = true;
+  Future<void> refreshSession() {
+    if (_changing || _signingOut || !isAuthenticated) return Future.value();
+    return _refresh ??= _refreshCurrent().whenComplete(() => _refresh = null);
+  }
+
+  Future<void> _refreshCurrent() async {
     final revision = _revision;
     try {
-      Session? session;
-      try {
-        session = await _api.fetchSession();
-      } on ApiException catch (error) {
-        if (error.status != 401 && !error.isSessionError) return;
+      await _probeConnection(_session!);
+    } on ApiException catch (error) {
+      if (_revision == revision &&
+          (error.status == 401 || error.isSessionError)) {
+        await _expire('登录状态已失效，请重新登录。');
       }
-      if (_revision != revision) return;
-      if (session != null &&
-          session.isAuthenticated &&
-          session.email == _session?.email) {
-        if (session.sessionTag != _session?.sessionTag) {
-          await library?.bind(session.sessionTag, online: true);
-          if (revision != _revision) return;
-        } else if ((library?.pending ?? 0) > 0) {
-          library?.sync();
-        }
-        _session = session;
-      } else {
-        await _clearLocalSession();
-        if (_revision != revision) return;
-        _session = session?.isAuthenticated == true ? null : session;
-        _notice = '登录状态已失效，请重新登录。';
-        _status = AuthStatus.unauthenticated;
-      }
-      notifyListeners();
-    } finally {
-      _refreshing = false;
     }
   }
 

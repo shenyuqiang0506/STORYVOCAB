@@ -45,16 +45,15 @@ class StudyDeskPage extends StatefulWidget {
 }
 
 class _StudyDeskPageState extends State<StudyDeskPage> {
-  late final StudyDeskController _desk;
-  late final GenerationController _generation;
+  late StudyDeskController _desk;
+  late GenerationController _generation;
+  late int _connectionVersion;
   late final AppLifecycleListener _lifecycle;
   final _manual = TextEditingController();
   int _tab = 0;
   bool _historyOpen = false;
 
-  @override
-  void initState() {
-    super.initState();
+  void _initDesk() {
     final session = widget.auth.session;
     final scope = '$serviceOrigin|${session?.email ?? ''}';
     final connected = session?.connected ?? false;
@@ -65,14 +64,16 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
       connected: connected,
     );
     _desk.init();
-    _generation = GenerationController(
-      api: widget.generationApi,
-      stories: widget.storyApi,
-      drafts: widget.drafts,
-      scope: scope,
-    );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _initDesk();
+    _connectionVersion = widget.auth.connectionVersion;
+    _generation = _newGeneration();
     _lifecycle = AppLifecycleListener(
-      onPause: _generation.pause,
+      onPause: () => _generation.pause(),
       onResume: () {
         widget.auth.refreshSession();
         _generation.resume();
@@ -88,10 +89,32 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
     });
   }
 
+  GenerationController _newGeneration() => GenerationController(
+    api: widget.generationApi,
+    stories: widget.storyApi,
+    drafts: widget.drafts,
+    scope: _desk.scope,
+  );
+
+  void _onCleared({required bool cloud}) {
+    if (!mounted) return;
+    _generation.dispose();
+    _generation = _newGeneration();
+    if (!cloud) _manual.clear();
+    _desk.dispose();
+    _initDesk();
+    setState(() {});
+  }
+
   @override
   void didUpdateWidget(StudyDeskPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _desk.updateConnection(widget.auth.session?.connected ?? false);
+    final changed = _connectionVersion != widget.auth.connectionVersion;
+    _connectionVersion = widget.auth.connectionVersion;
+    _desk.updateConnection(
+      widget.auth.session?.connected ?? false,
+      changed: changed,
+    );
   }
 
   @override
@@ -239,6 +262,7 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
               drafts: widget.drafts,
               scope: _desk.scope,
               onHistory: _openHistory,
+              onCleared: _onCleared,
             ),
             _ => _home(),
           },

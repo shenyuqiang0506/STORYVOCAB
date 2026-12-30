@@ -8,6 +8,8 @@ import '../../core/storage/study_draft_store.dart';
 import '../auth/auth_controller.dart';
 import '../learning/learning_scope.dart';
 import '../learning/report_page.dart';
+import 'data_page.dart';
+import 'maimemo_page.dart';
 
 class AccountPage extends StatefulWidget {
   const AccountPage({
@@ -16,12 +18,14 @@ class AccountPage extends StatefulWidget {
     required this.drafts,
     required this.scope,
     required this.onHistory,
+    required this.onCleared,
   });
 
   final AuthController auth;
   final StudyDraftStore drafts;
   final String scope;
   final VoidCallback onHistory;
+  final void Function({required bool cloud}) onCleared;
 
   @override
   State<AccountPage> createState() => _AccountPageState();
@@ -76,9 +80,24 @@ class _AccountPageState extends State<AccountPage> {
                   header: true,
                   child: Text(session.email ?? '', style: theme.headlineMedium),
                 ),
-                const SizedBox(height: 10),
-                _Connection(session: session),
-                const SizedBox(height: 34),
+                const SizedBox(height: 4),
+                Semantics(
+                  label: '墨墨连接',
+                  button: true,
+                  child: InkWell(
+                    onTap: () => Navigator.push<void>(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => MaimemoPage(auth: widget.auth),
+                      ),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: _Connection(session: session),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
                 Material(
                   color: AppColors.green,
                   borderRadius: BorderRadius.circular(10),
@@ -119,6 +138,22 @@ class _AccountPageState extends State<AccountPage> {
                   ),
                   leading: const Icon(Icons.notifications_none),
                   title: const Text('学习提醒'),
+                  trailing: const Icon(Icons.chevron_right),
+                ),
+                ListTile(
+                  onTap: () => Navigator.push<void>(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => DataPage(
+                        auth: widget.auth,
+                        drafts: widget.drafts,
+                        scope: widget.scope,
+                        onCleared: widget.onCleared,
+                      ),
+                    ),
+                  ),
+                  leading: const Icon(Icons.manage_accounts_outlined),
+                  title: const Text('账号与数据'),
                   trailing: const Icon(Icons.chevron_right),
                 ),
                 if (announcement != null && announcement.isNotEmpty) ...[
@@ -191,6 +226,7 @@ class _Connection extends StatelessWidget {
         Expanded(
           child: Text(label, style: const TextStyle(color: AppColors.muted)),
         ),
+        const Icon(Icons.chevron_right, color: AppColors.muted),
       ],
     );
   }

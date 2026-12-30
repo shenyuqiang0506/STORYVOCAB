@@ -123,7 +123,10 @@ class ApiClient {
         );
         if (!isSessionProbe &&
             (apiError.isSessionError ||
-                (apiError.status == 401 && !path.startsWith('/auth/')))) {
+                (apiError.status == 401 &&
+                    !path.startsWith('/auth/') &&
+                    apiError.code != 'invalid_current_password' &&
+                    path != '/account/maimemo/token'))) {
           final handler = onSessionInvalidated;
           if (handler != null) {
             Future<void>.microtask(handler).catchError((_) {});

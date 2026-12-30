@@ -38,18 +38,20 @@ class StudyDeskController extends ChangeNotifier {
   bool _connected;
   bool get connected => _connected;
 
-  void updateConnection(bool value) {
-    if (_connected == value) return;
+  void updateConnection(bool value, {bool changed = false}) {
+    if (_connected == value && !changed) return;
     _connected = value;
     _connectionRevision++;
     _loading = false;
     _syncing = false;
-    _loaded = false;
+    _loaded = changed && value;
+    _loadError = null;
     _snapshot = null;
     _syncError = null;
     _filter = 'focus';
     _skipRecent = false;
-    unawaited(loadToday());
+    // /study/today 可能仍是更换前的快照，新连接需主动同步。
+    unawaited(changed && value ? syncToday() : loadToday());
   }
 
   int _connectionRevision = 0;

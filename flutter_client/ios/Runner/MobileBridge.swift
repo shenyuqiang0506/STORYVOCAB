@@ -58,6 +58,15 @@ final class MobileBridge: NSObject, UIImagePickerControllerDelegate, UINavigatio
 
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     switch call.method {
+    case "openAccountLink":
+      guard let address = call.arguments as? String, let url = URL(string: address),
+            url.scheme == "https", url.user == nil, url.password == nil,
+            url.query == nil, url.fragment == nil,
+            ["momo.nifawh.xyz", "open.maimemo.com"].contains(url.host ?? "") else {
+        result(false)
+        return
+      }
+      UIApplication.shared.open(url, options: [:]) { opened in result(opened) }
     case "takeIncoming": result(takeIncoming())
     case "speak":
       guard let args = call.arguments as? [String: Any], let text = args["text"] as? String,

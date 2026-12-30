@@ -94,7 +94,30 @@ class OfflineLibrary extends ChangeNotifier {
     }
   }
 
-  Future<void> clear({String? storedTag}) async {
+  /// 仅在服务端确认同一邮箱换发会话后迁移，包括尚未同步的阅读位置。
+  Future<void> rotateSession(String tag) async {
+    final old = _directory;
+    final generation = ++_generation;
+    _directory = null;
+    _sync = null;
+    _online = false;
+    await _writes;
+    if (generation != _generation) return;
+    if (old != null) {
+      try {
+        final next = await _folder(tag);
+        if (generation != _generation) return;
+        if (old.path != next.path && !await next.exists()) {
+          await old.rename(next.path);
+        }
+      } on FileSystemException {
+        // 更换会话后仍可在线阅读。
+      }
+    }
+    if (generation == _generation) await bind(tag, online: true);
+  }
+
+  Future<void> clear({String? storedTag, bool reportFailure = false}) async {
     var old = _directory;
     ++_generation;
     _entries.clear();
@@ -110,6 +133,7 @@ class OfflineLibrary extends ChangeNotifier {
       }
       if (old != null && await old.exists()) await old.delete(recursive: true);
     } catch (_) {
+      if (reportFailure) rethrow;
       // The session key is discarded even if storage is unavailable.
     }
   }
