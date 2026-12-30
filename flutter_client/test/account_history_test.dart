@@ -185,13 +185,13 @@ void main() {
     expect(find.text('登录'), findsOneWidget);
   });
 
-  test('清理指定账号下的全部草稿，保留其他账号和版本迁移标记', () async {
+  test('本机清理和云端清空按账号删除不同草稿，保留其他账号和版本迁移标记', () async {
     SharedPreferences.setMockInitialValues({
       'storyvocab.fixed_origin_v1': true,
     });
     final prefs = await SharedPreferences.getInstance();
     final store = SharedPreferencesStudyDraftStore(prefs);
-    for (final scope in ['a', 'b']) {
+    for (final scope in ['a', 'b', 'cloud']) {
       await store.writeSelection(scope, const [VocabularyEntry(word: 'art')]);
       await store.writeImportDraft(scope, const ImportDraft(english: 'Art.'));
       await store.saveGeneration(
@@ -203,6 +203,13 @@ void main() {
       }
     }
     await store.clearAccountDrafts('a');
+    await store.clearHistoryDrafts('cloud');
+    await prefs.reload();
+    expect(await store.readSelection('cloud'), hasLength(1));
+    expect(await store.readImportDraft('cloud'), isNotNull);
+    expect(store.readGeneration('cloud'), isNull);
+    expect(store.readPractice('cloud', 'x'), isNull);
+    expect(store.readPractice('cloud', 'y'), isNull);
     expect(await store.readSelection('a'), isEmpty);
     expect(await store.readImportDraft('a'), isNull);
     expect(store.readGeneration('a'), isNull);

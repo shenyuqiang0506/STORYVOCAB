@@ -37,6 +37,23 @@ void main() {
     await root.delete(recursive: true);
   });
 
+  test('同一邮箱换发会话后离线副本迁移，云端清空后不再恢复', () async {
+    final api = FakeAuthApi()..loggedIn = true;
+    final auth = buildController(api: api, library: library);
+    await auth.init();
+    await auth.changePassword('original', 'new-password');
+    expect(library.contains('entry'), isTrue);
+    await library.bind('tag-test', online: false);
+    expect(library.list, isEmpty);
+    await library.bind('changed-1', online: true);
+    expect(library.contains('entry'), isTrue);
+    await auth.clearHistory(() async {});
+    expect(library.list, isEmpty);
+    expect(library.online, isTrue);
+    await library.bind('changed-1', online: false);
+    expect(library.list, isEmpty);
+  });
+
   test('冷启动仅恢复当前凭据的副本、授权、译句与词形，不发送请求', () async {
     await library.record('entry', 4200);
     await library.bind('other', online: false);

@@ -9,6 +9,7 @@ import '../test/support/exam_flow.dart';
 import '../test/support/learning_flow.dart';
 import '../test/support/mobile_flow.dart';
 import '../test/support/account_flow.dart';
+import '../test/support/account_management_flow.dart';
 import '../test/support/practice_flow.dart';
 import '../test/support/generation_flow.dart';
 
@@ -35,6 +36,8 @@ void main() {
       await books.clear();
     }
   });
+  testWidgets('墨墨更换、解绑、修改密码和清空历史', runManagementFlow);
+  testWidgets('旧账号绑定邮箱与口令重置', runRecoveryFlow);
   testWidgets('手动校对导入、原句听写与切换目标词', runMobileFlow);
   testWidgets('考试限时续答、解析与错题复练', runExamFlow);
   testWidgets('私密卷草稿与真题词汇清单', runPrivateFlow);

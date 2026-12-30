@@ -1,3 +1,5 @@
+import 'package:storyvocab_flutter/features/auth/auth_controller.dart';
+import 'package:storyvocab_flutter/features/auth/data/auth_api.dart';
 import 'package:storyvocab_flutter/core/models/generation_request.dart';
 import 'package:storyvocab_flutter/features/generation/generation_api.dart';
 
@@ -93,6 +95,186 @@ Future<void> _json(
 }
 
 void main() {
+  test('口令重置与改密轮换 Cookie 和标签，旧设备恢复前台必须退出', () async {
+    const email = 'test@example.com';
+    var generation = 1;
+    final server = _TestServer((request, body) async {
+      final path = request.uri.path;
+      final active =
+          request.headers.value('cookie') == 'sv_session=$generation';
+      if (path == '/api/auth/session') {
+        return _json(
+          request,
+          200,
+          active
+              ? {
+                  'email': email,
+                  'mode': 'email',
+                  'session_tag': 'tag-$generation',
+                }
+              : {'email': null, 'mode': null, 'session_tag': null},
+        );
+      }
+      if (path == '/api/auth/email/reset-password' && generation == 1) {
+        generation++;
+        return _json(
+          request,
+          200,
+          {'ok': true},
+          setCookies: ['sv_session=$generation; HttpOnly'],
+        );
+      }
+      if (path == '/api/account/password' && active) {
+        if (jsonDecode(body)['current_password'] == 'wrong') {
+          return _json(request, 401, {
+            'code': 'invalid_current_password',
+            'message': '当前密码不正确。',
+          });
+        }
+        generation++;
+        return _json(
+          request,
+          200,
+          {'ok': true},
+          setCookies: ['sv_session=$generation; HttpOnly'],
+        );
+      }
+      return _json(request, 401, {'code': 'invalid_reset_token'});
+    });
+    await server.start();
+    addTearDown(server.close);
+    AuthController device(MemoryCredentialStore store) {
+      final client = ApiClient(
+        credentials: store,
+        dio: server.localTransport(),
+      );
+      return AuthController(
+        client: client,
+        credentials: store,
+        api: HttpAuthApi(client),
+      );
+    }
+
+    final oldStore = MemoryCredentialStore(
+      cookie: 'sv_session=1',
+      tag: 'tag-1',
+    );
+    final old = device(oldStore);
+    final store = MemoryCredentialStore();
+    final app = device(store);
+    await old.init();
+    await app.init();
+    expect(old.isAuthenticated, isTrue);
+    await app.resetPassword(' TEST@example.com ', ' once ', ' first-password ');
+    expect(jsonDecode(server.requests[2].body), {
+      'email': email,
+      'reset_token': 'once',
+      'new_password': ' first-password ',
+    });
+    expect(store.cookie, 'sv_session=2');
+    expect(store.tag, 'tag-2');
+    await old.refreshSession();
+    expect(old.isAuthenticated, isFalse);
+    expect(oldStore.cookie, isNull);
+    expect(oldStore.tag, isNull);
+    await expectLater(
+      old.resetPassword(email, 'once', 'first-password'),
+      throwsA(isA<ApiException>()),
+    );
+    expect(old.isAuthenticated, isFalse);
+    final count = server.requests.length;
+    await expectLater(
+      app.changePassword('wrong', 'second-password'),
+      throwsA(isA<ApiException>()),
+    );
+    expect(server.requests.length, count + 1);
+    expect(app.isAuthenticated, isTrue);
+    await app.changePassword(' first-password ', 'second-password');
+    final change = server.requests[server.requests.length - 2];
+    expect(change.tag, 'tag-2');
+    expect(change.cookie, 'sv_session=2');
+    expect(jsonDecode(change.body), {
+      'current_password': ' first-password ',
+      'new_password': 'second-password',
+    });
+    expect(server.requests.last.cookie, 'sv_session=3');
+    expect(server.requests.last.tag, isNull);
+    expect(store.tag, 'tag-3');
+    expect(app.session?.sessionTag, 'tag-3');
+  });
+
+  test('旧账号保留凭据绑定，令牌、解绑和清空请求仅使用当前会话', () async {
+    var mode = 'token';
+    final server = _TestServer((request, _) async {
+      final path = request.uri.path;
+      if (path == '/api/auth/session') {
+        final cookie = request.headers.value('cookie');
+        return _json(request, 200, {
+          if (cookie == 'sv_session=email') 'email': 'kept@example.com',
+          if (cookie != null) 'mode': mode,
+          if (cookie != null)
+            'session_tag': cookie.endsWith('legacy') ? 'old' : 'new',
+          'registration_mode': 'closed',
+        });
+      }
+      if (path == '/api/account/disconnect') mode = 'email';
+      return _json(
+        request,
+        200,
+        {'ok': true},
+        setCookies: [
+          if (path == '/api/auth/maimemo/token') 'sv_session=legacy',
+          if (path == '/api/auth/email/register') 'sv_session=email',
+        ],
+      );
+    });
+    await server.start();
+    addTearDown(server.close);
+    final store = MemoryCredentialStore();
+    final client = ApiClient(credentials: store, dio: server.localTransport());
+    final auth = AuthController(
+      client: client,
+      credentials: store,
+      api: HttpAuthApi(client),
+    );
+    await auth.init();
+    await auth.recoverLegacy(' old_token ');
+    expect(auth.session?.legacyAccount, isTrue);
+    expect(auth.isAuthenticated, isFalse);
+    await auth.register(email: 'kept@example.com', password: 'test-password');
+    expect(auth.session?.mode, 'token');
+    await auth.connectMaimemo(' new_token ');
+    await auth.disconnectMaimemo();
+    await auth.clearHistory(() async {});
+    final posts = server.requests.where((r) => r.method == 'POST').toList();
+    expect(posts.map((r) => r.path), [
+      '/api/auth/maimemo/token',
+      '/api/auth/email/register',
+      '/api/account/maimemo/token',
+      '/api/account/disconnect',
+      '/api/account/history/clear',
+    ]);
+    expect(posts[1].cookie, 'sv_session=legacy');
+    expect(posts[1].tag, 'old');
+    for (final request in posts.skip(2)) {
+      expect(request.cookie, 'sv_session=email');
+      expect(request.tag, 'new');
+    }
+    expect(posts.map((r) => jsonDecode(r.body)), [
+      {'token': 'old_token'},
+      {
+        'email': 'kept@example.com',
+        'password': 'test-password',
+        'keep_history': true,
+      },
+      {'token': 'new_token'},
+      {'service': 'maimemo'},
+      {'confirmed': true},
+    ]);
+    expect(auth.session?.mode, 'email');
+    expect(store.cookie, 'sv_session=email');
+  });
+
   test('受保护接口的 401 触发校验，登录和会话探测自身的 401 不递归', () async {
     final server = _TestServer((request, _) async {
       await _json(request, 401, {'message': '登录已过期'});
