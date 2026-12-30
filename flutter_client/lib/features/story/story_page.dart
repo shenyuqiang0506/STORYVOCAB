@@ -9,6 +9,7 @@ import '../learning/reading_paragraph.dart';
 import '../learning/word_sheet.dart';
 import '../practice/practice_page.dart';
 import 'story.dart';
+import '../exams/paper_page.dart';
 import 'story_api.dart';
 
 class StoryPage extends StatefulWidget {
@@ -176,6 +177,29 @@ class _StoryPageState extends State<StoryPage> {
     );
   }
 
+  bool _openingBank = false;
+  Future<void> _bank() async {
+    if (_openingBank) return;
+    setState(() => _openingBank = true);
+    try {
+      final paper = await LearningScope.of(context).api.exams
+          .fromStory(widget.story.summary.id);
+      if (mounted) {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) =>
+                PaperPage(paper: paper, drill: paper.progress == 'drilling'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) notifyLearner(context, learningError(e));
+    } finally {
+      if (mounted) setState(() => _openingBank = false);
+    }
+  }
+
   Future<void> _practice() async {
     await Navigator.push<void>(
       context,
@@ -297,6 +321,13 @@ class _StoryPageState extends State<StoryPage> {
                           for (final (i, entry) in story.vocabulary.indexed)
                             _WordLine(entry: entry, id: i + 1),
                         ],
+                        if (story.vocabulary.length >= 10 &&
+                            LearningScope.maybeOf(context) != null)
+                          TextButton.icon(
+                            onPressed: _openingBank ? null : _bank,
+                            icon: const Icon(Icons.grid_view),
+                            label: const Text('选词填空 · 15 选 10'),
+                          ),
                         if (story.vocabulary.isNotEmpty &&
                             LearningScope.maybeOf(context)?.canWrite == true &&
                             story.summary.source != 'ai')

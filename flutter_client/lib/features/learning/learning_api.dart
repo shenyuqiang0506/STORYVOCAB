@@ -1,11 +1,13 @@
 import '../../core/network/api_client.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/utils/word_utils.dart';
+import '../exams/exam_api.dart';
 import 'learning_models.dart';
 
 class LearningApi {
   LearningApi(this._client);
   final ApiClient _client;
+  late final exams = ExamApi(_client);
   String _id(String id) => Uri.encodeComponent(requiredText(id));
 
   Future<Edition> reading() async {
@@ -113,6 +115,34 @@ class LearningApi {
     return items;
   }
 
+  Future<List<FlashItem>> paperFlash(
+    List<String> words,
+    List<PaperSource> sources,
+  ) async {
+    if (words.isEmpty || words.length > 10 || words.length != sources.length) {
+      throw ApiException('每轮请选择 1–10 个词。');
+    }
+    final data = await _client.post(
+      '/vocabulary/flash',
+      body: {
+        'paper': true,
+        'words': words,
+        'sources': [
+          for (final ref in sources) {'id': ref.id, 'revision': ref.revision},
+        ],
+      },
+    );
+    final cards = rows(data['items']);
+    if (cards.length != words.length) malformed();
+    return [
+      for (final (i, row) in cards.indexed)
+        if (row['word'] == words[i])
+          FlashItem(row, wordbook: false, paper: sources[i])
+        else
+          malformed(),
+    ];
+  }
+
   Future<FlashScore> grade(
     List<FlashItem> cards,
     List<String> answers,
@@ -123,6 +153,7 @@ class LearningApi {
       body: {
         'attempt_id': attempt,
         if (cards.first.sentence != null) 'wordbook': true,
+        if (cards.first.paper != null) 'paper': true,
         'items': [
           for (final (i, card) in cards.indexed) card.answer(answers[i]),
         ],

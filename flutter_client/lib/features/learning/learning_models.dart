@@ -147,11 +147,13 @@ typedef Definition = ({
   List<Example> examples,
 });
 
+typedef PaperSource = ({String id, int revision});
+
 class FlashItem {
-  FlashItem(Map row, {required bool wordbook})
+  FlashItem(Map row, {required bool wordbook, this.paper})
     : word = requiredText(row['word']),
       surface = requiredText(row['surface']),
-      storyId = requiredText(row['story_id']),
+      storyId = paper == null ? requiredText(row['story_id']) : '',
       sentence = wordbook ? count(row['sentence']) : null,
       options = strings(row['options']),
       translation = field(row['zh']),
@@ -159,6 +161,11 @@ class FlashItem {
       prompt = rows(row['segments'])
           .map((s) => s['hit'] == true ? '______' : s['text'] as String)
           .join() {
+    if (paper != null &&
+        (row['paper']?['id'] != paper!.id ||
+            row['paper']?['revision'] != paper!.revision)) {
+      malformed();
+    }
     if (!prompt.contains('______') ||
         sentence == 0 ||
         options.isEmpty ||
@@ -166,6 +173,7 @@ class FlashItem {
       malformed();
     }
   }
+  final PaperSource? paper;
   final String word, surface, storyId, prompt, translation, meaning;
   final int? sentence;
   final List<String> options;
@@ -173,7 +181,11 @@ class FlashItem {
   Map<String, dynamic> answer(String value) => {
     'word': word,
     'answer': value,
-    'story_id': storyId,
+    if (paper == null) 'story_id': storyId,
+    if (paper != null) ...{
+      'paper': {'id': paper!.id, 'revision': paper!.revision},
+      'surface': surface,
+    },
     if (sentence != null) 'sentence': sentence,
   };
 }

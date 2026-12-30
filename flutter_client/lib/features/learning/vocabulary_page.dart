@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/theme.dart';
 import '../../core/utils/word_utils.dart';
 import 'flash_page.dart';
+import '../exams/paper_words_page.dart';
 import 'learning_models.dart';
 import 'learning_scope.dart';
 import 'memo_page.dart';
@@ -191,6 +192,16 @@ class _VocabularyPageState extends State<VocabularyPage> {
                     child: Text(
                       '词库',
                       style: Theme.of(context).textTheme.headlineMedium,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '真题复练清单',
+                    icon: const Icon(Icons.playlist_play),
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const PaperWordsPage(queue: true),
+                      ),
                     ),
                   ),
                   TextButton.icon(

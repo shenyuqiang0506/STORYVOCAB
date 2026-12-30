@@ -7,6 +7,7 @@ import '../../core/network/base_url.dart';
 import '../../core/storage/study_draft_store.dart';
 import '../../core/utils/word_utils.dart';
 import '../account/account_page.dart';
+import '../exams/exam_page.dart';
 import '../learning/reading_page.dart';
 import '../learning/vocabulary_page.dart';
 import '../auth/auth_controller.dart';
@@ -180,7 +181,8 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
               scope: _desk.scope,
             ),
             2 => const VocabularyPage(),
-            3 => AccountPage(
+            3 => const ExamPage(),
+            4 => AccountPage(
               auth: widget.auth,
               drafts: widget.drafts,
               scope: _desk.scope,
@@ -224,6 +226,11 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
                     icon: Icon(Icons.bookmarks_outlined),
                     selectedIcon: Icon(Icons.bookmarks),
                     label: '词库',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.assignment_outlined),
+                    selectedIcon: Icon(Icons.assignment),
+                    label: '考试',
                   ),
                   NavigationDestination(
                     icon: Icon(Icons.person_outline),

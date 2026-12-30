@@ -6,7 +6,8 @@ import 'learning_models.dart';
 import 'learning_scope.dart';
 
 class FlashPage extends StatefulWidget {
-  const FlashPage({super.key, this.words});
+  const FlashPage({super.key, this.words, this.sources});
+  final List<PaperSource>? sources;
   final List<String>? words;
 
   @override
@@ -23,12 +24,19 @@ class _FlashPageState extends State<FlashPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _load ??= LearningScope.of(context).api.flash(widget.words);
+    _load ??= _fetch();
+  }
+
+  Future<List<FlashItem>> _fetch() {
+    final api = LearningScope.of(context).api;
+    return widget.sources == null
+        ? api.flash(widget.words)
+        : api.paperFlash(widget.words!, widget.sources!);
   }
 
   void _reset() {
     setState(() {
-      _load = LearningScope.of(context).api.flash(widget.words);
+      _load = _fetch();
       _index = 0;
       _draft = PracticeDraft();
       _result = null;
@@ -58,7 +66,15 @@ class _FlashPageState extends State<FlashPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(widget.words == null ? '错词闪练' : '原句复练')),
+    appBar: AppBar(
+      title: Text(
+        widget.sources != null
+            ? '真题复练'
+            : widget.words == null
+            ? '错词闪练'
+            : '原句复练',
+      ),
+    ),
     body: SafeArea(
       child: FutureBuilder<List<FlashItem>>(
         future: _load,
@@ -206,7 +222,7 @@ class _FlashPageState extends State<FlashPage> {
       const SizedBox(height: 26),
       ElevatedButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('返回词库'),
+        child: Text(widget.sources != null ? '返回清单' : '返回词库'),
       ),
       TextButton(onPressed: _reset, child: const Text('再练一轮')),
     ],
