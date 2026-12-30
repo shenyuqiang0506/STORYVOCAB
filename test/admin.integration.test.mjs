@@ -125,6 +125,7 @@ test('admin key is only for enrollment, later logins require a fresh Google Auth
     assert.match(signedIn.header, /HttpOnly/);
     assert.match(signedIn.header, /Secure/);
     assert.match(signedIn.header, /SameSite=Strict/);
+    assert.match(signedIn.header, /Path=\/api\/admin;/);
     assert.equal(await access(signedIn.cookie), 200);
     assert.equal(JSON.stringify(await db.collection('admin_totp').findOne({})).includes(secret), false);
     assert.deepEqual(await session(signedIn.cookie), {enabled: true, enrolled: true, authenticated: true});
@@ -1486,10 +1487,9 @@ test('admin APIs cover analytics, papers, users, site settings, invite codes, pa
     await alice.call('/auth/email/login', {status: 200, body: {email: 'alice@example.test', password: newPassword}});
 
     // 5. System health, revoke other admin sessions, and audit logs
-    process.env.ADMIN_ALLOWED_IPS = '127.0.0.1/32 198.51.100.0/24';
     const sys = await admin1.call('/admin/system');
     assert.equal(sys.health.mongo, 'ok');
-    assert.equal(sys.config.admin_ip_allowlist, '127.0.0.1/32 198.51.100.0/24');
+    assert.equal('admin_ip_allowlist' in sys.config, false);
     assert.equal('items' in overview.users, false);
     assert.equal(sys.security.admin_sessions.length, 2);
     const revoked = await admin1.call('/admin/sessions/revoke-others', {body: {}});

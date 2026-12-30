@@ -381,17 +381,21 @@ test('clientIp honors TRUST_PROXY_IP over HTTP and normalizes IPv6 and IPv4-mapp
   assert.equal(clientIp(reqFor('::ffff:198.51.100.4'), new URL('https://vocab.example.test')), '198.51.100.4');
 });
 
-test('compose and env templates propagate DAILY_GLOBAL_TOKEN_LIMIT, AI_PAUSED, and ADMIN_ALLOWED_IPS', {
+test('compose templates propagate AI limits and the gateway leaves admin login to TOTP', {
   skip: !existsSync(new URL('../.env.example', import.meta.url))
 }, () => {
   for (const file of ['.env.example', 'compose.yaml', 'compose.preview.yaml']) {
     const content = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
-    for (const key of ['DAILY_GLOBAL_TOKEN_LIMIT', 'AI_PAUSED', 'ADMIN_ALLOWED_IPS']) {
+    assert.doesNotMatch(content, /ADMIN_ALLOWED_IPS/);
+    for (const key of ['DAILY_GLOBAL_TOKEN_LIMIT', 'AI_PAUSED']) {
       assert.match(content, new RegExp(`\\b${key}\\b`), `${file} should reference ${key}`);
     }
   }
   const publicCompose = readFileSync(new URL('../compose.public.yaml', import.meta.url), 'utf8');
-  assert.equal((publicCompose.match(/^\s*ADMIN_ALLOWED_IPS:/gm) ?? []).length, 2);
+  assert.doesNotMatch(publicCompose, /ADMIN_ALLOWED_IPS/);
+  const gateway = readFileSync(new URL('../deploy/Caddyfile', import.meta.url), 'utf8');
+  assert.doesNotMatch(gateway, /ADMIN_ALLOWED_IPS|blocked_admin/);
+  assert.match(gateway, /header_up X-Real-IP \{remote_host\}/);
 });
 
 test('health checks ignore expected maintenance and upstream model errors while alerting on real faults', async t => {

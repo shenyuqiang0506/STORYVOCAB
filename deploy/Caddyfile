@@ -12,12 +12,6 @@
 	@legacy not host {$STORYVOCAB_SITE}
 	redir @legacy https://{$STORYVOCAB_SITE}{uri} 308
 
-	@blocked_admin {
-		path /admin /admin/* /api/admin /api/admin/*
-		not remote_ip {$ADMIN_ALLOWED_IPS:127.0.0.1/32 ::1/128}
-	}
-	respond @blocked_admin "管理后台仅允许受信任来源 IP 或 SSH 隧道访问。" 403
-
 	header {
 		Referrer-Policy no-referrer
 		X-Content-Type-Options nosniff

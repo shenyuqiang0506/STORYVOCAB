@@ -41,7 +41,7 @@ function syncSnapshot() {
 }
 
 function isSpaPath(pathname: string) {
-    return pathname !== '/admin' && !pathname.startsWith('/api/') && !pathname.startsWith('/_load/');
+    return !/^\/admin(?:\/|\.html)?$/.test(pathname) && !pathname.startsWith('/api/') && !pathname.startsWith('/_load/');
 }
 
 if (typeof window !== 'undefined') {

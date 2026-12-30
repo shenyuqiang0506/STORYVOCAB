@@ -4,19 +4,22 @@ set -eu
 # The volume belongs to one Compose environment. Never copy HTML or user data.
 src=${1:-/usr/share/nginx/html}
 store=${2:-/var/lib/storyvocab-web}
-test -s "$src/index.html"
-set -- "$src"/assets/index-*.js
-test -s "$1"
-entry=${1##*/}
-set -- "$src"/assets/index-*.css
-test -s "$1"
-style=${1##*/}
+for page in index admin; do
+    test -s "$src/$page.html"
+    for ext in js css; do
+        set -- "$src"/assets/"$page"-*."$ext"
+        test -s "$1"
+    done
+done
 mkdir -p "$store"
 cd "$store"
-version=$(sha256sum < "$src/index.html")
-if [ -f current/version ] && [ "$(cat current/version)" = "$version" ] &&
-    [ -s "current/assets/$entry" ] && [ -s "current/assets/$style" ]; then
-    exit 0
+version=$(cat "$src/index.html" "$src/admin.html" | sha256sum)
+if [ -f current/version ] && [ "$(cat current/version)" = "$version" ]; then
+    complete=yes
+    for file in "$src"/assets/*; do
+        if [ ! -s "current/assets/${file##*/}" ]; then complete=no; break; fi
+    done
+    if [ "$complete" = yes ]; then exit 0; fi
 fi
 
 # Finish the copy before rotating. A failed copy leaves all good builds intact.

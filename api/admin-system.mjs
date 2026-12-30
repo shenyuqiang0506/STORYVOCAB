@@ -110,7 +110,6 @@ export function registerAdminSystem(app, db, requireAdmin, getRequestAdminSessio
                 deep_thinking_model: ai.deep_thinking_model ?? null,
                 maimemo_oidc_ready: oidcEnabled(),
                 token_encryption_key_ready: tokenKeyValid,
-                admin_ip_allowlist: process.env.ADMIN_ALLOWED_IPS?.trim() || null,
             },
             security: {
                 totp_enrolled_at: totpDoc?.enrolled_at ?? null,

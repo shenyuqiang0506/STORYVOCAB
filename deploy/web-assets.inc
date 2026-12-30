@@ -1,3 +1,9 @@
+location ~ ^/admin(?:/|\.html)?$ {
+    add_header Cache-Control "no-store" always;
+    add_header X-Robots-Tag "noindex, nofollow" always;
+    try_files /admin.html =404;
+}
+
 location /assets/ {
     root /var/lib/storyvocab-web;
     try_files /current$uri /previous$uri /older$uri =404;

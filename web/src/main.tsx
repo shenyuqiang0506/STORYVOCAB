@@ -36,7 +36,6 @@ import {
     dismissReadyJobStory, handleJobStory, onJobPage, openReadyJobStory, resetGlobalJob, storyListChanged, useGlobalJob
 } from './useGenerationJob';
 
-const Admin = lazyWithRetry(() => import('./Admin').then(mod => ({default: mod.Admin})));
 const Dictionary = lazyWithRetry(() => import('./Dictionary').then(mod => ({default: mod.Dictionary})));
 
 const modeNames = {email: '邮箱账号', fixture: '模拟墨墨', token: '已连接墨墨', oidc: '已连接墨墨'};
@@ -172,7 +171,7 @@ function Shell({path, session, children}: { path: string; session: Session | nul
         <footer className="footer">
             <span>词境 · STORYVOCAB</span>
             <span>从每日反馈开始复习</span>
-            <div className="button-row"><UpdateButton/><a href="/admin">管理后台</a></div>
+            <UpdateButton/>
         </footer>
     </>;
 }
@@ -426,12 +425,4 @@ function App() {
     </Shell>;
 }
 
-createRoot(document.getElementById('root')!).render(
-    window.location.pathname === '/admin' ? (
-        <ChunkBoundary>
-            <Suspense fallback={<main className="wrap"><p className="empty" role="status">正在加载管理后台…</p></main>}>
-                <Admin/>
-            </Suspense>
-        </ChunkBoundary>
-    ) : <App/>
-);
+createRoot(document.getElementById('root')!).render(<App/>);

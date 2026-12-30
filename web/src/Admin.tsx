@@ -216,7 +216,6 @@ type SystemPayload = {
         deep_thinking_model: string | null;
         maimemo_oidc_ready: boolean;
         token_encryption_key_ready: boolean;
-        admin_ip_allowlist: string | null;
     };
     security: {
         totp_enrolled_at: string | null;
@@ -1336,10 +1335,6 @@ function SystemTab() {
                             <span>TOTP 验证器绑定时间</span><strong>{formatDate(system.security.totp_enrolled_at)}</strong>
                         </li>
                         <li>
-                            <span>网关后台 IP 白名单</span>
-                            <strong>{system.config.admin_ip_allowlist ? <code>{system.config.admin_ip_allowlist}</code> : '未配置'}</strong>
-                        </li>
-                        <li>
                             <span>邮箱认证活跃限流窗口</span>
                             <strong>{system.security.rates.email_auth_windows} 个（共 {system.security.rates.email_auth_attempts} 次尝试）</strong>
                         </li>
@@ -1526,9 +1521,6 @@ const tabs: Array<[AdminTab, string]> = [
 ];
 
 export function Admin() {
-    useEffect(() => {
-        document.title = '管理后台 · 词境';
-    }, []);
     const [session, setSession] = useState<AdminSession | null>(null);
     const [tab, setTab] = useState<AdminTab>(() => {
         const raw = new URLSearchParams(window.location.search).get('tab');
@@ -1538,7 +1530,6 @@ export function Admin() {
     const [error, setError] = useState('');
 
     useEffect(() => {
-        document.title = '管理后台 · 词境';
         const controller = new AbortController();
         void initialSession<AdminSession>('/admin/session', controller.signal).then(setSession).catch(error => {
             if (!controller.signal.aborted) setError(message(error));

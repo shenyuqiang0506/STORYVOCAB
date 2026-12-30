@@ -207,7 +207,7 @@
   - 验收：已持有有效旧账号会话且尚未绑定邮箱的存量用户原地升级绑定邮箱时，豁免新客注册关闭拦截与邀请码消耗（或受独立开关控制）。
 - [x] **BUG-14 容器编排与示例配置漏传 3 个环境变量且后台未展示 IP 白名单** · `compose.yaml`、`compose.preview.yaml`、`compose.public.yaml`、`.env.example`、`web/src/Admin.tsx`
   - 复现：在宿主机 `.env` 设置 `DAILY_GLOBAL_TOKEN_LIMIT`、`AI_PAUSED` 和 `ADMIN_ALLOWED_IPS` 启动容器，因 `compose*.yaml` 的 `api` 服务未透传这 3 项，API 进程读取不到默认限额与暂停开关，且 `/api/admin/system` 返回的 `admin_ip_allowlist` 恒为 `null`（`Admin.tsx` 也未渲染该字段）。
-  - 验收：`compose*.yaml` 与 `.env.example` 完整透传并说明上述变量，管理后台「系统与安全」页正确显示网关后台 IP 白名单配置状态。
+  - 当时验收通过。后续后台改为独立入口和动态码登录，已移除网关 IP 白名单及其显示项。AI 限额与暂停开关继续生效。
 - [x] **BUG-15 生产健康巡检将「暂停 AI」维护开关与上游模型偶发错误误判为服务故障** · `deploy/check-health.sh`、`api/server.mjs`、`api/stories.mjs`
   - 复现：管理员在后台开启「暂停全站 AI 生成与补译」，任意用户点击生成或补译触发 `503 ai_paused`，API 向 `stderr` 输出 `Request failed: ai_paused`；`check-health.sh` 扫描近 5 分钟日志命中 `^Request failed:` 即上报 `ALERT StoryVocab health state: api_errors`（未配模型 `503 model_not_configured`、模型偶发缺词 `502 model_invalid_story` 同理）。
   - 验收：预期内的维护暂停与未配置提示不写入故障错误日志；健康巡检仅对真实的 API 内部异常与核心依赖故障告警。
@@ -414,7 +414,7 @@ db.users.updateMany({}, {
 2. **管理后台公网单因素 TOTP 的全局限流 DoS 风险**
    - **现状问题**：`api/admin-totp.mjs` 为防分布式爆破 6 位动态码，设置了全站共享的 `admin-otp` 限流（每 5 分钟 10 次）。公网部署下恶意请求高频尝试登录即可持续触发 429，导致真实管理员无法登录。
    - **涉及位置**：`api/admin-totp.mjs`、`deploy/Caddyfile`
-   - **修改方案**：公网网关（Caddy）对 `/admin` 与 `/api/admin/*` 增加来源 IP 白名单或前置访问控制，或仅通过 SSH 隧道访问管理后台。
+   - **当前方案** 允许任意网络访问独立登录页，保留按来源和全局两级限流及动态码防重放。全局额度耗尽仍会暂时影响管理员登录。
 
 3. **敏感运维信息脱敏与仓库卫生**
    - **现状问题**：工作区未跟踪的 `database-connection.md` 包含真实公网服务器地址、本机私钥路径与主机指纹；`development.md` 仍包含本地绝对路径；`.gitignore` 未忽略 `.DS_Store`。
