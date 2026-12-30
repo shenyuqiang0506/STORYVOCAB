@@ -13,12 +13,14 @@ class GenerationPage extends StatefulWidget {
     required this.session,
     required this.words,
     required this.onHistory,
+    required this.onStoryClosed,
     required this.onImport,
   });
   final GenerationController controller;
   final Session session;
   final List<String> words;
   final VoidCallback onHistory;
+  final VoidCallback onStoryClosed;
   final VoidCallback? onImport;
 
   @override
@@ -60,7 +62,8 @@ class _GenerationPageState extends State<GenerationPage> {
       scope: task.scope,
     );
     Navigator.of(context)
-        .pushReplacement(MaterialPageRoute<void>(builder: (_) => page));
+        .pushReplacement(MaterialPageRoute<void>(builder: (_) => page))
+        .whenComplete(widget.onStoryClosed);
     task.finish();
   }
 

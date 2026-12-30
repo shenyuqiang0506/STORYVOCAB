@@ -1,7 +1,9 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme.dart';
-import '../../app/wordmark.dart';
+import '../../core/models/study_goal.dart';
 import '../../core/models/vocabulary.dart';
 import '../../core/network/base_url.dart';
 import '../../core/storage/study_draft_store.dart';
@@ -9,6 +11,7 @@ import '../../core/utils/word_utils.dart';
 import '../account/account_page.dart';
 import '../exams/exam_page.dart';
 import '../learning/reading_page.dart';
+import '../learning/learning_scope.dart';
 import '../learning/vocabulary_page.dart';
 import '../auth/auth_controller.dart';
 import '../story/history_page.dart';
@@ -22,7 +25,10 @@ import '../mobile/offline_page.dart';
 import 'batch_selection_sheet.dart';
 import 'data/study_api.dart';
 import 'data/study_models.dart';
+import 'goal_page.dart';
 import 'study_desk_controller.dart';
+import 'study_navigation.dart';
+import 'today_panel.dart';
 
 class StudyDeskPage extends StatefulWidget {
   const StudyDeskPage({
@@ -52,6 +58,52 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
   final _manual = TextEditingController();
   int _tab = 0;
   bool _historyOpen = false;
+  bool _nativeTabs = false;
+  DateTime _today = beijingDay();
+  Timer? _midnight;
+  int _refreshId = 0;
+
+  void _refreshPanel() {
+    if (mounted) setState(() => _refreshId++);
+  }
+
+  void _watchDay() {
+    final now = DateTime.now().toUtc();
+    final today = beijingDay(now);
+    _midnight?.cancel();
+    _midnight = Timer(
+      today.add(const Duration(hours: 16)).difference(now),
+      _watchDay,
+    );
+    if (_today != today) {
+      setState(() => _today = today);
+      _desk.startNewDay();
+    }
+  }
+
+  Future<void> _refreshHome() async {
+    try {
+      await widget.auth.reloadGoal();
+    } catch (_) {
+      if (mounted && widget.auth.isAuthenticated) {
+        notifyLearner(context, '学习目标刷新失败，已保留原目标。');
+      }
+    }
+    if (!mounted || !widget.auth.isAuthenticated) return;
+    _watchDay();
+    _refreshPanel();
+    if (widget.auth.session?.connected == true && _desk.connected) {
+      await _desk.syncToday();
+    } else {
+      await _desk.loadToday();
+    }
+  }
+
+  void _selectTab(int index) {
+    if (widget.auth.signingOut || _tab == index) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _tab = index);
+  }
 
   void _initDesk() {
     final session = widget.auth.session;
@@ -70,12 +122,14 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
   void initState() {
     super.initState();
     _initDesk();
+    _watchDay();
     _connectionVersion = widget.auth.connectionVersion;
     _generation = _newGeneration();
     _lifecycle = AppLifecycleListener(
       onPause: () => _generation.pause(),
       onResume: () {
-        widget.auth.refreshSession();
+        _watchDay();
+        widget.auth.refreshSession().then((_) => _refreshPanel());
         _generation.resume();
         _incoming();
       },
@@ -120,6 +174,7 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
   @override
   void dispose() {
     MobileTools.channel.setMethodCallHandler(null);
+    _midnight?.cancel();
     _lifecycle.dispose();
     _generation.dispose();
     _manual.dispose();
@@ -159,6 +214,7 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
     context,
     MaterialPageRoute(
       builder: (_) => ImportPage(
+        onStoryClosed: _refreshPanel,
         quick: true,
         sharedText: text,
         selection: const [],
@@ -183,6 +239,7 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
       ),
     );
     _historyOpen = false;
+    _refreshPanel();
   }
 
   List<String> get _words => [for (final entry in _desk.selected) entry.word];
@@ -200,6 +257,7 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
           session: session,
           words: words,
           onHistory: _openHistory,
+          onStoryClosed: _refreshPanel,
           onImport: !_desk.canImport
               ? null
               : () {
@@ -217,6 +275,7 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => ImportPage(
+          onStoryClosed: _refreshPanel,
           selection: selection,
           scope: _desk.scope,
           storyApi: widget.storyApi,
@@ -243,10 +302,14 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
       canPop: _tab == 0 && !signingOut,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && _tab != 0 && !signingOut) {
-          setState(() => _tab = 0);
+          _selectTab(0);
         }
       },
       child: Scaffold(
+        extendBody:
+            _nativeTabs &&
+            _tab == 4 &&
+            MediaQuery.viewInsetsOf(context).bottom == 0,
         body: AbsorbPointer(
           absorbing: signingOut,
           child: switch (_tab) {
@@ -263,57 +326,22 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
               scope: _desk.scope,
               onHistory: _openHistory,
               onCleared: _onCleared,
+              underTabs: _nativeTabs,
             ),
             _ => _home(),
           },
         ),
         bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
             ? null
-            : NavigationBar(
-                selectedIndex: _tab,
-                height: 64,
-                backgroundColor: AppColors.paper,
-                surfaceTintColor: Colors.transparent,
-                elevation: 0,
-                indicatorColor: AppColors.tint,
-                indicatorShape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                animationDuration: MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : const Duration(milliseconds: 180),
-                onDestinationSelected: (index) {
-                  if (signingOut || _tab == index) return;
-                  FocusScope.of(context).unfocus();
-                  setState(() => _tab = index);
+            : StudyNavigation(
+                index: _tab,
+                select: _selectTab,
+                enabled: !signingOut,
+                onNativeChanged: (enabled) {
+                  if (mounted && enabled != _nativeTabs) {
+                    setState(() => _nativeTabs = enabled);
+                  }
                 },
-                destinations: const [
-                  NavigationDestination(
-                    icon: Icon(Icons.home_outlined),
-                    selectedIcon: Icon(Icons.home),
-                    label: '首页',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.menu_book_outlined),
-                    selectedIcon: Icon(Icons.menu_book),
-                    label: '阅读',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.bookmarks_outlined),
-                    selectedIcon: Icon(Icons.bookmarks),
-                    label: '词库',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.assignment_outlined),
-                    selectedIcon: Icon(Icons.assignment),
-                    label: '考试',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.person_outline),
-                    selectedIcon: Icon(Icons.person),
-                    label: '我的',
-                  ),
-                ],
               ),
       ),
     );
@@ -335,8 +363,14 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
                 padding: const EdgeInsets.fromLTRB(24, 12, 12, 4),
                 child: Row(
                   children: [
-                    const Wordmark(fontSize: 28),
-                    const Spacer(),
+                    Expanded(
+                      child: Text(
+                        '今日学习',
+                        style: Theme.of(context).textTheme.headlineMedium,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                     IconButton(
                       tooltip: '拍照或粘贴导入',
                       onPressed: () => _quickImport(),
@@ -366,34 +400,10 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
   }
 
   Widget _buildBody(BuildContext context) {
-    if (_desk.loading && _desk.snapshot == null) {
-      return const Center(
-        child: SizedBox(
-          width: 22,
-          height: 22,
-          child: CircularProgressIndicator(
-            strokeWidth: 2,
-            semanticsLabel: '加载今日词',
-          ),
-        ),
-      );
-    }
-    if (_desk.loadError != null && _desk.snapshot == null) {
-      return _StudyErrorView(
-        message: _desk.loadError!,
-        onRetry: _desk.loadToday,
-      );
-    }
     return RefreshIndicator(
       color: AppColors.green,
       backgroundColor: AppColors.paper,
-      onRefresh: () async {
-        if (_desk.connected) {
-          await _desk.syncToday();
-        } else {
-          await _desk.loadToday();
-        }
-      },
+      onRefresh: _refreshHome,
       child: SingleChildScrollView(
         key: const PageStorageKey('desk-scroll'),
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -402,73 +412,125 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _SelectedPanel(controller: _desk),
-            const SizedBox(height: 28),
-            if (_desk.connected) ...[
-              _TodayHeader(controller: _desk),
-              const SizedBox(height: 14),
-              _buildPool(context),
-            ] else
-              const Text(
-                '未连接墨墨，可直接手动添加目标词',
-                style: TextStyle(
-                  fontSize: 13.5,
-                  color: AppColors.muted,
-                  height: 1.5,
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              children: [
+                Text(
+                  '${_today.month}月${_today.day}日  周${'一二三四五六日'[_today.weekday - 1]}',
+                  style: const TextStyle(color: AppColors.muted),
                 ),
-              ),
-            const SizedBox(height: 26),
-            _buildManualEntry(),
-            if (_desk.wordError != null) ...[
-              const SizedBox(height: 10),
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  _desk.wordError!,
-                  key: const ValueKey('study-word-error'),
-                  style: const TextStyle(
-                    color: AppColors.red,
-                    fontSize: 13.5,
-                    height: 1.45,
+                TextButton.icon(
+                  key: const ValueKey('study-goal'),
+                  icon: const Icon(Icons.flag_outlined, size: 18),
+                  label: Text(
+                    widget.auth.session?.goal?.caption(_today) ?? '设置学习目标',
+                  ),
+                  onPressed: () => Navigator.push<void>(
+                    context,
+                    MaterialPageRoute(builder: (_) => GoalPage(widget.auth)),
                   ),
                 ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            TodayPanel(
+              key: ValueKey((_desk, _connectionVersion, _today, _refreshId)),
+              today: _today,
+              api: widget.studyApi,
+              desk: _desk,
+              stories: widget.storyApi,
+              drafts: widget.drafts,
+              reload: _refreshPanel,
+              history: _openHistory,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _SelectedPanel(controller: _desk),
+                  const SizedBox(height: 28),
+                  if (_desk.connected) ...[
+                    _TodayHeader(
+                      controller: _desk,
+                      onSync: () async {
+                        await _desk.syncToday();
+                        _refreshPanel();
+                      },
+                    ),
+                    const SizedBox(height: 14),
+                    _buildPool(context),
+                  ] else
+                    const Text(
+                      '未连接墨墨，可直接手动添加目标词',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        color: AppColors.muted,
+                        height: 1.5,
+                      ),
+                    ),
+                  const SizedBox(height: 26),
+                  _buildManualEntry(),
+                  if (_desk.wordError != null) ...[
+                    const SizedBox(height: 10),
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        _desk.wordError!,
+                        key: const ValueKey('study-word-error'),
+                        style: const TextStyle(
+                          color: AppColors.red,
+                          fontSize: 13.5,
+                          height: 1.45,
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (_desk.loading)
+                    const LinearProgressIndicator(semanticsLabel: '加载今日词'),
+                  if (_desk.loadError != null)
+                    TextButton(
+                      key: const ValueKey('study-retry'),
+                      onPressed: _desk.loadToday,
+                      child: const Text('重试'),
+                    ),
+                  if (_desk.loadError != null)
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        _desk.loadError!,
+                        style: const TextStyle(color: AppColors.red),
+                      ),
+                    ),
+                  if (_desk.syncError != null) ...[
+                    const SizedBox(height: 12),
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        _desk.syncError!,
+                        key: const ValueKey('study-sync-error'),
+                        style: const TextStyle(
+                          color: AppColors.red,
+                          fontSize: 13.5,
+                          height: 1.45,
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (_desk.snapshot?.error != null &&
+                      _desk.snapshot!.error!.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      _desk.snapshot!.error!,
+                      style: const TextStyle(
+                        color: AppColors.warning,
+                        fontSize: 13.5,
+                        height: 1.45,
+                      ),
+                    ),
+                  ],
+                ],
               ),
-            ],
-            if (_desk.loadError != null && _desk.snapshot != null)
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  _desk.loadError!,
-                  style: const TextStyle(color: AppColors.red),
-                ),
-              ),
-            if (_desk.syncError != null) ...[
-              const SizedBox(height: 12),
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  _desk.syncError!,
-                  key: const ValueKey('study-sync-error'),
-                  style: const TextStyle(
-                    color: AppColors.red,
-                    fontSize: 13.5,
-                    height: 1.45,
-                  ),
-                ),
-              ),
-            ],
-            if (_desk.snapshot?.error != null &&
-                _desk.snapshot!.error!.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Text(
-                _desk.snapshot!.error!,
-                style: const TextStyle(
-                  color: AppColors.warning,
-                  fontSize: 13.5,
-                  height: 1.45,
-                ),
-              ),
-            ],
+            ),
           ],
         ),
       ),
@@ -553,7 +615,10 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
     final info = widget.auth.session?.generation;
     if (info == null) return const SizedBox.shrink();
     final pending = _generation.pending;
-    if (!pending && !_desk.loaded && _desk.snapshot == null) {
+    if (!pending &&
+        !_desk.loaded &&
+        _desk.snapshot == null &&
+        !_desk.canImport) {
       return const SizedBox.shrink();
     }
     final reason = info.unavailableReason(_words);
@@ -747,7 +812,8 @@ class _SelectedWordChip extends StatelessWidget {
 }
 
 class _TodayHeader extends StatelessWidget {
-  const _TodayHeader({required this.controller});
+  const _TodayHeader({required this.controller, required this.onSync});
+  final VoidCallback onSync;
 
   final StudyDeskController controller;
 
@@ -791,7 +857,9 @@ class _TodayHeader extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
-              onPressed: controller.syncing ? null : controller.syncToday,
+              onPressed: controller.syncing || controller.loading
+                  ? null
+                  : onSync,
               child: Text(controller.syncing ? '同步中…' : '同步'),
             ),
           ],
@@ -976,55 +1044,6 @@ class _WordTile extends StatelessWidget {
                     ),
                   ),
                 ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _StudyErrorView extends StatelessWidget {
-  const _StudyErrorView({required this.message, required this.onRetry});
-
-  final String message;
-  final Future<void> Function() onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 360),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                '无法加载今日词汇',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.ink,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                message,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 14,
-                  color: AppColors.muted,
-                  height: 1.55,
-                ),
-              ),
-              const SizedBox(height: 24),
-              ElevatedButton(
-                key: const ValueKey('study-retry'),
-                onPressed: onRetry,
-                child: const Text('重试'),
-              ),
             ],
           ),
         ),

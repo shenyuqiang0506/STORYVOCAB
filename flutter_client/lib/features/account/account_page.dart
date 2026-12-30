@@ -19,9 +19,11 @@ class AccountPage extends StatefulWidget {
     required this.scope,
     required this.onHistory,
     required this.onCleared,
+    this.underTabs = false,
   });
 
   final AuthController auth;
+  final bool underTabs;
   final StudyDraftStore drafts;
   final String scope;
   final VoidCallback onHistory;
@@ -72,7 +74,13 @@ class _AccountPageState extends State<AccountPage> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 640),
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(24, 28, 24, 28),
+            padding: EdgeInsets.fromLTRB(
+              24,
+              28,
+              24,
+              28 +
+                  (widget.underTabs ? MediaQuery.paddingOf(context).bottom : 0),
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [

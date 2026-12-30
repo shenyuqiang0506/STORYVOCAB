@@ -1,3 +1,5 @@
+import 'study_goal.dart';
+
 /// 服务端 `/api/auth/session` 返回的会话与站点信息。
 class GenerationInfo {
   const GenerationInfo({
@@ -63,6 +65,7 @@ class Session {
     this.announcement,
     this.generation = const GenerationInfo(mode: 'unavailable'),
     this.studyGoal,
+    this.goalVersion = 0,
   });
 
   final String? mode;
@@ -78,6 +81,23 @@ class Session {
   final String? announcement;
   final GenerationInfo generation;
   final Object? studyGoal;
+  final int goalVersion;
+  StudyGoal? get goal => StudyGoal.parse(studyGoal);
+
+  Session withGoal(GoalUpdate update) => Session(
+    mode: mode,
+    email: email,
+    sessionTag: sessionTag,
+    canKeepHistory: canKeepHistory,
+    authMode: authMode,
+    tokenPage: tokenPage,
+    envToken: envToken,
+    registrationMode: registrationMode,
+    announcement: announcement,
+    generation: generation,
+    studyGoal: update.goal?.toJson(),
+    goalVersion: update.version,
+  );
 
   List<String> get topics {
     final goal = studyGoal;
@@ -116,6 +136,7 @@ class Session {
             : null,
       ),
       studyGoal: json['study_goal'],
+      goalVersion: json['goal_version'] as int? ?? 0,
     );
   }
 }

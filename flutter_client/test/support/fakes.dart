@@ -6,6 +6,7 @@ import 'package:storyvocab_flutter/app/app.dart';
 import 'package:storyvocab_flutter/features/learning/learning_api.dart';
 import 'package:storyvocab_flutter/features/mobile/offline_library.dart';
 import 'package:storyvocab_flutter/core/models/session.dart';
+import 'package:storyvocab_flutter/core/models/study_goal.dart';
 import 'package:storyvocab_flutter/core/models/vocabulary.dart';
 import 'package:storyvocab_flutter/core/network/api_client.dart';
 import 'package:storyvocab_flutter/core/network/api_exception.dart';
@@ -16,6 +17,7 @@ import 'package:storyvocab_flutter/features/auth/data/auth_api.dart';
 import 'package:storyvocab_flutter/features/generation/generation_api.dart';
 import 'package:storyvocab_flutter/features/story/story_api.dart';
 import 'package:storyvocab_flutter/features/study/data/study_api.dart';
+import 'package:storyvocab_flutter/features/study/data/today.dart';
 import 'package:storyvocab_flutter/features/study/data/study_models.dart';
 
 Session publicSession({
@@ -127,6 +129,17 @@ class FakeAuthApi implements AuthApi {
   }
 
   @override
+  Future<GoalUpdate> saveGoal(StudyGoal? goal, int version) async {
+    _checkAccount();
+    if (version != session.goalVersion) {
+      throw ApiException('版本冲突', code: 'goal_changed');
+    }
+    final result = GoalUpdate(goal, version + 1);
+    session = session.withGoal(result);
+    return result;
+  }
+
+  @override
   Future<void> clearHistory() async {
     _checkAccount();
     clears++;
@@ -143,7 +156,7 @@ class FakeAuthApi implements AuthApi {
         mode: sessionMode,
         tag: changes > 0 ? 'changed-$changes' : 'tag-test',
         authMode: authMode,
-      );
+      ).withGoal(GoalUpdate(session.goal, session.goalVersion));
     }
     return session;
   }
@@ -237,6 +250,14 @@ class FakeStudyApi implements StudyApi {
     : snapshot = snapshot ?? disconnectedSnapshot();
 
   StudySnapshot snapshot;
+  @override
+  Future<MemoProgress> progress() async =>
+      MemoProgress(snapshot.studyDate, 0, null, Duration.zero);
+  @override
+  Future<List<DifficultWord>> difficult() async => [];
+  @override
+  Future<ReviewSummary> reviews() async =>
+      const ReviewSummary([0, 0, 0, 0], [], 0, null);
   ApiException? fetchError;
   ApiException? syncError;
   int fetchCount = 0;

@@ -1,4 +1,5 @@
 import '../../../core/models/session.dart';
+import '../../../core/models/study_goal.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_exception.dart';
 
@@ -24,6 +25,7 @@ abstract class AuthApi {
   Future<void> connectMaimemo(String token);
   Future<void> disconnectMaimemo();
   Future<void> clearHistory();
+  Future<GoalUpdate> saveGoal(StudyGoal? goal, int version);
 
   Future<void> logout();
 }
@@ -100,6 +102,15 @@ class HttpAuthApi implements AuthApi {
   @override
   Future<void> disconnectMaimemo() =>
       _submit('/account/disconnect', {'service': 'maimemo'});
+
+  @override
+  Future<GoalUpdate> saveGoal(StudyGoal? goal, int version) async =>
+      GoalUpdate.fromJson(
+        await _client.post(
+          '/account/study-goal',
+          body: {'goal': goal?.toJson(), 'version': version},
+        ),
+      );
 
   @override
   Future<void> clearHistory() =>

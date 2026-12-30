@@ -24,6 +24,12 @@ Story generatedStory() => Story.fromJson({
   },
 });
 
+// 完成生成后才出现在首页最近记录。
+class _GeneratedStories extends FakeStoryApi {
+  @override
+  Future<Story> fetchStory(String id) async => result = generatedStory();
+}
+
 Future<void> loadGenerationDesk(
   WidgetTester tester,
   FakeGenerationApi api, {
@@ -55,7 +61,7 @@ Future<void> loadGenerationDesk(
       controller: auth,
       generationApi: api,
       drafts: drafts,
-      storyApi: FakeStoryApi()..result = generatedStory(),
+      storyApi: _GeneratedStories(),
     ),
   );
   await tester.pumpAndSettle();
@@ -98,4 +104,8 @@ Future<void> runGenerationFlow(WidgetTester tester) async {
   expect(find.text('开始挖空练习'), findsOneWidget);
   expect(drafts.readGeneration(generationScope), isNull);
   expect((await drafts.readSelection(generationScope)).length, 2);
+  await tester.pageBack();
+  await tester.pumpAndSettle();
+  expect(find.text('今日学习'), findsOneWidget);
+  expect(find.text('The Art Room'), findsOneWidget);
 }

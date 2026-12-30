@@ -17,6 +17,11 @@ import UniformTypeIdentifiers
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    if #available(iOS 26.0, *) {
+      engineBridge.applicationRegistrar.register(
+        StudyTabsFactory(messenger: engineBridge.applicationRegistrar.messenger()),
+        withId: "storyvocab/study-tabs")
+    }
     MobileBridge.shared.register(engineBridge.applicationRegistrar.messenger())
     let channel = FlutterMethodChannel(
       name: "storyvocab/exam_files",

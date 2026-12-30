@@ -59,6 +59,7 @@ void main() {
       find.byKey(const ValueKey('manual-word-input')),
       words,
     );
+    await tester.ensureVisible(find.byKey(const ValueKey('study-add-manual')));
     await tester.tap(find.byKey(const ValueKey('study-add-manual')));
     await tester.pumpAndSettle();
     expect(find.text('已选 29 / 30'), findsOneWidget);
@@ -93,6 +94,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('study-word-art')));
     await tester.pump();
+    await tester.ensureVisible(find.byKey(const ValueKey('study-word-recall')));
     await tester.tap(find.byKey(const ValueKey('study-word-recall')));
     await tester.pump();
 
@@ -100,6 +102,7 @@ void main() {
     expect(find.byKey(const ValueKey('selected-word-art')), findsOneWidget);
     expect(find.text('导入短文'), findsOneWidget);
 
+    await tester.ensureVisible(find.byKey(const ValueKey('study-sync-button')));
     await tester.tap(find.byKey(const ValueKey('study-sync-button')));
     await tester.pumpAndSettle();
     expect(studyApi.syncCount, 1);

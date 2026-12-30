@@ -67,6 +67,13 @@ final class MobileBridge: NSObject, UIImagePickerControllerDelegate, UINavigatio
         return
       }
       UIApplication.shared.open(url, options: [:]) { opened in result(opened) }
+    case "supportsStudyTabs":
+      if #available(iOS 26.0, *) {
+        result(!UIAccessibility.isReduceTransparencyEnabled &&
+               !UIAccessibility.isDarkerSystemColorsEnabled)
+      } else {
+        result(false)
+      }
     case "takeIncoming": result(takeIncoming())
     case "speak":
       guard let args = call.arguments as? [String: Any], let text = args["text"] as? String,
@@ -213,5 +220,78 @@ final class MobileBridge: NSObject, UIImagePickerControllerDelegate, UINavigatio
         DispatchQueue.main.async { self.finish(error: "ocr") }
       }
     }
+  }
+}
+
+@available(iOS 26.0, *)
+final class StudyTabsFactory: NSObject, FlutterPlatformViewFactory {
+  private let messenger: FlutterBinaryMessenger
+  init(messenger: FlutterBinaryMessenger) { self.messenger = messenger }
+
+  func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {
+    FlutterStandardMessageCodec.sharedInstance()
+  }
+
+  func create(withFrame frame: CGRect, viewIdentifier id: Int64, arguments args: Any?) -> FlutterPlatformView {
+    StudyTabs(frame: frame, id: id, messenger: messenger, selection: args as? Int ?? 0)
+  }
+}
+
+@available(iOS 26.0, *)
+private final class StudyTabs: NSObject, FlutterPlatformView, UITabBarDelegate {
+  private let bar: UITabBar
+  private let channel: FlutterMethodChannel
+
+  init(frame: CGRect, id: Int64, messenger: FlutterBinaryMessenger, selection: Int) {
+    bar = UITabBar(frame: frame)
+    channel = FlutterMethodChannel(name: "storyvocab/study-tabs/\(id)", binaryMessenger: messenger)
+    super.init()
+    let entries = [("首页", "house"), ("阅读", "book"), ("词库", "bookmark"),
+                   ("考试", "doc.text"), ("我的", "person")]
+    bar.items = entries.enumerated().map { index, entry in
+      let item = UITabBarItem(title: entry.0, image: UIImage(systemName: entry.1),
+                              selectedImage: UIImage(systemName: entry.1 + ".fill"))
+      item.tag = index
+      return item
+    }
+    bar.tintColor = UIColor(red: 35/255, green: 82/255, blue: 63/255, alpha: 1)
+    bar.overrideUserInterfaceStyle = .light
+    bar.delegate = self
+    select(selection)
+    channel.setMethodCallHandler { [weak self] call, reply in
+      guard let self, call.method == "select", let index = call.arguments as? Int else {
+        reply(FlutterMethodNotImplemented)
+        return
+      }
+      self.select(index)
+      reply(self.bar.selectedItem?.tag == index)
+    }
+    for name in [UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+                 UIAccessibility.darkerSystemColorsStatusDidChangeNotification] {
+      NotificationCenter.default.addObserver(self, selector: #selector(accessibilityChanged),
+                                             name: name, object: nil)
+    }
+  }
+
+  @objc private func accessibilityChanged() {
+    if UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled {
+      channel.invokeMethod("fallback", arguments: nil)
+    }
+  }
+
+  private func select(_ index: Int) {
+    guard let items = bar.items, items.indices.contains(index) else { return }
+    bar.selectedItem = items[index]
+  }
+
+  func view() -> UIView { bar }
+
+  func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
+    channel.invokeMethod("selected", arguments: item.tag)
+  }
+
+  deinit {
+    channel.setMethodCallHandler(nil)
+    NotificationCenter.default.removeObserver(self)
   }
 }

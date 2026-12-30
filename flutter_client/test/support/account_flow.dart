@@ -86,6 +86,8 @@ Future<void> runAccountFlow(WidgetTester tester) async {
     await tester.pumpAndSettle();
   }
 
+  expect(history.pages, [1]); // 首页最近练习
+  history.pages.clear();
   await tap('我的');
   expect(find.text('reader@example.com'), findsOneWidget);
   expect(find.text('邮箱登录 · 未连接墨墨'), findsOneWidget);

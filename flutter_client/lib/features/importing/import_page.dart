@@ -20,10 +20,12 @@ class ImportPage extends StatefulWidget {
     required this.scope,
     required this.storyApi,
     required this.drafts,
+    this.onStoryClosed,
     this.quick = false,
     this.sharedText,
   });
 
+  final VoidCallback? onStoryClosed;
   final bool quick;
   final String? sharedText;
   final List<VocabularyEntry> selection;
@@ -335,6 +337,7 @@ class _ImportPageState extends State<ImportPage> {
         await widget.drafts.writeSelection(widget.scope, vocabulary);
       }
       if (!mounted) return;
+      final onStoryClosed = widget.onStoryClosed;
       await Navigator.of(context).pushReplacement(
         MaterialPageRoute<void>(
           builder: (_) => StoryPage(
@@ -345,6 +348,7 @@ class _ImportPageState extends State<ImportPage> {
           ),
         ),
       );
+      onStoryClosed?.call();
     } on ApiException catch (error) {
       if (mounted) {
         setState(

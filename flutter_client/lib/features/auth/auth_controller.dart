@@ -2,6 +2,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../../core/models/session.dart';
+import '../../core/models/study_goal.dart';
 import '../../core/network/api_client.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/storage/credential_store.dart';
@@ -206,6 +207,20 @@ class AuthController extends ChangeNotifier {
       _changing = false;
     }
   }
+
+  Future<void> saveGoal(StudyGoal? goal, int version) =>
+      _accountAction((current) async {
+        if (current.goalVersion != version) {
+          throw ApiException('其他设备已修改学习目标，请重新加载。', code: 'goal_changed');
+        }
+        final result = await _api.saveGoal(goal, version);
+        if (result.version <= version) throw ApiException('无法确认学习目标，请重新加载。');
+        _session = current.withGoal(result);
+        notifyListeners();
+      });
+
+  Future<void> reloadGoal() =>
+      _accountAction((current) => _probeConnection(current));
 
   Future<void> changePassword(String currentPassword, String newPassword) =>
       _accountAction((current) async {
