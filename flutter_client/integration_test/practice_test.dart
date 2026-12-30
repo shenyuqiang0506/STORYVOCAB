@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import '../test/support/batch_flow.dart';
+import '../test/support/exam_flow.dart';
 import '../test/support/learning_flow.dart';
 import '../test/support/account_flow.dart';
 import '../test/support/practice_flow.dart';
@@ -9,6 +10,8 @@ import '../test/support/generation_flow.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('考试限时续答、解析与错题复练', runExamFlow);
+  testWidgets('私密卷草稿与真题词汇清单', runPrivateFlow);
   testWidgets('每日外刊、原句收藏、复练和报告', runReadingFlow);
   testWidgets('墨墨写入预览和只读核对', runMemoFlow);
   testWidgets('批量复习选词与近期词手动补选', runBatchFlow);
