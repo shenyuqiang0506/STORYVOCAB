@@ -5,6 +5,9 @@ import '../../core/storage/study_draft_store.dart';
 import '../../core/utils/word_utils.dart';
 import '../learning/learning_scope.dart';
 import '../learning/memo_page.dart';
+import '../learning/learning_models.dart';
+import '../learning/reading_quiz_page.dart';
+import '../learning/reading_review.dart';
 import '../learning/reading_paragraph.dart';
 import '../learning/word_sheet.dart';
 import '../mobile/listening_page.dart';
@@ -21,11 +24,14 @@ class StoryPage extends StatefulWidget {
     required StoryApi this.api,
     required StudyDraftStore this.drafts,
     required this.scope,
+    this.initialSentence = 0,
   });
   const StoryPage.offline({super.key, required this.story})
-    : api = null,
+    : initialSentence = 0,
+      api = null,
       drafts = null,
       scope = '';
+  final int initialSentence;
   final Story story;
   final StoryApi? api;
   final StudyDraftStore? drafts;
@@ -36,7 +42,96 @@ class StoryPage extends StatefulWidget {
   State<StoryPage> createState() => _StoryPageState();
 }
 
-class _StoryPageState extends State<StoryPage> {
+class _StoryPageState extends State<StoryPage> with WidgetsBindingObserver {
+  final _anchor = GlobalKey();
+  late int _focus = widget.initialSentence;
+  final _elapsed = Stopwatch();
+  bool _current = false;
+  late final _index = ReadingIndex(widget.story)..addSaved(_saved);
+  final _enabled = {'forget', 'vague', 'due', 'saved'};
+  final _selected = <String>{};
+  int _newWords = 0;
+
+  bool get _onlineReading =>
+      !widget.offline &&
+      widget.story.summary.source != 'ai' &&
+      LearningScope.maybeOf(context) != null;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _current = ModalRoute.isCurrentOf(context) == true;
+    didChangeAppLifecycleState(
+      WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed,
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_current && state == AppLifecycleState.resumed) {
+      _elapsed.start();
+    } else {
+      _elapsed.stop();
+    }
+  }
+
+  void _locate(int sentence) {
+    setState(() => _focus = sentence);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _anchor.currentContext;
+      if (mounted && target != null) {
+        Scrollable.ensureVisible(target, alignment: .3);
+      }
+    });
+  }
+
+  void _addSaved(Set<(String, int)> origins) {
+    if (!mounted) return;
+    setState(() {
+      _saved.addAll(origins);
+      _newWords += origins
+          .map((o) => o.$1)
+          .toSet()
+          .difference(_index.savedHere)
+          .length;
+      _index.addSaved(origins);
+    });
+  }
+
+  Future<void> _review() async {
+    final elapsed = _elapsed.elapsed;
+    final sentence = await Navigator.push<int>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ReadingReview(
+          story: widget.story,
+          index: _index,
+          elapsed: elapsed,
+          onSaved: _addSaved,
+          practice: _practice,
+          selection: _selected,
+          newWords: _newWords,
+        ),
+      ),
+    );
+    if (mounted && sentence != null) _locate(sentence);
+  }
+
+  Future<void> _quiz() async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ReadingQuizPage(
+          story: widget.story,
+          api: widget.api!,
+          drafts: widget.drafts!,
+          scope: widget.scope,
+          lines: _lines,
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
   bool _translated = false;
   final _scroll = ScrollController(keepScrollOffset: false);
   late final _cloze = Cloze(widget.story.vocabulary);
@@ -91,7 +186,12 @@ class _StoryPageState extends State<StoryPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _anchor.currentContext != null) {
+        Scrollable.ensureVisible(_anchor.currentContext!, alignment: .3);
+        return;
+      }
       if (!mounted ||
           !_scroll.hasClients ||
           _reading.position <= 0 ||
@@ -106,6 +206,8 @@ class _StoryPageState extends State<StoryPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _elapsed.stop();
     _scroll.dispose();
     super.dispose();
   }
@@ -174,7 +276,7 @@ class _StoryPageState extends State<StoryPage> {
       saved: _saved.contains(key),
     );
     if (mounted && saved) {
-      _saved.add(key);
+      _addSaved({key});
       notifyLearner(context, '已收藏到词库');
     }
   }
@@ -191,6 +293,19 @@ class _StoryPageState extends State<StoryPage> {
 
   List<Widget> _paragraphs() {
     final panels = <Widget>[];
+    final underlines = <String, Color>{};
+    if (_onlineReading) {
+      for (final word in _index.words.values) {
+        for (final key in readingMarks.keys) {
+          if (_enabled.contains(key) && word.marks.contains(key)) {
+            for (final form in word.forms) {
+              underlines[form] = markColors[key]!;
+            }
+            break;
+          }
+        }
+      }
+    }
     final canTranslate =
         !widget.offline && LearningScope.maybeOf(context)?.canTranslate == true;
     var first = 1;
@@ -199,6 +314,9 @@ class _StoryPageState extends State<StoryPage> {
         ReadingParagraph(
           key: ValueKey('paragraph-$i'),
           lines: lines,
+          focused: _focus,
+          anchor: _anchor,
+          underlines: underlines,
           first: first,
           expanded: _translated,
           translation: widget.story.paragraphs[i].translation,
@@ -266,12 +384,12 @@ class _StoryPageState extends State<StoryPage> {
     }
   }
 
-  Future<void> _practice() async {
+  Future<void> _practice([Story? custom]) async {
     await Navigator.push<void>(
       context,
       MaterialPageRoute(
         builder: (_) => PracticePage(
-          story: widget.story,
+          story: custom ?? widget.story,
           api: widget.api!,
           drafts: widget.drafts!,
           scope: widget.scope,
@@ -292,6 +410,9 @@ class _StoryPageState extends State<StoryPage> {
   @override
   Widget build(BuildContext context) {
     final story = widget.story;
+    final quiz = _onlineReading && _reading.questions.isNotEmpty;
+    final score = _reading.comprehension;
+
     final library = LearningScope.maybeOf(context)?.library;
     final cached = library?.contains(story.summary.id) == true;
     final resume =
@@ -380,7 +501,36 @@ class _StoryPageState extends State<StoryPage> {
                             fontSize: 13,
                           ),
                         ),
-                        const Divider(height: 40, color: AppColors.line),
+                        if (_onlineReading)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: Wrap(
+                              spacing: 8,
+                              alignment: WrapAlignment.spaceBetween,
+                              children: [
+                                TextButton.icon(
+                                  onPressed: () =>
+                                      showReadingMarks(context, _enabled, () {
+                                        if (mounted) setState(() {});
+                                      }),
+                                  icon: const Icon(
+                                    Icons.border_color_outlined,
+                                    size: 18,
+                                  ),
+                                  label: const Text('词汇标记'),
+                                ),
+                                TextButton.icon(
+                                  onPressed: _review,
+                                  icon: const Icon(Icons.checklist, size: 20),
+                                  label: const Text('阅读总结'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        Divider(
+                          height: _onlineReading ? 24 : 40,
+                          color: AppColors.line,
+                        ),
                         ..._paragraphs(),
                         if (_reading.attribution.isNotEmpty) _source(),
                         if (_track && !_finished)
@@ -391,6 +541,12 @@ class _StoryPageState extends State<StoryPage> {
                           ),
                         if (_translated)
                           for (final text in story.extraZh) _translation(text),
+                        if (quiz && story.vocabulary.isNotEmpty)
+                          TextButton.icon(
+                            onPressed: _practice,
+                            icon: const Icon(Icons.edit_note),
+                            label: Text(resume ? '继续挖空练习' : '开始挖空练习'),
+                          ),
                         if (story.vocabulary.isNotEmpty) ...[
                           const Divider(color: AppColors.line, height: 34),
                           Text(
@@ -434,7 +590,15 @@ class _StoryPageState extends State<StoryPage> {
                 onPressed: () => _record(_failed!),
                 child: const Text('进度未保存，点此重试'),
               ),
-            if (!widget.offline && story.vocabulary.isNotEmpty)
+            if (quiz)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
+                child: ElevatedButton(
+                  onPressed: _quiz,
+                  child: Text(score == null ? '阅读理解' : '查看解析 · ${score.label}'),
+                ),
+              )
+            else if (!widget.offline && story.vocabulary.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
                 child: ElevatedButton(

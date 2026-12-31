@@ -36,7 +36,7 @@ class _PracticePageState extends State<PracticePage> {
   PracticeResult? _result;
   bool _busy = false;
   String? _error;
-  String get _id => widget.story.summary.id;
+  String get _id => widget.story.draftId;
 
   @override
   void initState() {

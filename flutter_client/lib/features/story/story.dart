@@ -2,6 +2,8 @@ import '../../core/network/api_exception.dart';
 import '../learning/learning_models.dart';
 import '../../core/utils/word_utils.dart';
 
+part 'reading_words.dart';
+
 class StoryWord {
   const StoryWord(this.word, {this.meaning = '', this.forms = const []});
 
@@ -116,8 +118,13 @@ class Story {
     this.paragraphs,
     this.vocabulary,
     this.extraZh,
-    this.tags,
-  );
+    this.tags, [
+    this.positions,
+  ]);
+  final List<int>? positions;
+  String get draftId => positions == null
+      ? summary.id
+      : 'reading:${summary.id}:${positions!.join(",")}';
   final StorySummary summary;
   final ReadingDetail reading;
   final List<Paragraph> paragraphs;

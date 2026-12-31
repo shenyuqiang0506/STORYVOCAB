@@ -74,6 +74,7 @@ class _StoryVocabAppState extends State<StoryVocabApp> {
                 session != null &&
                 session.generation.mode == 'compatible' &&
                 !session.generation.paused,
+            canQuery: session?.connected == true,
             canWrite:
                 session != null &&
                 !session.envToken &&

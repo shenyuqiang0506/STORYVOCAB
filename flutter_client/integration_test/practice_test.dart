@@ -4,6 +4,7 @@ import 'package:storyvocab_flutter/features/mobile/mobile_tools.dart';
 import 'package:storyvocab_flutter/features/mobile/offline_library.dart';
 import 'package:storyvocab_flutter/features/story/story.dart';
 
+import '../test/support/reading_p9_flow.dart';
 import '../test/support/batch_flow.dart';
 import '../test/support/today_flow.dart';
 import '../test/support/exam_flow.dart';
@@ -43,6 +44,8 @@ void main() {
   testWidgets('手动校对导入、原句听写与切换目标词', runMobileFlow);
   testWidgets('考试限时续答、解析与错题复练', runExamFlow);
   testWidgets('私密卷草稿与真题词汇清单', runPrivateFlow);
+  testWidgets('外刊阅读理解与错题订正', runReadingQuiz);
+  testWidgets('外刊选词、挖空与原句检索', runReadingWords);
   testWidgets('每日外刊、原句收藏、复练和报告', runReadingFlow);
   testWidgets('墨墨写入预览和只读核对', runMemoFlow);
   testWidgets('批量复习选词与近期词手动补选', runBatchFlow);

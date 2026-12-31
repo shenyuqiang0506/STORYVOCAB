@@ -12,13 +12,14 @@ class LearningScope extends InheritedWidget {
     required this.api,
     this.library,
     required this.canWrite,
+    this.canQuery = false,
     this.canTranslate = false,
     required super.child,
   }) : examPreferences = examPreferences ?? ExamPreferences();
   final ExamPreferences examPreferences;
   final LearningApi api;
   final OfflineLibrary? library;
-  final bool canWrite;
+  final bool canWrite, canQuery;
   final bool canTranslate;
   static LearningScope of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<LearningScope>()!;
@@ -27,6 +28,7 @@ class LearningScope extends InheritedWidget {
   @override
   bool updateShouldNotify(LearningScope oldWidget) =>
       oldWidget.examPreferences != examPreferences ||
+      oldWidget.canQuery != canQuery ||
       oldWidget.canWrite != canWrite ||
       oldWidget.canTranslate != canTranslate ||
       oldWidget.library != library ||

@@ -3,6 +3,9 @@ import '../../core/network/api_exception.dart';
 import '../../core/utils/word_utils.dart';
 import '../exams/exam_api.dart';
 import 'learning_models.dart';
+import 'word_status.dart';
+
+part 'reading_api.dart';
 
 class LearningApi {
   LearningApi(this._client);

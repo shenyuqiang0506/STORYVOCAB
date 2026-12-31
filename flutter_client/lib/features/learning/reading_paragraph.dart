@@ -18,7 +18,13 @@ class ReadingParagraph extends StatefulWidget {
     required this.cloze,
     required this.onWord,
     required this.onTranslate,
+    this.focused = 0,
+    this.anchor,
+    this.underlines = const {},
   });
+  final int focused;
+  final GlobalKey? anchor;
+  final Map<String, Color> underlines;
   final List<Line> lines;
   final String translation;
   final int first;
@@ -63,6 +69,7 @@ class _ReadingParagraphState extends State<ReadingParagraph> {
         spans.add(TextSpan(text: line.en.substring(start, match.start)));
       }
       final group = widget.cloze.groupFor(word);
+      final color = widget.underlines[normalizeWord(word)];
       final tap = _taps.putIfAbsent((
         index,
         word,
@@ -72,13 +79,14 @@ class _ReadingParagraphState extends State<ReadingParagraph> {
         TextSpan(
           text: word,
           recognizer: tap,
-          style: group == null
-              ? null
-              : const TextStyle(
-                  color: AppColors.greenHover,
-                  backgroundColor: AppColors.highlight,
-                  fontWeight: FontWeight.w600,
-                ),
+          style: TextStyle(
+            color: group == null ? null : AppColors.greenHover,
+            backgroundColor: group == null ? null : AppColors.highlight,
+            fontWeight: group == null ? null : FontWeight.w600,
+            decoration: color == null ? null : TextDecoration.underline,
+            decorationColor: color,
+            decorationThickness: 2,
+          ),
         ),
       );
       start = match.end;
@@ -123,6 +131,8 @@ class _ReadingParagraphState extends State<ReadingParagraph> {
   Widget build(BuildContext context) {
     final hasPairs = widget.lines.any((line) => line.zh.isNotEmpty);
     final separate =
+        widget.focused >= widget.first &&
+            widget.focused < widget.first + widget.lines.length ||
         hasPairs ||
         List.generate(
           widget.lines.length,
@@ -150,7 +160,10 @@ class _ReadingParagraphState extends State<ReadingParagraph> {
               if (i > 0) const SizedBox(height: 10),
               Text.rich(
                 TextSpan(children: _words(line, i)),
-                style: readingStyle,
+                key: widget.first + i == widget.focused ? widget.anchor : null,
+                style: widget.first + i == widget.focused
+                    ? readingStyle.copyWith(backgroundColor: AppColors.tint)
+                    : readingStyle,
               ),
               if (line.zh.isNotEmpty &&
                   (widget.expanded || _revealed.contains(i)))

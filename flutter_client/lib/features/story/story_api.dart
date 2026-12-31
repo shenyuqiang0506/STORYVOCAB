@@ -72,7 +72,10 @@ class HttpStoryApi implements StoryApi {
     final id = Uri.encodeComponent(story.summary.id);
     final data = await _client.post(
       '/generations/$id/practice',
-      body: draft.toJson(),
+      body: {
+        ...draft.toJson(),
+        if (story.positions != null) 'positions': story.positions,
+      },
     );
     return PracticeResult.fromJson(
       data,

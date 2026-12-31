@@ -1,6 +1,8 @@
 import '../../core/network/api_exception.dart';
 import '../../core/utils/word_utils.dart';
 
+part 'reading_models.dart';
+
 Never malformed() => throw ApiException('返回的学习数据不完整，请重试。');
 
 String field(Object? value) => value is String ? value.trim() : '';
@@ -81,7 +83,11 @@ final _title = RegExp(r'\b(?:Mr|Mrs|Ms|Dr|Prof|St)\.$', caseSensitive: false);
 
 class ReadingDetail {
   ReadingDetail(Map data, Map story)
-    : lines = rows(story['paragraphs']).map(paragraphLines).toList(),
+    : questions = rows(story['questions'] ?? [])
+          .map(ReadingQuestion.new)
+          .toList(),
+      marks = parseMarks(data['reading_marks']),
+      lines = rows(story['paragraphs']).map(paragraphLines).toList(),
       position = count(data['reading_position'] ?? 0).clamp(0, 10000),
       progress = count(data['reading_progress'] ?? 0).clamp(0, 10000),
       attribution = story['attribution'] as Map? ?? const {},
@@ -98,8 +104,18 @@ class ReadingDetail {
       saved = {
         for (final row in rows(data['saved_sentences'] ?? []))
           (normalizeWord(requiredText(row['word'])), count(row['sentence'])),
-      };
+      } {
+    if (data['comprehension'] case final Map score) {
+      comprehension = ReadingScore(score, questions.length, sentenceCount);
+    } else if (data['comprehension'] != null) {
+      malformed();
+    }
+  }
 
+  int get sentenceCount => lines.fold(0, (total, p) => total + p.length);
+  final List<ReadingQuestion> questions;
+  final Map<String, Set<String>> marks;
+  ReadingScore? comprehension;
   final List<List<Line>> lines;
   final int position, progress;
   final Map attribution;

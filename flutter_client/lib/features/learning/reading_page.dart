@@ -7,6 +7,7 @@ import '../../core/storage/study_draft_store.dart';
 import '../mobile/offline_page.dart';
 import '../story/story_api.dart';
 import '../story/story_page.dart';
+import 'reading_history_page.dart';
 import 'learning_models.dart';
 import 'learning_scope.dart';
 
@@ -102,6 +103,21 @@ class _ReadingPageState extends State<ReadingPage> {
     }
   }
 
+  Future<void> _history(bool mistakes) async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ReadingHistoryPage(
+          stories: widget.stories,
+          drafts: widget.drafts,
+          scope: widget.scope,
+          mistakes: mistakes,
+        ),
+      ),
+    );
+    if (mounted) await _load();
+  }
+
   Future<void> _favorite(Article item) async {
     if (_loading || _saving != null || _opening != null) return;
     final value = !_favorites.contains(item.id);
@@ -151,6 +167,16 @@ class _ReadingPageState extends State<ReadingPage> {
                     '阅读',
                     style: Theme.of(context).textTheme.headlineMedium,
                   ),
+                ),
+                IconButton(
+                  tooltip: '阅读历史',
+                  icon: const Icon(Icons.history),
+                  onPressed: () => _history(false),
+                ),
+                IconButton(
+                  tooltip: '外刊错题本',
+                  icon: const Icon(Icons.fact_check_outlined),
+                  onPressed: () => _history(true),
                 ),
                 if (LearningScope.of(context).library case final library?
                     when library.available)

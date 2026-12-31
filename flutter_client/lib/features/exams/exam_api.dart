@@ -2,6 +2,7 @@ import '../../core/network/api_client.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/utils/word_utils.dart';
 import '../learning/learning_models.dart';
+import '../learning/word_status.dart';
 import 'exam_models.dart';
 
 String _path(String path, Map<String, Object?> filters) => Uri(
@@ -241,21 +242,10 @@ class ExamApi {
   }
 
   Future<Map<String, String>> statuses(List<PaperWord> words) async {
-    final forms = {
+    final states = await _client.spellingStatuses({
       for (final item in words)
         ...[item.word, ...item.forms].map(normalizeWord),
-    }.toList()..sort();
-    final states = <String, String>{};
-    for (int start = 0; start < forms.length; start += 1000) {
-      final batch = forms.skip(start).take(1000).toList();
-      final result = await _client.post(
-        '/study/word-status',
-        body: {'spellings': batch},
-      );
-      for (final item in rows(result['items'])) {
-        states[requiredText(item['spelling'])] = field(item['status']);
-      }
-    }
+    });
     return {
       for (final item in words)
         item.word: _status(
