@@ -29,6 +29,21 @@ void main() {
   });
   tearDown(() => controller.dispose());
 
+  testWidgets('覆盖推荐风格后取消并重进保留实际风格，切换目标才更换推荐', (tester) async {
+    controller.prepare(request.words, suggestedStyle: '六级英语阅读');
+    expect(controller.initialStyle, '六级英语阅读');
+    api.initial = const GenerationStopped('已取消', cancelled: true);
+    await controller.submit(request);
+    controller.prepare(request.words, suggestedStyle: '六级英语阅读');
+    expect(controller.initialStyle, '生活故事');
+    await controller.submit(
+      GenerationRequest(words: request.words, style: controller.initialStyle!),
+    );
+    expect(api.starts.map((item) => item.id), [request.id, request.id]);
+    controller.prepare(request.words, suggestedStyle: '考研英语阅读');
+    expect(controller.initialStyle, '考研英语阅读');
+  });
+
   testWidgets('重复点击与提交超时只发一次 POST，自动查询原任务', (tester) async {
     api.startError = ApiException('请求超时', isNetwork: true);
     await Future.wait([controller.submit(request), controller.submit(request)]);
@@ -132,6 +147,18 @@ void main() {
     controller.finish();
     expect(drafts.readGeneration('one'), isNull);
     expect((await drafts.readImportDraft('one'))?.english, 'I recall the art.');
+  });
+
+  test('删除已生成的短文只清除对应任务的领取入口', () async {
+    api.initial = const Generated('story-1');
+    await controller.submit(request);
+    expect(controller.state, GenerationState.ready);
+    controller.forgetStory('other');
+    expect(controller.story, isNotNull);
+    controller.forgetStory('story-1');
+    expect(controller.state, GenerationState.idle);
+    expect(controller.story, isNull);
+    expect(drafts.readGeneration('one'), isNull);
   });
 
   test('未知状态和错误任务编号不会串到当前文章', () {

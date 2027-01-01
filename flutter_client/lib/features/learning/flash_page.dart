@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme.dart';
+import '../../core/models/vocabulary.dart';
 import '../../core/models/practice_draft.dart';
 import 'learning_models.dart';
 import 'learning_scope.dart';
@@ -8,8 +9,15 @@ import 'word_sheet.dart';
 import 'example_reader.dart';
 
 class FlashPage extends StatefulWidget {
-  const FlashPage({super.key, this.words, this.sources, this.reader});
+  const FlashPage({
+    super.key,
+    this.words,
+    this.sources,
+    this.reader,
+    this.exam,
+  });
   final ExampleReader? reader;
+  final String? exam;
   final List<PaperSource>? sources;
   final List<String>? words;
 
@@ -239,6 +247,17 @@ class _FlashPageState extends State<FlashPage> {
         onPressed: () => Navigator.pop(context),
         child: Text(widget.sources != null ? '返回清单' : '返回词库'),
       ),
+      if (result.correct < cards.length)
+        if (LearningScope.of(context).returnWords case final send?)
+          OutlinedButton.icon(
+            onPressed: () => send([
+              for (final (i, card) in cards.indexed)
+                if (!result.results[i])
+                  VocabularyEntry(word: card.word, meaning: card.meaning),
+            ], exam: widget.exam),
+            icon: const Icon(Icons.playlist_add),
+            label: const Text('错词带回选词'),
+          ),
       if (widget.sources == null && result.correct < cards.length)
         TextButton.icon(
           onPressed: () => _reset([

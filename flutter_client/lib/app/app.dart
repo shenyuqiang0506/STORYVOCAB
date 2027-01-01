@@ -40,6 +40,9 @@ class StoryVocabApp extends StatefulWidget {
 }
 
 class _StoryVocabAppState extends State<StoryVocabApp> {
+  String? _owner;
+  var _deskKey = GlobalKey<StudyDeskPageState>();
+
   late final _examPreferences = ExamPreferences(widget.preferences);
 
   @override
@@ -61,6 +64,12 @@ class _StoryVocabAppState extends State<StoryVocabApp> {
       builder: (context, _) {
         final controller = widget.controller;
         final session = controller.session;
+        if (_owner != session?.email) {
+          _owner = session?.email;
+          _deskKey = GlobalKey<StudyDeskPageState>();
+        }
+        // 旧页面回调只能写入创建该页面时的学习台。
+        final deskKey = _deskKey;
         return MaterialApp(
           key: ValueKey(session?.email),
           title: '词境',
@@ -68,6 +77,10 @@ class _StoryVocabAppState extends State<StoryVocabApp> {
           theme: AppTheme.light(),
           builder: (context, child) => LearningScope(
             api: widget.learning,
+            returnWords: controller.isAuthenticated
+                ? (words, {exam}) =>
+                      deskKey.currentState?.receiveWords(words, exam: exam)
+                : null,
             examPreferences: _examPreferences,
             library: controller.library,
             canTranslate:
@@ -86,9 +99,10 @@ class _StoryVocabAppState extends State<StoryVocabApp> {
             AuthStatus.startupError => StartupErrorPage(controller: controller),
             AuthStatus.unauthenticated => LoginPage(controller: controller),
             AuthStatus.authenticated => StudyDeskPage(
-              key: ValueKey('desk:${session?.email}'),
+              key: deskKey,
               auth: controller,
               studyApi: widget.studyApi,
+              preferences: widget.preferences,
               storyApi: widget.storyApi,
               generationApi: widget.generationApi,
               drafts: widget.drafts,

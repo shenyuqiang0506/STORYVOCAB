@@ -168,6 +168,14 @@ class OfflineLibrary extends ChangeNotifier {
     return task;
   }
 
+  /// 在请求发出前捕获当前账号。延迟回执不能清掉新会话的同名副本。
+  Future<void> Function() removalFor(String id) {
+    final binding = _generation;
+    return () async {
+      if (binding == _generation && available) await remove(id);
+    };
+  }
+
   Future<void> remove(String id) => _change(id, (_) => null);
 
   Future<void> save(Story story, List<List<Line>> lines, {int? position}) {

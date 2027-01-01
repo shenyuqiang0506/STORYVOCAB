@@ -63,6 +63,8 @@ abstract class StudyDraftStore {
   Future<void> saveGeneration(String scope, GenerationRequest? request);
 
   PracticeDraft? readPractice(String scope, String storyId);
+  Iterable<String> practiceKeys(String scope);
+  Future<void> clearStoryDrafts(String scope, String id);
   Future<void> savePractice(String scope, String storyId, PracticeDraft? draft);
 
   Future<List<VocabularyEntry>> readSelection(String scope);
@@ -75,6 +77,31 @@ abstract class StudyDraftStore {
 
   Future<void> clearImportDraft(String scope);
 }
+
+extension StoryDrafts on StudyDraftStore {
+  Iterable<List<int>> savedBlanks(String scope, String id) sync* {
+    final prefix = 'reading:$id:';
+    for (final key in practiceKeys(scope)) {
+      if (!key.startsWith(prefix)) continue;
+      final positions = key
+          .substring(prefix.length)
+          .split(',')
+          .map(int.tryParse)
+          .toList();
+      if (positions.isNotEmpty &&
+          positions.every((n) => n != null && n > 0) &&
+          readPractice(scope, key) != null) {
+        yield positions.cast<int>();
+      }
+    }
+  }
+}
+
+bool _belongsTo(String key, String id) =>
+    key == id ||
+    key.startsWith('translation:$id:') ||
+    key.startsWith('reading:$id:') ||
+    key.startsWith('quiz:$id:');
 
 class SharedPreferencesStudyDraftStore implements StudyDraftStore {
   SharedPreferencesStudyDraftStore(this._prefs);
@@ -118,6 +145,21 @@ class SharedPreferencesStudyDraftStore implements StudyDraftStore {
       '$_prefix.practice.${_hash(scope)}.$id';
 
   @override
+  Iterable<String> practiceKeys(String scope) {
+    final prefix = _practiceKey(scope, '');
+    return _prefs
+        .getKeys()
+        .where((key) => key.startsWith(prefix))
+        .map((key) => key.substring(prefix.length));
+  }
+
+  @override
+  Future<void> clearStoryDrafts(String scope, String id) async {
+    final keys = practiceKeys(scope).where((key) => _belongsTo(key, id));
+    await Future.wait([for (final key in keys) savePractice(scope, key, null)]);
+  }
+
+  @override
   PracticeDraft? readPractice(String scope, String storyId) {
     final value = _prefs.getString(_practiceKey(scope, storyId));
     if (value == null) return null;
@@ -137,7 +179,7 @@ class SharedPreferencesStudyDraftStore implements StudyDraftStore {
     final key = _practiceKey(scope, storyId);
     final saved = draft == null
         ? await _prefs.remove(key)
-        : await _prefs.setString(key, jsonEncode(draft.toJson()));
+        : await _prefs.setString(key, jsonEncode(draft.toStorage()));
     if (!saved) throw StateError('未能保存作答进度');
   }
 
@@ -254,6 +296,17 @@ class MemoryStudyDraftStore implements StudyDraftStore {
     } else {
       _generation[scope] = request;
     }
+  }
+
+  @override
+  Iterable<String> practiceKeys(String scope) =>
+      _practice.keys.where((key) => key.$1 == scope).map((key) => key.$2);
+
+  @override
+  Future<void> clearStoryDrafts(String scope, String id) async {
+    _practice.removeWhere(
+      (key, _) => key.$1 == scope && _belongsTo(key.$2, id),
+    );
   }
 
   final _practice = <(String, String), PracticeDraft>{};

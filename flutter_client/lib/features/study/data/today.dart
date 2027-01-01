@@ -67,8 +67,17 @@ class DifficultWord {
   }
 }
 
+typedef ReviewWord = ({String word, String level, bool due});
+
 class ReviewSummary {
-  const ReviewSummary(this.counts, this.due, this.available, this.next);
+  const ReviewSummary(
+    this.counts,
+    this.due,
+    this.available,
+    this.next, {
+    this.mastery,
+  });
+  final List<ReviewWord>? mastery;
   static const labels = {
     'struggling': '经常遗忘',
     'learning': '尚不熟练',
@@ -87,6 +96,17 @@ class ReviewSummary {
       List<String>.from(json['due'] as List),
       _count(json['flash_available']),
       json['next_date'] as String?,
+      mastery: json['mastery'] is List
+          ? [
+              for (final row in (json['mastery'] as List).whereType<Map>())
+                if (row['word'] is String && labels.containsKey(row['level']))
+                  (
+                    word: normalizeWord(row['word'] as String),
+                    level: row['level'] as String,
+                    due: row['is_due'] == true,
+                  ),
+            ]
+          : null,
     );
   }
 }

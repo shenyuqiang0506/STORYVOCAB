@@ -335,7 +335,9 @@ class _WordSheetState extends State<_WordSheet> {
                   ],
                   if (snapshot.hasError)
                     TextButton(
-                      onPressed: () => setState(() => _lookup = _fetch()),
+                      onPressed: () => setState(() {
+                        _lookup = _fetch();
+                      }),
                       child: const Text('查词失败，重试'),
                     )
                   else if (data == null)

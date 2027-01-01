@@ -63,6 +63,7 @@ extension ReadingPractice on Story {
   Story withBlanks(List<int> positions) {
     if (positions.isEmpty || positions.length > maxTargetWords) malformed();
     final blanks = <StoryWord>[];
+    final targets = <StoryWord>[];
     final result = <Paragraph>[];
     final seen = <String>{};
     final cloze = Cloze(vocabulary);
@@ -88,6 +89,7 @@ extension ReadingPractice on Story {
           ));
         }
         blanks.add(StoryWord(surface, meaning: target?.meaning ?? ''));
+        targets.add(target ?? blanks.last);
         segments.add((text: surface, group: blanks.length));
         cursor = match.end;
       }
@@ -105,6 +107,7 @@ extension ReadingPractice on Story {
       extraZh,
       tags,
       List.unmodifiable(positions),
+      targets,
     );
   }
 }

@@ -37,6 +37,18 @@ class ExamWordIndex {
     }
   }
 
+  final _pools = <String, List<String>>{};
+  List<String> pool(String id) => _pools.putIfAbsent(id, () {
+    final words = [
+      for (final entry in _words.entries)
+        if (entry.value.contains(id) && isSelectableWord(entry.key)) entry.key,
+    ]..sort();
+    return List.unmodifiable(words);
+  });
+
+  bool contains(String id, String word) =>
+      _words[normalizeWord(word)]?.contains(id) ?? false;
+
   Set<String> tags(String word, String headword) => {
     ...?_words[normalizeWord(word)],
     ...?_words[normalizeWord(headword)],

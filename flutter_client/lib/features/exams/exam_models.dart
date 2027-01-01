@@ -36,6 +36,7 @@ class Paper {
       year = positive(data['year']),
       edition = field(data['edition']),
       kind = field(data['kind']),
+      sections = strings(data['kinds'] ?? const []),
       progress = field(data['progress']),
       private = data['private'] == true,
       ready = data['ready'] != false,
@@ -44,6 +45,7 @@ class Paper {
       minutes = data['minutes'] as int?;
 
   final String id, title, exam, edition, kind, progress;
+  final List<String> sections;
   final int revision, year, size, issues;
   final int? minutes;
   final bool private, ready;
@@ -56,7 +58,14 @@ class Paper {
     exams[exam] ?? '个人短文',
     '$year 年',
     if (edition.isNotEmpty) edition,
+    if (private) ...[
+      if (sections.contains('whole'))
+        '整卷'
+      else
+        for (final key in sections) ?kinds[key],
+    ],
     if (size > 0) '$size 题',
+    if (minutes != null && minutes! > 0) '$minutes 分钟',
   ].join(' · ');
   String get state => !ready
       ? (issues > 0 ? '草稿 · $issues 处待校对' : '草稿')

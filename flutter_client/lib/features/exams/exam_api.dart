@@ -3,6 +3,7 @@ import '../../core/network/api_exception.dart';
 import '../../core/utils/word_utils.dart';
 import '../learning/learning_models.dart';
 import '../learning/word_status.dart';
+import '../study/data/study_api.dart';
 import 'exam_models.dart';
 
 String _path(String path, Map<String, Object?> filters) => Uri(
@@ -18,6 +19,11 @@ class ExamApi {
   final ApiClient _client;
   String _base(Paper paper) => '/papers/${Uri.encodeComponent(paper.id)}';
 
+  Future<List<Paper>> training({required bool postgraduate}) async {
+    final data = await _client.get(postgraduate ? '/postgraduate' : '/cet');
+    return rows(data['items']).map(Paper.new).toList();
+  }
+
   Future<Listing> library(
     String scope, {
     String exam = '',
@@ -27,16 +33,16 @@ class ExamApi {
     int page = 1,
   }) async {
     if (scope == 'training') {
-      final paths = [
-        if (!exam.startsWith('postgraduate')) '/cet',
-        if (exam.isEmpty || exam.startsWith('postgraduate')) '/postgraduate',
-      ];
-      final results = await Future.wait(paths.map(_client.get));
+      final groups = await Future.wait([
+        if (!exam.startsWith('postgraduate')) training(postgraduate: false),
+        if (exam.isEmpty || exam.startsWith('postgraduate'))
+          training(postgraduate: true),
+      ]);
       return (
         papers: [
-          for (final result in results)
-            for (final row in rows(result['items']))
-              if (exam.isEmpty || row['exam'] == exam) Paper(row),
+          for (final group in groups)
+            for (final paper in group)
+              if (exam.isEmpty || paper.exam == exam) paper,
         ],
         years: <int>[],
         pages: 1,
@@ -239,6 +245,15 @@ class ExamApi {
       },
     );
     if (result['ok'] != true) malformed();
+  }
+
+  Future<Set<String>> familiarWords() async {
+    final mastery = (await HttpStudyApi(_client).reviews()).mastery;
+    if (mastery == null) malformed();
+    return {
+      for (final row in mastery)
+        if (row.level == 'familiar' || row.level == 'mastered') row.word,
+    };
   }
 
   Future<Map<String, String>> statuses(List<PaperWord> words) async {

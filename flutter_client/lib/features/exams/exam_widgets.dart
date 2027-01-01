@@ -29,7 +29,10 @@ class _ExamLoadState<T> extends State<ExamLoad<T>> {
   }
 
   void _reload() {
-    if (mounted) setState(() => _future = widget.load());
+    if (!mounted) return;
+    setState(() {
+      _future = widget.load();
+    });
   }
 
   @override

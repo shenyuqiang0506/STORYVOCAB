@@ -171,9 +171,19 @@ class FlashItem {
 typedef FlashScore = ({int correct, List<bool> results});
 typedef DifficultWord = ({String word, int days, int forget, int vague});
 
+enum FeedbackKind {
+  translation('译文有误'),
+  meaning('词义不准'),
+  answer('答案有误'),
+  other('其他');
+
+  const FeedbackKind(this.label);
+  final String label;
+}
+
 class StudyReport {
   StudyReport(Map data)
-    : dates = strings(data['dates']),
+    : dates = (strings(data['dates'])..sort()),
       samples = count(data['sample_count']),
       missing = count(data['missing']),
       counts = (data['counts'] as Map).map(
@@ -187,7 +197,34 @@ class StudyReport {
             forget: count(row['forget']),
             vague: count(row['vague']),
           ),
-      ];
+      ] {
+    if (counts.values.fold<int>(0, (sum, value) => sum + value) != samples ||
+        dates.toSet().length != dates.length ||
+        dates.any(
+          (date) =>
+              date.length != 10 ||
+              DateTime.tryParse('${date}T00:00:00Z')
+                      ?.toIso8601String()
+                      .split('T')
+                      .first !=
+                  date,
+        ) ||
+        (dates.isEmpty && (samples + missing > 0 || difficult.isNotEmpty)) ||
+        difficult.any(
+          (w) => w.forget + w.vague > w.days || w.days > dates.length,
+        )) {
+      malformed();
+    }
+  }
+
+  String get range => dates.isEmpty
+      ? ''
+      : dates.length == 1
+      ? dates.first
+      : '${dates.first} 至 ${dates.last}';
+  String percentage(String code) => samples == 0
+      ? '—'
+      : '${(100 * (counts[code] ?? 0) / samples).toStringAsFixed(1)}%';
   final List<String> dates;
   final int samples, missing;
   final Map<String, int> counts;

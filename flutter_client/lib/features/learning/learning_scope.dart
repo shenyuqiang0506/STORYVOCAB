@@ -1,9 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/models/vocabulary.dart';
 import '../../core/network/api_exception.dart';
 import '../exams/exam_preferences.dart';
 import 'learning_api.dart';
 import '../mobile/offline_library.dart';
+
+typedef ReturnWords = void Function(
+  List<VocabularyEntry> words, {
+  String? exam,
+});
 
 class LearningScope extends InheritedWidget {
   LearningScope({
@@ -11,6 +17,7 @@ class LearningScope extends InheritedWidget {
     super.key,
     required this.api,
     this.library,
+    this.returnWords,
     required this.canWrite,
     this.canQuery = false,
     this.canTranslate = false,
@@ -18,6 +25,7 @@ class LearningScope extends InheritedWidget {
   }) : examPreferences = examPreferences ?? ExamPreferences();
   final ExamPreferences examPreferences;
   final LearningApi api;
+  final ReturnWords? returnWords;
   final OfflineLibrary? library;
   final bool canWrite, canQuery;
   final bool canTranslate;
@@ -27,6 +35,7 @@ class LearningScope extends InheritedWidget {
       context.dependOnInheritedWidgetOfExactType<LearningScope>();
   @override
   bool updateShouldNotify(LearningScope oldWidget) =>
+      oldWidget.returnWords != returnWords ||
       oldWidget.examPreferences != examPreferences ||
       oldWidget.canQuery != canQuery ||
       oldWidget.canWrite != canWrite ||

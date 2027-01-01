@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme.dart';
+import '../../core/models/vocabulary.dart';
 import '../../core/utils/word_utils.dart';
 import '../exams/paper_words_page.dart';
 import '../study/data/study_api.dart';
@@ -234,7 +235,9 @@ class _VocabularyPageState extends State<VocabularyPage> {
           semanticLabel: '选择 $word',
           onChanged:
               !selected &&
-                  ((!write && !item.canPractice) ||
+                  ((!write &&
+                          !item.canPractice &&
+                          LearningScope.of(context).returnWords == null) ||
                       _selected.length >= (write ? 1000 : 10))
               ? null
               : (value) => setState(() {
@@ -508,6 +511,20 @@ class _VocabularyPageState extends State<VocabularyPage> {
                     onPressed: () => setState(_selected.clear),
                     icon: const Icon(Icons.close),
                   ),
+                  if (scope.returnWords case final send?)
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                      ),
+                      onPressed: () => send([
+                        for (final word in _selected)
+                          VocabularyEntry(
+                            word: word,
+                            meaning: _book?[word]?.gloss ?? '',
+                          ),
+                      ]),
+                      child: const Text('带回选词'),
+                    ),
                   if (scope.canWrite)
                     TextButton(
                       onPressed: () => openMemo(context, _selected.toList()),

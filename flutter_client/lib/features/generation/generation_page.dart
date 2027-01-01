@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme.dart';
+import '../../core/models/exam_target.dart';
 import '../../core/models/generation_request.dart';
 import '../../core/models/session.dart';
 import '../story/story_page.dart';
@@ -42,7 +43,7 @@ class _GenerationPageState extends State<GenerationPage> {
     super.initState();
     final previous = task.request;
     level = sample ? '中级' : previous?.level ?? '中级';
-    style = sample ? '生活故事' : previous?.style ?? storyStyles.first;
+    style = sample ? '生活故事' : task.initialStyle ?? storyStyles.first;
     deep = info.supportsDeepThinking && (previous?.deepThinking ?? false);
   }
 
@@ -177,6 +178,14 @@ class _GenerationPageState extends State<GenerationPage> {
                           Text('风格', style: theme.titleMedium),
                           const SizedBox(height: 10),
                           _styleChoices(),
+                          if (ExamTarget.forStyle(style) case final target?)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 12),
+                              child: Text(
+                                '目标篇幅  ${target.length} 词',
+                                style: theme.bodySmall,
+                              ),
+                            ),
                           if (widget.session.topics.isNotEmpty)
                             Padding(
                               padding: const EdgeInsets.only(top: 16),

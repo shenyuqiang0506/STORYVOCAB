@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme.dart';
+import '../../core/models/exam_target.dart';
 import '../../core/storage/study_draft_store.dart';
 import '../mobile/offline_page.dart';
 import '../story/story_api.dart';
+import '../story/history_page.dart';
 import '../story/story_page.dart';
 import 'reading_history_page.dart';
 import 'learning_models.dart';
@@ -17,10 +19,12 @@ class ReadingPage extends StatefulWidget {
     required this.stories,
     required this.drafts,
     required this.scope,
+    this.target,
   });
   final StoryApi stories;
   final StudyDraftStore drafts;
   final String scope;
+  final ExamTarget? target;
 
   @override
   State<ReadingPage> createState() => _ReadingPageState();
@@ -34,6 +38,14 @@ class _ReadingPageState extends State<ReadingPage> {
   Timer? _timer;
   Object? _error;
   bool _loading = false;
+
+  @override
+  void didUpdateWidget(ReadingPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.target != widget.target && _filter.endsWith('阅读')) {
+      _filter = '每日外刊';
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -138,6 +150,8 @@ class _ReadingPageState extends State<ReadingPage> {
 
   @override
   Widget build(BuildContext context) {
+    final target = widget.target;
+    final recommended = target == null ? null : '${target.label}阅读';
     final visible = (_items ?? <Article>[])
         .where(
           (a) => switch (_filter) {
@@ -145,7 +159,9 @@ class _ReadingPageState extends State<ReadingPage> {
             '收藏' => _favorites.contains(a.id),
             '已读' => a.progress == 10000,
             '我的导入' => a.private,
-            _ => !a.private,
+            _ =>
+              !a.private &&
+                  (_filter != recommended || a.level == target?.label),
           },
         )
         .toList();
@@ -201,7 +217,35 @@ class _ReadingPageState extends State<ReadingPage> {
             padding: const EdgeInsets.symmetric(horizontal: 20),
             child: Row(
               children: [
-                for (final label in ['每日外刊', '在读', '收藏', '已读', '我的导入'])
+                Tooltip(
+                  message: '写作翻译',
+                  child: TextButton.icon(
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.only(right: 14),
+                    ),
+                    icon: const Icon(Icons.translate, size: 19),
+                    label: const Text('写作翻译'),
+                    onPressed: () => Navigator.push<void>(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => HistoryPage(
+                          translation: true,
+                          api: widget.stories,
+                          scope: widget.scope,
+                          drafts: widget.drafts,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                for (final label in [
+                  '每日外刊',
+                  ?recommended,
+                  '在读',
+                  '收藏',
+                  '已读',
+                  '我的导入',
+                ])
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: ChoiceChip(
@@ -241,7 +285,8 @@ class _ReadingPageState extends State<ReadingPage> {
                                   '收藏' => '还没有收藏文章',
                                   '已读' => '还没有读完的文章',
                                   '我的导入' => '还没有导入文章',
-                                  _ => '暂无外刊',
+                                  _ =>
+                                    _filter == recommended ? '暂无匹配的外刊' : '暂无外刊',
                                 }),
                               ),
                             )

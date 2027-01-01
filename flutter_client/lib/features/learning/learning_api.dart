@@ -106,6 +106,19 @@ class LearningApi {
     return MemoStudyHistory(data, keys);
   }
 
+  Future<void> feedback(String id, FeedbackKind kind, String note) async {
+    final text = note.trim();
+    if (kind == FeedbackKind.other && text.isEmpty) {
+      throw ApiException('请填写问题描述。');
+    }
+    if (text.length > 500) throw ApiException('问题描述最多 500 个字符。');
+    final data = await _client.post(
+      '/generations/${_id(id)}/feedback',
+      body: {'category': kind.name, 'note': text},
+    );
+    if (data['ok'] != true) throw ApiException('未收到确认，请重试。');
+  }
+
   Future<StudyReport> report() async =>
       StudyReport(await _client.get('/stats/forget?days=30'));
 

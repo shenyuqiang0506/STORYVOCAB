@@ -207,11 +207,12 @@ class ExamFixture {
           'ready': body['ready'],
           'version': 1,
         };
+      case '/paper-words?scope=private':
       case '/paper-words?scope=public':
       case '/paper-words?scope=queue':
         return {
           'items': [
-            if (queued || path.endsWith('public'))
+            if (queued || !path.endsWith('queue'))
               {...examWord, 'queued': queued},
           ],
           'paperCount': 1,
@@ -354,6 +355,7 @@ Future<void> runPrivateFlow(WidgetTester t) async {
   expect(f.draft!['ready'], false);
   expect(find.text('My reading'), findsOneWidget);
   await tap('真题词频');
+  expect(f.requests.last.path, '/paper-words?scope=private');
   await hit(t, find.byType(Checkbox));
   await tap('加入复练清单 · 1');
   await tap('清单');

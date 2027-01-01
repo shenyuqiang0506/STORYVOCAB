@@ -9,6 +9,9 @@ typedef StoryList = ({List<StorySummary> items, bool hasMore});
 
 abstract class StoryApi {
   Future<StoryList> history(int page);
+  Future<List<PracticeRound>> rounds(Story story);
+  Future<List<String>> mistakes(String id, String attempt);
+  Future<void> deleteStory(String id);
   Future<Story> fetchStory(String id);
   Future<PracticeResult> submit(Story story, PracticeDraft draft);
 
@@ -59,9 +62,36 @@ class HttpStoryApi implements StoryApi {
     );
   }
 
+  String _path(String id) => '/generations/${Uri.encodeComponent(id)}';
+
+  @override
+  Future<List<PracticeRound>> rounds(Story story) async {
+    final data = await _client.get('${_path(story.summary.id)}/practice');
+    return PracticeRound.parse(story, data['items']);
+  }
+
+  @override
+  Future<List<String>> mistakes(String id, String attempt) async {
+    final data = await _client.get(
+      '${_path(id)}/practice/${Uri.encodeComponent(attempt)}/mistakes',
+    );
+    final words = data['words'];
+    if (words is! List ||
+        words.any((word) => word is! String || word.trim().isEmpty)) {
+      throw ApiException('错词记录不完整，请刷新。');
+    }
+    return words.cast<String>();
+  }
+
+  @override
+  Future<void> deleteStory(String id) async {
+    final data = await _client.post('${_path(id)}/delete', body: {});
+    if (data['ok'] != true) throw ApiException('未确认删除结果，请刷新历史记录。');
+  }
+
   @override
   Future<Story> fetchStory(String id) async {
-    final data = await _client.get('/generations/${Uri.encodeComponent(id)}');
+    final data = await _client.get(_path(id));
     final story = Story.fromJson(data);
     if (story.summary.id != id) throw ApiException('文章编号不匹配。');
     return story;

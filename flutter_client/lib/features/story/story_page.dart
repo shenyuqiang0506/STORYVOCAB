@@ -4,6 +4,8 @@ import '../../app/theme.dart';
 import '../../core/storage/study_draft_store.dart';
 import '../../core/utils/word_utils.dart';
 import '../learning/learning_scope.dart';
+import '../learning/translation_page.dart';
+import '../learning/feedback_page.dart';
 import '../learning/memo_page.dart';
 import '../learning/learning_models.dart';
 import '../learning/reading_quiz_page.dart';
@@ -13,6 +15,7 @@ import '../learning/word_sheet.dart';
 import '../learning/example_reader.dart';
 import '../mobile/listening_page.dart';
 import '../mobile/mobile_tools.dart';
+import '../practice/practice_history_page.dart';
 import '../practice/practice_page.dart';
 import 'story.dart';
 import '../exams/paper_page.dart';
@@ -402,6 +405,21 @@ class _StoryPageState extends State<StoryPage> with WidgetsBindingObserver {
     if (mounted) setState(() {});
   }
 
+  Future<void> _history() async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PracticeHistoryPage(
+          story: widget.story,
+          api: widget.api!,
+          scope: widget.scope,
+          drafts: widget.drafts!,
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
   Widget _translation(String text) => Padding(
     padding: const EdgeInsets.only(top: 10),
     child: Text(
@@ -544,6 +562,47 @@ class _StoryPageState extends State<StoryPage> with WidgetsBindingObserver {
                           ),
                         if (_translated)
                           for (final text in story.extraZh) _translation(text),
+                        if (!widget.offline)
+                          Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            children: [
+                              TextButton.icon(
+                                onPressed: () => Navigator.push<void>(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => TranslationPage(
+                                      story: story,
+                                      drafts: widget.drafts!,
+                                      scope: widget.scope,
+                                      lines: _lines,
+                                    ),
+                                  ),
+                                ),
+                                icon: const Icon(Icons.translate, size: 18),
+                                label: const Text('逐句自译'),
+                              ),
+                              TextButton.icon(
+                                onPressed: _history,
+                                icon: const Icon(Icons.history, size: 18),
+                                label: const Text('练习记录'),
+                              ),
+                              if (LearningScope.maybeOf(context) != null)
+                                TextButton.icon(
+                                  onPressed: () => Navigator.push<void>(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) =>
+                                          FeedbackPage(story.summary),
+                                    ),
+                                  ),
+                                  icon: const Icon(
+                                    Icons.outlined_flag,
+                                    size: 18,
+                                  ),
+                                  label: const Text('报错与反馈'),
+                                ),
+                            ],
+                          ),
                         if (quiz && story.vocabulary.isNotEmpty)
                           TextButton.icon(
                             onPressed: _practice,

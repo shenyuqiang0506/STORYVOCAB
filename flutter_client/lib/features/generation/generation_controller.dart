@@ -74,8 +74,17 @@ class GenerationController extends ChangeNotifier {
     if (request != null) await reconnect();
   }
 
-  void prepare(List<String> words) {
-    if (!pending && !listEquals(request?.words, words)) {
+  String? _suggestedStyle;
+  String? get initialStyle => state == GenerationState.idle
+      ? _suggestedStyle ?? request?.style
+      : request?.style;
+
+  void prepare(List<String> words, {String? suggestedStyle}) {
+    if (pending) return;
+    // 同一轮重试沿用用户实际提交的风格。换词或切换目标后再应用推荐。
+    if (_suggestedStyle != suggestedStyle ||
+        !listEquals(request?.words, words)) {
+      _suggestedStyle = suggestedStyle;
       state = GenerationState.idle;
       message = null;
       progress = null;
@@ -174,14 +183,14 @@ class GenerationController extends ChangeNotifier {
       }
       if (_storyId != null) {
         final result = await stories.fetchStory(_storyId!);
-        if (_disposed) return;
+        if (_disposed || request != job) return;
         story = result;
         state = GenerationState.ready;
       }
       _interruptions = 0;
       message = null;
     } catch (error) {
-      if (_disposed) return;
+      if (_disposed || request != job) return;
       final failure = error is ApiException ? error : ApiException('无法确认生成进度。');
       message = failure.message;
       if (failure.code == 'job_not_found' || failure.status == 404) {
@@ -229,12 +238,22 @@ class GenerationController extends ChangeNotifier {
     }
   }
 
+  void forgetStory(String id) {
+    if (_disposed || _storyId != id) return;
+    _timer?.cancel();
+    _resetTask();
+  }
+
   /// 用户已打开文章，或在任务丢失时主动返回选词。
   void finish() {
     if (state != GenerationState.ready && state != GenerationState.missing) {
       return;
     }
-    if (state == GenerationState.ready) request = null;
+    _resetTask(keepRequest: state == GenerationState.missing);
+  }
+
+  void _resetTask({bool keepRequest = false}) {
+    if (!keepRequest) request = null;
     state = GenerationState.idle;
     story = null;
     message = null;

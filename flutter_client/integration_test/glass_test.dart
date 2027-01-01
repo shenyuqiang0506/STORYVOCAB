@@ -73,6 +73,15 @@ void main() {
     }
     expect(find.text('账号与数据'), findsOneWidget);
     await capture('ACCOUNT');
+    final logout = find.text('退出登录');
+    await tester.ensureVisible(logout);
+    await tester.pumpAndSettle();
+    expect(logout.hitTestable(), findsOneWidget);
+    expect(
+      tester.getBottomLeft(logout).dy,
+      lessThanOrEqualTo(tester.getTopLeft(find.byType(UiKitView)).dy),
+    );
+    expect(find.byType(NavigationBar), findsNothing);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(

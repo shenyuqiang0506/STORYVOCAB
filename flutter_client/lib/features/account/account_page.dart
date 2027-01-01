@@ -2,20 +2,25 @@ import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../app/theme.dart';
-import '../exams/exam_settings_page.dart';
-import '../mobile/reminder_page.dart';
+import '../../core/models/exam_target.dart';
 import '../../core/models/session.dart';
 import '../../core/storage/study_draft_store.dart';
 import '../auth/auth_controller.dart';
+import '../exams/exam_settings_page.dart';
 import '../learning/learning_scope.dart';
 import '../learning/report_page.dart';
+import '../mobile/reminder_page.dart';
+import '../study/data/study_api.dart';
 import 'data_page.dart';
 import 'maimemo_page.dart';
+import 'updates_page.dart';
 
 class AccountPage extends StatefulWidget {
   const AccountPage({
     super.key,
     required this.auth,
+    required this.study,
+    required this.updates,
     required this.drafts,
     required this.scope,
     required this.onHistory,
@@ -24,6 +29,8 @@ class AccountPage extends StatefulWidget {
   });
 
   final AuthController auth;
+  final StudyApi study;
+  final UpdateLog updates;
   final bool underTabs;
   final StudyDraftStore drafts;
   final String scope;
@@ -134,7 +141,13 @@ class _AccountPageState extends State<AccountPage> {
                 ListTile(
                   onTap: () => Navigator.push<void>(
                     context,
-                    MaterialPageRoute(builder: (_) => const ReportPage()),
+                    MaterialPageRoute(
+                      builder: (_) => ReportPage(
+                        study: widget.study,
+                        connected: session.connected,
+                        target: ExamTarget.forGoal(session.goal?.exam),
+                      ),
+                    ),
                   ),
                   leading: const Icon(Icons.bar_chart_outlined),
                   title: const Text('学习报告'),
@@ -170,6 +183,39 @@ class _AccountPageState extends State<AccountPage> {
                   leading: const Icon(Icons.manage_accounts_outlined),
                   title: const Text('账号与数据'),
                   trailing: const Icon(Icons.chevron_right),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.new_releases_outlined),
+                  title: const Text('更新记录'),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (widget.updates.unread)
+                        Text(
+                          '新功能',
+                          style: theme.bodySmall?.copyWith(
+                            color: AppColors.green,
+                          ),
+                        ),
+                      const Icon(Icons.chevron_right),
+                    ],
+                  ),
+                  onTap: () async {
+                    Navigator.push<void>(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => UpdatesPage(
+                          announcement: announcement,
+                          version: _version,
+                        ),
+                      ),
+                    );
+                    if (!widget.updates.unread) return;
+                    final saved = await widget.updates.markSeen();
+                    if (!mounted) return;
+                    setState(() {});
+                    if (!saved) notifyLearner(this.context, '未能保存已读状态。');
+                  },
                 ),
                 if (announcement != null && announcement.isNotEmpty) ...[
                   const SizedBox(height: 32),

@@ -11,6 +11,7 @@ import '../../core/utils/word_utils.dart';
 import '../mobile/mobile_tools.dart';
 import '../mobile/target_picker.dart';
 import '../story/story_api.dart';
+import '../story/story.dart';
 import '../story/story_page.dart';
 
 class ImportPage extends StatefulWidget {
@@ -21,11 +22,13 @@ class ImportPage extends StatefulWidget {
     required this.storyApi,
     required this.drafts,
     this.onStoryClosed,
+    this.openImported,
     this.quick = false,
     this.sharedText,
   });
 
   final VoidCallback? onStoryClosed;
+  final Widget Function(Story story)? openImported;
   final bool quick;
   final String? sharedText;
   final List<VocabularyEntry> selection;
@@ -338,16 +341,17 @@ class _ImportPageState extends State<ImportPage> {
       }
       if (!mounted) return;
       final onStoryClosed = widget.onStoryClosed;
-      await Navigator.of(context).pushReplacement(
-        MaterialPageRoute<void>(
-          builder: (_) => StoryPage(
+      final destination =
+          widget.openImported?.call(record) ??
+          StoryPage(
             story: record,
             scope: widget.scope,
             drafts: widget.drafts,
             api: widget.storyApi,
-          ),
-        ),
-      );
+          );
+      await Navigator.of(
+        context,
+      ).pushReplacement(MaterialPageRoute<void>(builder: (_) => destination));
       onStoryClosed?.call();
     } on ApiException catch (error) {
       if (mounted) {
@@ -567,6 +571,8 @@ class _ImportPageState extends State<ImportPage> {
                               ? '选择目标词（2–30 个）'
                               : _busy
                               ? '正在导入…'
+                              : widget.openImported != null
+                              ? '导入并自译'
                               : '导入短文',
                         ),
                       ),

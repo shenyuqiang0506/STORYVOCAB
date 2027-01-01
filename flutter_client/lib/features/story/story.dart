@@ -120,7 +120,10 @@ class Story {
     this.extraZh,
     this.tags, [
     this.positions,
+    this._targets,
   ]);
+  final List<StoryWord>? _targets;
+  StoryWord practiceTarget(int group) => (_targets ?? vocabulary)[group - 1];
   final List<int>? positions;
   String get draftId => positions == null
       ? summary.id

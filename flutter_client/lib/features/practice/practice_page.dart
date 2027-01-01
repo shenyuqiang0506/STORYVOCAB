@@ -5,9 +5,12 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/theme.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/models/practice_draft.dart';
+import '../../core/models/vocabulary.dart';
+import '../learning/learning_scope.dart';
 import '../../core/storage/study_draft_store.dart';
 import '../story/story_api.dart';
 import '../story/story.dart';
+import 'answer_review.dart';
 import 'practice.dart';
 
 class PracticePage extends StatefulWidget {
@@ -17,12 +20,14 @@ class PracticePage extends StatefulWidget {
     required this.api,
     required this.drafts,
     required this.scope,
+    this.returnLabel = '返回阅读',
   });
 
   final Story story;
   final StoryApi api;
   final StudyDraftStore drafts;
   final String scope;
+  final String returnLabel;
 
   @override
   State<PracticePage> createState() => _PracticePageState();
@@ -46,11 +51,20 @@ class _PracticePageState extends State<PracticePage> {
       ...widget.story.order,
       for (var i = 1; i <= widget.story.vocabulary.length; i++) i,
     }.toList();
+    if (_active.isEmpty ||
+        _draft.kept.any(
+          (id) => !_order.contains(id) || !_draft.answers.containsKey('$id'),
+        )) {
+      _draft = PracticeDraft();
+    }
     for (final id in _order) {
       _fields[id] = TextEditingController(text: _draft.answers['$id']);
       _focus[id] = FocusNode();
     }
   }
+
+  List<int> get _active =>
+      _order.where((id) => !_draft.kept.contains(id)).toList();
 
   @override
   void dispose() {
@@ -105,20 +119,32 @@ class _PracticePageState extends State<PracticePage> {
     }
   }
 
-  void _restart() {
-    for (final field in _fields.values) {
-      field.clear();
+  Future<void> _restart({bool mistakes = false}) async {
+    if (_busy || _result == null) return;
+    final next = mistakes ? _result!.retryMistakes() : PracticeDraft();
+    setState(() => _busy = true);
+    try {
+      await _save(mistakes ? next : null);
+      if (!mounted) return;
+      for (final entry in _fields.entries) {
+        entry.value.text = next.answers['${entry.key}'] ?? '';
+      }
+      setState(() {
+        _draft = next;
+        _result = null;
+        _error = null;
+      });
+    } catch (_) {
+      _error = '无法保存重练进度，请检查设备空间。';
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
-    setState(() {
-      _draft = PracticeDraft();
-      _result = null;
-      _error = null;
-    });
   }
 
   Widget _input(int id) {
-    final index = _order.indexOf(id);
-    final last = index == _order.length - 1;
+    final active = _active;
+    final index = active.indexOf(id);
+    final last = index == active.length - 1;
     return SizedBox(
       width: 128,
       child: TextField(
@@ -134,7 +160,7 @@ class _PracticePageState extends State<PracticePage> {
           if (last) {
             _focus[id]!.unfocus();
           } else {
-            _focus[_order[index + 1]]!.requestFocus();
+            _focus[active[index + 1]]!.requestFocus();
           }
         },
         onChanged: (v) => _edit(id, v),
@@ -169,9 +195,10 @@ class _PracticePageState extends State<PracticePage> {
 
   Widget _exercise() {
     final seen = <int>{};
-    final total = _order.length;
-    final filled = _draft.answers.values
-        .where((v) => v.trim().isNotEmpty)
+    final active = _active;
+    final total = active.length;
+    final filled = active
+        .where((id) => (_draft.answers['$id'] ?? '').trim().isNotEmpty)
         .length;
     return Column(
       children: [
@@ -191,7 +218,9 @@ class _PracticePageState extends State<PracticePage> {
                         children: [
                           for (final segment in p.segments)
                             if (segment.group case final int id)
-                              if (seen.add(id))
+                              if (_draft.kept.contains(id))
+                                TextSpan(text: segment.text)
+                              else if (seen.add(id))
                                 WidgetSpan(
                                   alignment: PlaceholderAlignment.middle,
                                   child: _input(id),
@@ -215,7 +244,7 @@ class _PracticePageState extends State<PracticePage> {
                   ),
                 if (seen.length < total) ...[
                   const Text('未在原文中出现的目标词'),
-                  for (final id in _order.where((id) => !seen.contains(id)))
+                  for (final id in active.where((id) => !seen.contains(id)))
                     Padding(
                       padding: const EdgeInsets.only(top: 12),
                       child: _input(id),
@@ -293,68 +322,45 @@ class _PracticePageState extends State<PracticePage> {
         if (_error != null)
           Text(_error!, style: const TextStyle(color: AppColors.red)),
         const SizedBox(height: 26),
-        for (final item in result.items) _reviewLine(item),
-        const SizedBox(height: 22),
-        ElevatedButton(onPressed: _restart, child: const Text('再练一次')),
-        const SizedBox(height: 8),
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('返回阅读'),
-        ),
-      ],
-    );
-  }
-
-  Widget _reviewLine(AnswerItem item) {
-    final word = widget.story.vocabulary[item.group - 1];
-    final answer = item.answer.trim();
-    return Column(
-      children: [
-        const Divider(height: 26, color: AppColors.line),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Icon(
-                item.correct
-                    ? Icons.check_circle_outline
-                    : Icons.cancel_outlined,
-                semanticLabel: item.correct ? '正确' : '错误',
-                color: item.correct ? AppColors.green : AppColors.red,
-                size: 22,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${item.group}.  ${word.word}',
-                    style: readingStyle.copyWith(
-                      height: 1.45,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  if (word.meaning.isNotEmpty)
-                    Text(
-                      word.meaning,
-                      style: const TextStyle(color: AppColors.muted),
-                    ),
-                  if (word.forms.isNotEmpty)
-                    Text('文中词形  ${word.forms.join(' · ')}'),
-                  const SizedBox(height: 4),
-                  Text(
-                    '你的答案  ${answer.isEmpty ? '未答' : answer}',
-                    style: TextStyle(
-                      color: item.correct ? AppColors.green : AppColors.red,
-                    ),
-                  ),
-                ],
-              ),
+        if (result.hasMistakes) ...[
+          ElevatedButton(
+            onPressed: _busy ? null : () => _restart(mistakes: true),
+            child: const Text('仅重做错题'),
+          ),
+          if (LearningScope.maybeOf(context)?.returnWords case final send?) ...[
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: _busy
+                  ? null
+                  : () {
+                      final targets = result.items
+                          .where((item) => !item.correct)
+                          .map(
+                            (item) => widget.story.practiceTarget(item.group),
+                          );
+                      send([
+                        for (final word in targets)
+                          VocabularyEntry(
+                            word: word.word,
+                            meaning: word.meaning,
+                          ),
+                      ]);
+                    },
+              icon: const Icon(Icons.playlist_add),
+              label: const Text('错词带回选词'),
             ),
           ],
+        ],
+        for (final item in result.items) AnswerReview(widget.story, item),
+        const SizedBox(height: 22),
+        OutlinedButton(
+          onPressed: _busy ? null : _restart,
+          child: const Text('再练一次'),
+        ),
+        const SizedBox(height: 8),
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.pop(context),
+          child: Text(widget.returnLabel),
         ),
       ],
     );
@@ -366,10 +372,16 @@ class _PracticePageState extends State<PracticePage> {
     return PopScope(
       canPop: !_busy,
       child: Scaffold(
-        appBar: AppBar(title: Text(result == null ? '挖空练习' : '练习成绩')),
-        body: SafeArea(
-          child: result == null || _busy ? _exercise() : _review(result),
+        appBar: AppBar(
+          title: Text(
+            result != null
+                ? '练习成绩'
+                : _draft.kept.isEmpty
+                ? '挖空练习'
+                : '错题重练',
+          ),
         ),
+        body: SafeArea(child: result == null ? _exercise() : _review(result)),
       ),
     );
   }

@@ -1,3 +1,4 @@
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:storyvocab_flutter/core/models/generation_request.dart';
 import 'package:storyvocab_flutter/core/models/practice_draft.dart';
 import 'package:storyvocab_flutter/features/story/story.dart';
@@ -281,6 +282,15 @@ class FakeStudyApi implements StudyApi {
 }
 
 class FakeStoryApi implements StoryApi {
+  @override
+  Future<List<PracticeRound>> rounds(Story story) async => [];
+  @override
+  Future<List<String>> mistakes(String id, String attempt) async => [];
+  @override
+  Future<void> deleteStory(String id) async {
+    if (result?.summary.id == id) result = null;
+  }
+
   Story? result;
   ApiException? importError;
   int importCount = 0;
@@ -365,6 +375,7 @@ class FixtureClient extends ApiClient {
 
 StoryVocabApp buildApp({
   LearningApi? learning,
+  SharedPreferences? preferences,
   required AuthController controller,
   FakeStudyApi? studyApi,
   StoryApi? storyApi,
@@ -372,6 +383,7 @@ StoryVocabApp buildApp({
   MemoryStudyDraftStore? drafts,
 }) {
   return StoryVocabApp(
+    preferences: preferences,
     controller: controller,
     learning:
         learning ??

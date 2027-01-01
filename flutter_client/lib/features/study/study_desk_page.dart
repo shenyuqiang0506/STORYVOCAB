@@ -1,14 +1,17 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../app/theme.dart';
+import '../../core/models/exam_target.dart';
 import '../../core/models/study_goal.dart';
 import '../../core/models/vocabulary.dart';
 import '../../core/network/base_url.dart';
 import '../../core/storage/study_draft_store.dart';
 import '../../core/utils/word_utils.dart';
 import '../account/account_page.dart';
+import '../account/updates_page.dart';
 import '../exams/exam_page.dart';
 import '../learning/reading_page.dart';
 import '../learning/learning_scope.dart';
@@ -26,6 +29,7 @@ import '../mobile/offline_page.dart';
 import 'batch_selection_sheet.dart';
 import 'data/study_api.dart';
 import 'data/study_models.dart';
+import 'exam_picker_page.dart';
 import 'goal_page.dart';
 import 'study_desk_controller.dart';
 import 'study_navigation.dart';
@@ -36,6 +40,7 @@ class StudyDeskPage extends StatefulWidget {
     super.key,
     required this.auth,
     required this.studyApi,
+    this.preferences,
     required this.storyApi,
     required this.generationApi,
     required this.drafts,
@@ -43,21 +48,68 @@ class StudyDeskPage extends StatefulWidget {
 
   final AuthController auth;
   final StudyApi studyApi;
+  final SharedPreferences? preferences;
   final StoryApi storyApi;
   final GenerationApi generationApi;
   final StudyDraftStore drafts;
 
   @override
-  State<StudyDeskPage> createState() => _StudyDeskPageState();
+  State<StudyDeskPage> createState() => StudyDeskPageState();
 }
 
-class _StudyDeskPageState extends State<StudyDeskPage> {
+class StudyDeskPageState extends State<StudyDeskPage> {
   late StudyDeskController _desk;
+  late final _updates = UpdateLog(widget.preferences);
   late GenerationController _generation;
   late int _connectionVersion;
   late final AppLifecycleListener _lifecycle;
   final _manual = TextEditingController();
   int _tab = 0;
+  final _selectedPanel = GlobalKey();
+  late String? _goal = widget.auth.session?.goal?.exam;
+  ExamTarget? _override;
+  ExamTarget? get _target => _override ?? ExamTarget.forGoal(_goal);
+
+  void receiveWords(List<VocabularyEntry> words, {String? exam}) {
+    if (!mounted || widget.auth.signingOut || !widget.auth.isAuthenticated) {
+      return;
+    }
+    if (!_desk.selectionReady || !_desk.addEntries(words)) {
+      notifyLearner(context, _desk.wordError ?? '正在恢复选词，请稍后重试。');
+      return;
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _tab = 0;
+      _override = ExamTarget.forPaper(exam) ?? _override;
+    });
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final panel = _selectedPanel.currentContext;
+      if (panel != null) Scrollable.ensureVisible(panel, alignment: 0.15);
+    });
+  }
+
+  Future<void> _pickExam([ExamTarget? initial]) async {
+    if (ModalRoute.isCurrentOf(context) != true) return;
+    if (!_desk.selectionReady) {
+      notifyLearner(context, '正在恢复选词，请稍后重试。');
+      return;
+    }
+    final completed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ExamPickerPage(
+          desk: _desk,
+          api: widget.studyApi,
+          initial: initial ?? _target ?? ExamTarget.cet4,
+          onTarget: (target) => setState(() => _override = target),
+        ),
+      ),
+    );
+    if (mounted && completed == true && _tab != 0) _selectTab(0);
+  }
+
   bool _historyOpen = false;
   bool _nativeTabs = false;
   DateTime _today = beijingDay();
@@ -77,7 +129,10 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
       _watchDay,
     );
     if (_today != today) {
-      setState(() => _today = today);
+      setState(() {
+        _today = today;
+        _override = null;
+      });
       _desk.startNewDay();
     }
   }
@@ -156,6 +211,7 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
     _generation.dispose();
     _generation = _newGeneration();
     if (!cloud) _manual.clear();
+    _override = null;
     _desk.dispose();
     _initDesk();
     setState(() {});
@@ -164,6 +220,10 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
   @override
   void didUpdateWidget(StudyDeskPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (_goal != widget.auth.session?.goal?.exam) {
+      _goal = widget.auth.session?.goal?.exam;
+      _override = null;
+    }
     final changed = _connectionVersion != widget.auth.connectionVersion;
     _connectionVersion = widget.auth.connectionVersion;
     _desk.updateConnection(
@@ -233,6 +293,7 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
       context,
       MaterialPageRoute(
         builder: (_) => HistoryPage(
+          onDeleted: _generation.forgetStory,
           api: widget.storyApi,
           drafts: widget.drafts,
           scope: _desk.scope,
@@ -249,7 +310,7 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
     if (ModalRoute.isCurrentOf(context) != true) return;
     final session = widget.auth.session!;
     final words = _generation.pending ? _generation.request!.words : _words;
-    _generation.prepare(words);
+    _generation.prepare(words, suggestedStyle: _target?.style);
     Navigator.push<void>(
       context,
       MaterialPageRoute(
@@ -315,6 +376,7 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
           absorbing: signingOut,
           child: switch (_tab) {
             1 => ReadingPage(
+              target: ExamTarget.forGoal(_goal),
               stories: widget.storyApi,
               drafts: widget.drafts,
               scope: _desk.scope,
@@ -327,8 +389,14 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
               ),
               study: widget.studyApi,
             ),
-            3 => const ExamPage(),
+            3 => ExamPage(
+              target: ExamTarget.forGoal(_goal),
+              onReading: _pickExam,
+              onHistory: _openHistory,
+            ),
             4 => AccountPage(
+              study: widget.studyApi,
+              updates: _updates,
               auth: widget.auth,
               drafts: widget.drafts,
               scope: _desk.scope,
@@ -455,7 +523,12 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _SelectedPanel(controller: _desk),
+                  _SelectedPanel(
+                    key: _selectedPanel,
+                    controller: _desk,
+                    onExam: _pickExam,
+                    target: _target,
+                  ),
                   const SizedBox(height: 28),
                   if (_desk.connected) ...[
                     _TodayHeader(
@@ -689,7 +762,14 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
 }
 
 class _SelectedPanel extends StatelessWidget {
-  const _SelectedPanel({required this.controller});
+  const _SelectedPanel({
+    super.key,
+    required this.controller,
+    required this.onExam,
+    required this.target,
+  });
+  final VoidCallback onExam;
+  final ExamTarget? target;
 
   final StudyDeskController controller;
 
@@ -707,7 +787,9 @@ class _SelectedPanel extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(
                 '已选 $count / $maxTargetWords',
@@ -717,7 +799,14 @@ class _SelectedPanel extends StatelessWidget {
                   color: AppColors.ink,
                 ),
               ),
-              const Spacer(),
+              TextButton(
+                key: const ValueKey('exam-picker'),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                ),
+                onPressed: controller.selectionReady ? onExam : null,
+                child: Text(target == null ? '备考词表' : '${target!.label}词表'),
+              ),
               if (count > 0)
                 TextButton(
                   key: const ValueKey('selection-clear'),

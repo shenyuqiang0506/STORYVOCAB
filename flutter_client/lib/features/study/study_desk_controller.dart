@@ -170,9 +170,12 @@ class StudyDeskController extends ChangeNotifier {
     }
   }
 
+  bool _selectionReady = false;
+  bool get selectionReady => _selectionReady;
   Future<void> init() async {
-    final saved = await _drafts.readSelection(scope);
-    _selected = _sanitizeSelection(saved);
+    await reloadSelection();
+    if (_disposed) return;
+    _selectionReady = true;
     await loadToday();
   }
 
@@ -244,7 +247,9 @@ class StudyDeskController extends ChangeNotifier {
   }
 
   Future<void> reloadSelection() async {
+    final before = _selected;
     final saved = await _drafts.readSelection(scope);
+    if (_disposed || !identical(before, _selected)) return;
     _selected = _sanitizeSelection(saved);
     _notify();
   }
@@ -260,12 +265,15 @@ class StudyDeskController extends ChangeNotifier {
   }
 
   /// 校验并加入目标词；任一非法或超出上限时不改动原有选词。
-  bool addWords(Iterable<String> values) {
+  bool addWords(Iterable<String> values) =>
+      addEntries(values.map((word) => VocabularyEntry(word: word)));
+
+  bool addEntries(Iterable<VocabularyEntry> values) {
     final existing = selectedKeys;
     final planned = <String>{};
     final additions = <VocabularyEntry>[];
-    for (final raw in values) {
-      final word = raw.trim();
+    for (final entry in values) {
+      final word = entry.word.trim();
       if (word.isEmpty) continue;
       if (!isSelectableWord(word)) {
         _wordError = '「$word」须为单个英文词。';
@@ -274,7 +282,9 @@ class StudyDeskController extends ChangeNotifier {
       }
       final key = normalizeWord(word);
       if (!existing.contains(key) && planned.add(key)) {
-        additions.add(VocabularyEntry(word: word));
+        additions.add(
+          VocabularyEntry(word: word, meaning: entry.meaning.trim()),
+        );
       }
     }
     if (additions.isEmpty) {

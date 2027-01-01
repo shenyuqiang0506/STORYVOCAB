@@ -37,6 +37,20 @@ void main() {
     await root.delete(recursive: true);
   });
 
+  test('单篇删除移除离线副本和待传位置，重开仍为空，旧账号回执不影响新账号', () async {
+    await library.record('entry', 4300);
+    expect(library.pending, 1);
+    final remove = library.removalFor('entry');
+    await remove();
+    expect(library.pending, 0);
+    await library.bind('tag-test', online: false);
+    expect(library.contains('entry'), isFalse);
+    await library.bind('another-account', online: false);
+    await library.save(story, story.reading.lines);
+    await remove();
+    expect(library.contains('entry'), isTrue);
+  });
+
   test('同一邮箱换发会话后离线副本迁移，云端清空后不再恢复', () async {
     final api = FakeAuthApi()..loggedIn = true;
     final auth = buildController(api: api, library: library);
