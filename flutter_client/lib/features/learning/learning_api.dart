@@ -86,17 +86,24 @@ class LearningApi {
   }
 
   Future<Definition> dictionary(String word) async {
-    final data = await _client.get(
-      '/dictionary?word=${Uri.encodeQueryComponent(word)}',
+    final key = normalizeWord(word);
+    if (!isSelectableWord(key)) throw ApiException('请输入一个不超过 60 个字符的英文单词。');
+    return Definition(
+      await _client.get('/dictionary?word=${Uri.encodeQueryComponent(key)}'),
     );
-    final entry = data['entry'] as Map?;
-    return (
-      meaning: field(entry?['meaning']),
-      phonetic: field(entry?['phonetic']),
-      examples: rows(data['contexts']?['items'] ?? [])
-          .map(Example.new)
-          .toList(),
+  }
+
+  Future<MemoStudyHistory> studyRecords(String word, String headword) async {
+    final keys = {
+      word,
+      headword,
+    }.map(normalizeWord).where(isSelectableWord).toSet();
+    if (keys.isEmpty) malformed();
+    final data = await _client.post(
+      '/study/records',
+      body: {'spellings': keys.toList()},
     );
+    return MemoStudyHistory(data, keys);
   }
 
   Future<StudyReport> report() async =>
@@ -114,6 +121,11 @@ class LearningApi {
         .toList();
     if (items.length > 10 || (words != null && items.length != words.length)) {
       malformed();
+    }
+    if (words != null) {
+      for (final (i, item) in items.indexed) {
+        if (normalizeWord(item.word) != normalizeWord(words[i])) malformed();
+      }
     }
     return items;
   }

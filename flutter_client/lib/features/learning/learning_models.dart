@@ -2,6 +2,7 @@ import '../../core/network/api_exception.dart';
 import '../../core/utils/word_utils.dart';
 
 part 'reading_models.dart';
+part 'vocabulary_models.dart';
 
 Never malformed() => throw ApiException('返回的学习数据不完整，请重试。');
 
@@ -123,45 +124,6 @@ class ReadingDetail {
   final Map<int, SyntaxNote> analyses;
   final Set<(String, int)> saved;
 }
-
-class Example {
-  Example(Map row)
-    : title = field(row['story_title'] ?? row['title']),
-      meaning = field(row['meaning']),
-      zh = field(row['zh']),
-      surface = field(row['surface']),
-      en = row['segments'] is List
-          ? rows(row['segments']).map((s) => s['text'] as String).join()
-          : field(row['en']);
-  final String title, meaning, zh, en, surface;
-}
-
-class WordInfo {
-  WordInfo(Map row)
-    : word = requiredText(row['word']),
-      saved = row['saved'] == true,
-      meaning = field(row['meaning']),
-      phonetic = field(row['phonetic']),
-      level = row['mastery'] is Map ? field(row['mastery']['level']) : '',
-      due = row['mastery'] is Map && row['mastery']['is_due'] == true,
-      examples = rows(row['contexts'] ?? []).map(Example.new).toList();
-  final String word, meaning, phonetic, level;
-  final bool saved, due;
-  final List<Example> examples;
-  String get mastery => switch (level) {
-    'struggling' => '薄弱',
-    'learning' => '学习中',
-    'familiar' => '熟悉',
-    'mastered' => '已掌握',
-    _ => '',
-  };
-}
-
-typedef Definition = ({
-  String meaning,
-  String phonetic,
-  List<Example> examples,
-});
 
 typedef PaperSource = ({String id, int revision});
 

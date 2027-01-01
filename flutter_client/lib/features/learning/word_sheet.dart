@@ -4,6 +4,9 @@ import '../../app/theme.dart';
 import '../../core/utils/word_utils.dart';
 import '../story/story.dart';
 import 'learning_models.dart';
+import 'example_reader.dart';
+import 'exam_word_index.dart';
+import 'word_history.dart';
 import '../mobile/mobile_tools.dart';
 import 'learning_scope.dart';
 
@@ -17,6 +20,10 @@ Future<bool> showWordSheet(
   String surface = '',
   List<Example> examples = const [],
   Origin? origin,
+  ExampleReader? reader,
+  WordInfo? entry,
+  ValueChanged<int>? onLocate,
+  Future<void> Function()? onChanged,
   bool saved = false,
 }) async {
   final changed = await showModalBottomSheet<bool>(
@@ -30,6 +37,10 @@ Future<bool> showWordSheet(
     ),
     builder: (_) => _WordSheet(
       word: word,
+      reader: reader,
+      entry: entry,
+      onLocate: onLocate,
+      onChanged: onChanged,
       meaning: meaning,
       surface: surface,
       phonetic: phonetic,
@@ -44,6 +55,10 @@ Future<bool> showWordSheet(
 class _WordSheet extends StatefulWidget {
   const _WordSheet({
     required this.word,
+    required this.reader,
+    required this.entry,
+    required this.onLocate,
+    required this.onChanged,
     required this.meaning,
     required this.phonetic,
     required this.surface,
@@ -52,6 +67,10 @@ class _WordSheet extends StatefulWidget {
     required this.saved,
   });
   final String word, meaning, phonetic, surface;
+  final ExampleReader? reader;
+  final WordInfo? entry;
+  final ValueChanged<int>? onLocate;
+  final Future<void> Function()? onChanged;
   final List<Example> examples;
   final Origin? origin;
   final bool saved;
@@ -62,13 +81,123 @@ class _WordSheet extends StatefulWidget {
 
 class _WordSheetState extends State<_WordSheet> {
   Future<Definition>? _lookup;
+  late List<Example> _examples = mergeExamples(widget.examples, []);
+  Future<Definition> _fetch() async {
+    final result = await LearningScope.of(context).api.dictionary(widget.word);
+    _examples = mergeExamples(widget.examples, result.examples);
+    return result;
+  }
+
   bool _saving = false;
   String? _error;
+  final _saved = <Example>{};
+  Example? _working;
+  Example? _failed;
+  late final _index = ExamWordIndex.load();
+
+  Future<void> _act(Example e, {String? save}) async {
+    if (_working != null || _saving) return;
+    setState(() {
+      _working = e;
+      _failed = null;
+      _error = null;
+    });
+    try {
+      if (save != null) {
+        await widget.reader!.save(context, e, save);
+        _saved.add(e);
+      } else if (widget.origin?.id == e.id && widget.onLocate != null) {
+        final ref = await widget.reader!.resolve(e);
+        if (mounted && ModalRoute.isCurrentOf(context) == true) {
+          Navigator.pop(context);
+          widget.onLocate!(ref.sentence);
+        }
+        return;
+      } else {
+        await widget.reader!.open(context, e);
+      }
+      if (mounted) await widget.onChanged?.call();
+    } catch (error) {
+      _failed = e;
+      _error = learningError(error);
+    } finally {
+      if (mounted) setState(() => _working = null);
+    }
+  }
+
+  Widget _example(Example e) {
+    final linked = e.id.isNotEmpty && widget.reader != null;
+    final canSave = linked && widget.origin == null && widget.onChanged != null;
+    final word =
+        widget.entry?.word ?? (e.headword.isEmpty ? widget.word : e.headword);
+    final pinned = e.pinned || _saved.contains(e);
+    final disabled = _working != null || _saving;
+    final caption = e.caption.isEmpty ? '查看原文' : e.caption;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Divider(height: 24),
+        Row(
+          children: [
+            Expanded(
+              child: linked
+                  ? InkWell(
+                      onTap: disabled ? null : () => _act(e),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                caption,
+                                style: const TextStyle(
+                                  color: AppColors.green,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            const Icon(Icons.chevron_right, size: 18),
+                          ],
+                        ),
+                      ),
+                    )
+                  : Text(e.title, style: Theme.of(context).textTheme.bodySmall),
+            ),
+            if (canSave)
+              IconButton(
+                tooltip: pinned ? '已收藏此原句' : '收藏 $word 和原句',
+                onPressed: disabled || pinned
+                    ? null
+                    : () => _act(e, save: word),
+                icon: Icon(
+                  pinned ? Icons.bookmark : Icons.bookmark_add_outlined,
+                  color: AppColors.green,
+                ),
+              ),
+          ],
+        ),
+        if (_working == e) const LinearProgressIndicator(),
+        if (_failed == e && _error != null)
+          Text(_error!, style: const TextStyle(color: AppColors.red)),
+        Text.rich(_highlight(e), style: readingStyle.copyWith(fontSize: 18)),
+        if (e.meaning.isNotEmpty)
+          Text(
+            e.meaning,
+            style: const TextStyle(
+              color: AppColors.green,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        if (e.zh.isNotEmpty)
+          Text(e.zh, style: Theme.of(context).textTheme.bodyMedium),
+      ],
+    );
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _lookup ??= LearningScope.of(context).api.dictionary(widget.word);
+    _lookup ??= _fetch();
   }
 
   Future<void> _save() async {
@@ -113,11 +242,19 @@ class _WordSheetState extends State<_WordSheet> {
             future: _lookup,
             builder: (context, snapshot) {
               final data = snapshot.data;
-              final examples = <String, Example>{};
-              for (final e in [...widget.examples, ...?data?.examples]) {
-                if (e.en.isNotEmpty) examples.putIfAbsent(e.en, () => e);
-              }
-              final phonetic = data?.phonetic ?? widget.phonetic;
+              final examples = _examples;
+              final stories = examples
+                  .map((e) => e.id)
+                  .where((id) => id.isNotEmpty)
+                  .toSet();
+              final entry = widget.entry;
+              final mastery = data?.mastery ?? entry?.mastery;
+              final headword = data?.headword.isNotEmpty == true
+                  ? data!.headword
+                  : entry?.headword ?? widget.word;
+              final phonetic = data?.phonetic.isNotEmpty == true
+                  ? data!.phonetic
+                  : widget.phonetic;
               final meanings = {widget.meaning, data?.meaning ?? ''}
                 ..remove('');
               return Column(
@@ -139,6 +276,23 @@ class _WordSheetState extends State<_WordSheet> {
                       SpeakButton(widget.word),
                     ],
                   ),
+                  if (normalizeWord(headword) != normalizeWord(widget.word))
+                    Text('词典原形  $headword', style: theme.bodyMedium),
+                  FutureBuilder<ExamWordIndex>(
+                    future: _index,
+                    builder: (context, result) {
+                      final tags =
+                          result.data?.tags(widget.word, headword) ?? {};
+                      if (tags.isEmpty) return const SizedBox.shrink();
+                      return Text(
+                        examLists.entries
+                            .where((item) => tags.contains(item.key))
+                            .map((e) => e.value)
+                            .join(' · '),
+                        style: theme.bodySmall,
+                      );
+                    },
+                  ),
                   if (widget.surface.isNotEmpty &&
                       widget.surface != widget.word)
                     Text('文中词形  ${widget.surface}', style: theme.bodySmall),
@@ -149,10 +303,17 @@ class _WordSheetState extends State<_WordSheet> {
                       padding: const EdgeInsets.only(top: 10),
                       child: Text(meaning),
                     ),
+                  if (mastery != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 14),
+                      child: MasteryLine(mastery),
+                    ),
                   if (widget.origin != null) ...[
                     const SizedBox(height: 20),
                     ElevatedButton.icon(
-                      onPressed: widget.saved || _saving ? null : _save,
+                      onPressed: widget.saved || _saving || _working != null
+                          ? null
+                          : _save,
                       icon: Icon(
                         widget.saved
                             ? Icons.bookmark
@@ -166,7 +327,7 @@ class _WordSheetState extends State<_WordSheet> {
                             : '收藏单词和原句',
                       ),
                     ),
-                    if (_error != null)
+                    if (_error != null && _failed == null)
                       Text(
                         _error!,
                         style: const TextStyle(color: AppColors.red),
@@ -174,11 +335,7 @@ class _WordSheetState extends State<_WordSheet> {
                   ],
                   if (snapshot.hasError)
                     TextButton(
-                      onPressed: () => setState(
-                        () =>
-                            _lookup = LearningScope.of(context).api
-                                .dictionary(widget.word),
-                      ),
+                      onPressed: () => setState(() => _lookup = _fetch()),
                       child: const Text('查词失败，重试'),
                     )
                   else if (data == null)
@@ -186,29 +343,34 @@ class _WordSheetState extends State<_WordSheet> {
                       padding: EdgeInsets.only(top: 16),
                       child: LinearProgressIndicator(),
                     )
-                  else if (meanings.isEmpty && examples.isEmpty)
-                    const Text('暂无释义和例句'),
+                  else if (meanings.isEmpty)
+                    Text(
+                      examples.isEmpty ? '暂无释义和例句' : '暂无词典释义',
+                      style: theme.bodySmall,
+                    ),
+                  if (data?.maimemo == true &&
+                      LearningScope.of(context).canQuery)
+                    WordHistory(
+                      widget.surface.isEmpty ? widget.word : widget.surface,
+                      headword,
+                    ),
                   if (examples.isNotEmpty) ...[
-                    const SizedBox(height: 26),
-                    Text('一词多境', style: theme.titleMedium),
-                    for (final e in examples.values) ...[
-                      const Divider(height: 28),
-                      if (e.title.isNotEmpty)
-                        Text(e.title, style: theme.bodySmall),
-                      Text.rich(
-                        _highlight(e),
-                        style: readingStyle.copyWith(fontSize: 18),
-                      ),
-                      if (e.meaning.isNotEmpty)
+                    const SizedBox(height: 20),
+                    Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 12,
+                      children: [
+                        Text('一词多境', style: theme.titleMedium),
                         Text(
-                          e.meaning,
-                          style: const TextStyle(
-                            color: AppColors.green,
-                            fontWeight: FontWeight.w600,
-                          ),
+                          [
+                            if (stories.isNotEmpty) '${stories.length} 篇',
+                            '${examples.length} 条原句',
+                          ].join(' · '),
+                          style: theme.bodySmall,
                         ),
-                      if (e.zh.isNotEmpty) Text(e.zh, style: theme.bodyMedium),
-                    ],
+                      ],
+                    ),
+                    for (final example in examples) _example(example),
                   ],
                 ],
               );
@@ -221,12 +383,11 @@ class _WordSheetState extends State<_WordSheet> {
 
   TextSpan _highlight(Example example) {
     final text = example.en;
-    final surface = normalizeWord(example.surface);
-    if (surface.isEmpty) return TextSpan(text: text);
+    if (example.hits.isEmpty) return TextSpan(text: text);
     var cursor = 0;
     final spans = <TextSpan>[];
     for (final token in Cloze.tokens.allMatches(text)) {
-      if (normalizeWord(token[0]!) != surface) continue;
+      if (!example.hits.contains(normalizeWord(token[0]!))) continue;
       spans.add(TextSpan(text: text.substring(cursor, token.start)));
       spans.add(
         TextSpan(

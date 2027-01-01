@@ -8,6 +8,7 @@ import 'core/storage/study_draft_store.dart';
 import 'features/auth/auth_controller.dart';
 import 'features/mobile/offline_library.dart';
 import 'features/learning/learning_api.dart';
+import 'features/learning/exam_word_index.dart';
 import 'features/auth/data/auth_api.dart';
 import 'features/generation/generation_api.dart';
 import 'features/story/story_api.dart';
@@ -15,6 +16,7 @@ import 'features/study/data/study_api.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  ExamWordIndex.registerLicense();
   final sharedPreferences = await SharedPreferences.getInstance();
   final credentials = SecureCredentialStore();
   await credentials.migrateLegacySession(sharedPreferences);

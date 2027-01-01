@@ -4,9 +4,12 @@ import '../../app/theme.dart';
 import '../../core/models/practice_draft.dart';
 import 'learning_models.dart';
 import 'learning_scope.dart';
+import 'word_sheet.dart';
+import 'example_reader.dart';
 
 class FlashPage extends StatefulWidget {
-  const FlashPage({super.key, this.words, this.sources});
+  const FlashPage({super.key, this.words, this.sources, this.reader});
+  final ExampleReader? reader;
   final List<PaperSource>? sources;
   final List<String>? words;
 
@@ -34,9 +37,9 @@ class _FlashPageState extends State<FlashPage> {
         : api.paperFlash(widget.words!, widget.sources!);
   }
 
-  void _reset() {
+  void _reset([List<FlashItem>? mistakes]) {
     setState(() {
-      _load = _fetch();
+      _load = mistakes == null ? _fetch() : Future.value(mistakes);
       _index = 0;
       _draft = PracticeDraft();
       _result = null;
@@ -203,6 +206,18 @@ class _FlashPageState extends State<FlashPage> {
                 style: readingStyle.copyWith(fontWeight: FontWeight.bold),
               ),
             ),
+            if (widget.reader != null)
+              IconButton(
+                tooltip: '查词 ${item.word}',
+                icon: const Icon(Icons.menu_book_outlined),
+                onPressed: () => showWordSheet(
+                  context,
+                  item.word,
+                  surface: item.surface,
+                  meaning: item.meaning,
+                  reader: widget.reader,
+                ),
+              ),
           ],
         ),
         if (!result.results[i])
@@ -224,6 +239,15 @@ class _FlashPageState extends State<FlashPage> {
         onPressed: () => Navigator.pop(context),
         child: Text(widget.sources != null ? '返回清单' : '返回词库'),
       ),
+      if (widget.sources == null && result.correct < cards.length)
+        TextButton.icon(
+          onPressed: () => _reset([
+            for (final (i, card) in cards.indexed)
+              if (!result.results[i]) card,
+          ]),
+          icon: const Icon(Icons.replay),
+          label: const Text('只练错词'),
+        ),
       TextButton(onPressed: _reset, child: const Text('再练一轮')),
     ],
   );

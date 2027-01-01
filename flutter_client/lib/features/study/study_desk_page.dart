@@ -13,6 +13,7 @@ import '../exams/exam_page.dart';
 import '../learning/reading_page.dart';
 import '../learning/learning_scope.dart';
 import '../learning/vocabulary_page.dart';
+import '../learning/example_reader.dart';
 import '../auth/auth_controller.dart';
 import '../story/history_page.dart';
 import '../generation/generation_api.dart';
@@ -318,7 +319,14 @@ class _StudyDeskPageState extends State<StudyDeskPage> {
               drafts: widget.drafts,
               scope: _desk.scope,
             ),
-            2 => const VocabularyPage(),
+            2 => VocabularyPage(
+              reader: ExampleReader(
+                widget.storyApi,
+                widget.drafts,
+                _desk.scope,
+              ),
+              study: widget.studyApi,
+            ),
             3 => const ExamPage(),
             4 => AccountPage(
               auth: widget.auth,

@@ -22,8 +22,10 @@ class StudyItem {
 
   String get normalizedWord => normalizeWord(spelling);
 
-  String get feedbackLabel {
-    switch (firstResponse) {
+  String get feedbackLabel => responseLabel(firstResponse);
+
+  static String responseLabel(String? response) {
+    switch (response) {
       case 'FORGET':
         return '忘记';
       case 'VAGUE':
@@ -86,8 +88,7 @@ class StudySnapshot {
           ? rawItems
                 .whereType<Map>()
                 .map(
-                  (item) =>
-                      StudyItem.fromJson(Map<String, dynamic>.from(item)),
+                  (item) => StudyItem.fromJson(Map<String, dynamic>.from(item)),
                 )
                 .toList(growable: false)
           : const [],

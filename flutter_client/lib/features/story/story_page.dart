@@ -10,6 +10,7 @@ import '../learning/reading_quiz_page.dart';
 import '../learning/reading_review.dart';
 import '../learning/reading_paragraph.dart';
 import '../learning/word_sheet.dart';
+import '../learning/example_reader.dart';
 import '../mobile/listening_page.dart';
 import '../mobile/mobile_tools.dart';
 import '../practice/practice_page.dart';
@@ -274,6 +275,8 @@ class _StoryPageState extends State<StoryPage> with WidgetsBindingObserver {
         target: target != null,
       ),
       saved: _saved.contains(key),
+      reader: ExampleReader(widget.api!, widget.drafts!, widget.scope),
+      onLocate: _locate,
     );
     if (mounted && saved) {
       _addSaved({key});
