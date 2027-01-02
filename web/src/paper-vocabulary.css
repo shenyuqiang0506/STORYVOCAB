@@ -11,14 +11,15 @@
 .paper-vocab .book-tabs {margin-bottom:.75rem}
 .terms-search {display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.65rem; margin-bottom:.3rem}
 .terms-search .book-search {grid-column:auto}
-.terms-search input,.terms-search .button,.terms-filters select {font-size:var(--text-action)}
+.terms-search input,.terms-search .button {font-size:var(--text-action)}
 .terms-search .button[aria-expanded=true] {background:var(--tint); border-color:var(--accent-line)}
 .terms-search [aria-expanded=false] .ui-icon {transform:rotate(-90deg)}
 .terms-search [aria-expanded=true] .ui-icon {transform:rotate(90deg)}
 .terms-filters:not([hidden]) {
-    display:grid; grid-template-columns:repeat(3,minmax(0,1fr));
+    display:grid; grid-template-columns:minmax(0,1fr);
     gap:.55rem; padding:.4rem 0; color:var(--muted)
 }
+.terms-filters .exam-options-line {margin-bottom:0}
 .terms-filters small {grid-column:1/-1; font-size:var(--text-caption)}
 .terms-actions {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; column-gap:1rem}
 .terms-applied,.terms-query {gap:.2rem .75rem; color:var(--muted)}
@@ -47,11 +48,8 @@
     .paper-vocab .book-tabs {display:flex; gap:.15rem; justify-content:space-between; margin-bottom:.6rem; font-size:clamp(.72rem,3.45vw,.88rem)}
     .paper-vocab .book-tabs span {display:block; font-size:var(--text-small)}
     .paper-vocab .book-tabs button {padding:.35rem 0; min-width:2rem}
-    .terms-scope {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.25rem; text-align:center; font-size:var(--text-caption); margin:.65rem 0}
-    .terms-scope a {padding:.5rem .1rem}
-    .terms-filters:not([hidden]) {grid-template-columns:repeat(2,minmax(0,1fr)); gap:.45rem}
-    .terms-filters select {min-width:0; padding-inline:.45rem 1.4rem; font-size:var(--text-small); background-position:right .35rem center}
-    .terms-filters select:only-of-type,.terms-filters select:nth-of-type(3) {grid-column:1/-1}
+    .terms-scope {justify-content:space-between; gap:.25rem; text-align:center; font-size:var(--text-caption); margin:.65rem 0}
+    .terms-scope a {padding:.55rem .32rem}
     .terms-query,.terms-applied {font-size:var(--text-caption); gap:.1rem .55rem}
     .terms-search {gap:.4rem}
     .terms-search .button {padding-inline:.6rem; gap:.2rem; font-size:var(--text-small)}

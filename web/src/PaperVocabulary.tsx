@@ -11,7 +11,7 @@ import {useResource} from './useResource';
 import './paper-vocabulary.css';
 
 const Dictionary = lazyWithRetry(()=>import('./Dictionary').then(m=>({default:m.Dictionary})));
-const scopes = {public:'公开试卷',private:'私密试卷',training:'原创专项',queue:'复练清单'};
+const scopes = {all:'全部',public:'公开',private:'私密',training:'原创',queue:'复练清单'};
 const states = {learned:'墨墨已学',unlearned:'墨墨未学',unknown:'状态未知'};
 const categories = {all:'全部词汇',new:'生词候选',wrong:'错题词汇',pending:'待订正',selected:'已选'};
 type Scope = keyof typeof scopes;
@@ -71,9 +71,9 @@ export default function PaperVocabulary({params,mode,version}:{params:URLSearchP
     const refreshKey = version+':'+refresh;
     const {value,status} = useResource<Listing>('/paper-words?'+query,refreshKey);
     const reviews = useResource<Reviews>('/reviews',refreshKey);
-    const [category,setCategory] = useState<Category>(params.get('wrong')==='1'?'wrong':'all');
+    const [category,setCategory] = useState<Category>(params.get('wrong')==='1'?'wrong':params.get('new')==='1'?'new':'all');
     const [state,setState] = useState<WordStatus | ''>('');
-    const [filtersOpen,setFiltersOpen] = useState(Boolean(!paper && (exam || year)));
+    const [filtersOpen,setFiltersOpen] = useState(false);
     const filterId = useId();
     const applied = [!paper && Object.hasOwn(examNames,exam) && examNames[exam as keyof typeof examNames],
         !paper && year && year+' 年',state && states[state]].filter(Boolean);
@@ -115,17 +115,24 @@ export default function PaperVocabulary({params,mode,version}:{params:URLSearchP
             term.forms.some(form=>form.includes(needle)) || term.meaning?.includes(needle));
     });
     const allSelected = matches.length>0 && matches.every(({term})=>selected.has(term.word));
-    const url = (where:string)=>'/exams?words='+where+(category==='wrong'?'&wrong=1':'');
+    const url = (where:string,clear=false)=>{
+        const next = new URLSearchParams({words:where});
+        if (category==='wrong' || category==='new') next.set(category,'1');
+        if (!clear && exam) next.set('exam',exam);
+        if (!clear && year) next.set('year',year);
+        if (params.get('topic')) next.set('topic',params.get('topic')!);
+        return '/exams?'+next;
+    };
     function clearFilters() {
         setState('');
         setLimit(pageSize);
-        if (!paper && (exam || year)) navigate(url(scope),{replace:true,scroll:false});
+        if (!paper && (exam || year)) navigate(url(scope,true),{replace:true,scroll:false});
     }
     function filter(key:'exam'|'year',val:string) {
         const next = new URLSearchParams(params);
         if (val) next.set(key,val); else next.delete(key);
         if (key==='exam') next.delete('year');
-        if (category==='wrong') next.set('wrong','1'); else next.delete('wrong');
+        for (const k of ['wrong','new']) if (k===category) next.set(k,'1'); else next.delete(k);
         navigate('/exams?'+next,{replace:true,scroll:false});
     }
     function check(words:string[],checked:boolean) {
@@ -190,10 +197,13 @@ export default function PaperVocabulary({params,mode,version}:{params:URLSearchP
             onReviewsUpdated={()=>setRefresh(v=>v+1)}/>
         {dictionary}
     </>;
-    const back = paper ? paperLink(scope,paper,revision) : scope==='private'?'/exams?library=private':'/exams';
+    const fromHub = params.has('topic') && !paper;
+    const back = fromHub ? '/exams?exam='+encodeURIComponent(exam)+'&topic='+
+        (params.get('topic')==='mistakes'?'mistakes&mistakes=all':'vocabulary') :
+        paper ? paperLink(scope,paper,revision)+(params.has('focus')?'&focus='+encodeURIComponent(params.get('focus')!):'') : scope==='private'?'/exams?library=private':'/exams';
     return <section className="desk-panel wordbook paper-vocab">
         <div className="desk-head">
-            <a data-route-back href={back}><Icon name="previous" size={16}/>{paper?'返回试卷':scope==='private'?'返回私密题库':'返回考试训练'}</a>
+            <a data-route-back href={back}><Icon name="previous" size={16}/>{paper?'返回试卷':!fromHub && scope==='private'?'返回私密题库':'返回考试训练'}</a>
             {paper && <a href={url(scope)}>查看历年词频 <Icon name="arrow" size={16}/></a>}
             {paper && <a className="button subtle" href="/exams?words=queue">复练清单 <Icon name="arrow" size={16}/></a>}
         </div>
@@ -217,20 +227,21 @@ export default function PaperVocabulary({params,mode,version}:{params:URLSearchP
             </div>
             <div id={filterId} className="terms-filters" hidden={!filtersOpen}>
                 {!paper && <>
-                    <select aria-label="筛选考试" value={exam} disabled={!!busy} onChange={e=>filter('exam',e.target.value)}>
-                        <option value="">全部考试</option>
-                        {Object.entries(examNames).map(([id,label])=><option key={id} value={id}>{label}</option>)}
-                    </select>
-                    <select aria-label="筛选年份" value={year} disabled={!!busy} onChange={e=>filter('year',e.target.value)}>
-                        <option value="">全部年份</option>
-                        {value?.years.map(y=><option key={y} value={y}>{y} 年</option>)}
-                    </select>
+                    <div className="exam-options-line" role="group" aria-label="筛选考试">
+                        {Object.entries({'':'全部考试',...examNames}).map(([id,label])=>
+                            <button key={id} aria-pressed={exam===id} disabled={!!busy} onClick={()=>filter('exam',id)}>{label}</button>)}
+                    </div>
+                    <div className="exam-options-line" role="group" aria-label="筛选年份">
+                        {['',...(value?.years ?? []).map(String)].map(y=>
+                            <button key={y} aria-pressed={year===y} disabled={!!busy} onClick={()=>filter('year',y)}>{y || '全部年份'}</button>)}
+                    </div>
                 </>}
-                {!status && rows.length > 0 && <select aria-label="筛选墨墨状态" value={state}
-                    onChange={e=>{setState(e.target.value as WordStatus | '');setLimit(pageSize);}}>
-                    <option value="">全部墨墨状态</option>
-                    {(Object.keys(states) as WordStatus[]).map(key=><option key={key} value={key}>{states[key]}（{statusCounts[key]}）</option>)}
-                </select>}
+                {!status && rows.length > 0 && <div className="exam-options-line" role="group" aria-label="筛选墨墨状态">
+                    {(['',...Object.keys(states)] as (WordStatus | '')[]).map(key=>
+                        <button key={key} aria-pressed={state===key} onClick={()=>{setState(key);setLimit(pageSize);}}>
+                            {key ? states[key]+' '+statusCounts[key] : '全部墨墨状态'}
+                        </button>)}
+                </div>}
                 {!paper && chosen.length > 0 && <small>切换考试或年份会清空勾选。</small>}
             </div>
             {(filtersOpen || applied.length > 0) && <div className="terms-applied small">

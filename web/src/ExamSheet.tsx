@@ -6,7 +6,7 @@ import {WordBank, LongMatch, ListeningAudio} from './CetSheet';
 import {Icon} from './Icons';
 import './exam-papers.css';
 
-export type Sheet = {exam?:string; private?:boolean; kind?:string; minutes?:number; sections: StudentSection[]; images: Pick<PaperImage, 'number' | 'data'>[]};
+export type Sheet = {focus?:string; history?:{older?:number;newer?:number}; exam?:string; private?:boolean; kind?:string; minutes?:number; sections: StudentSection[]; images: Pick<PaperImage, 'number' | 'data'>[]};
 export type Draft = {responses: Record<number,string>; section:number};
 export type Score = {keys: Record<number,string>; correct:number; wrong:number; blank:number; total:number};
 export type Work = Draft & {
@@ -158,9 +158,11 @@ export function PaperSheet({sections, images, work, exam, compactPreview}: Sheet
     }
     return <div className="exam-sheet">
         <div className="exam-section-head">
-            {sections.length > 1 ? <select aria-label="选择篇章" value={index} onChange={e => select(Number(e.target.value))}>
-                {sections.map((s, i) => <option key={i} value={i}>{i+1}. {s.title} · {s.questions.length} 题</option>)}
-            </select> : <h3>{section.title}</h3>}
+            {sections.length > 1 ? <div className="exam-parts" role="group" aria-label="选择篇章">
+                {sections.map((s,i)=><button key={i} aria-pressed={i===index} onClick={()=>select(i)}
+                    type="button" aria-label={`${i+1}. ${s.title} · ${s.questions.length} 题`}>{i+1}</button>)}
+                <strong>{section.title}</strong>
+            </div> : <h3>{section.title}</h3>}
             <span>{sections.length > 1 ? `第 ${index+1} / ${sections.length} 部分` : `共 ${section.questions.length} 题`}
                 {collapsed && moreQuestions && ` · 预览前 ${previewLimit} 题`}</span>
             {work && !work.score && (section.kind==='cloze' || section.kind==='bank') && <AnswerFillSwitch/>}

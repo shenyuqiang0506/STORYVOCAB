@@ -4,6 +4,7 @@ export function BrandMark() {
 
 // Use the same rounded strokes in the reader, practice controls and admin panels.
 const paths = {
+    translate: 'M3 6h12M9 3v3m3 0c-1 6-5 10-9 12m2-9c1.5 3.5 3.5 6 6 7m1 5 4.5-11L21 21m-7-4h5',
     home: 'M3 10l9-7.5 9 7.5v9a2 2 0 0 1-2 2h-4v-8H9v8H5a2 2 0 0 1-2-2z',
     history: 'M3 11a9 9 0 1 1 2 7M3 5v6h5m4-4v5l3.5 2',
     chart: 'M4 4v16h17M9 15v-4m5 4V5m5 10V8',
