@@ -154,21 +154,39 @@ export function inferVocabularyForms(paragraphs, vocabulary) {
     });
 }
 
-// A spelling hint never changes the server's exact, group-based score.
-export function closeSpelling(answer, {word, forms = []}) {
+// Use the surface form at this occurrence, even when several blanks share an answer.
+export function blankHint(surface, entry) {
+    const hidden = new Set([surface, entry.word, ...(entry.forms ?? [])].map(normalizeWord));
+    const masked = (entry.meaning ?? '').replace(/[A-Za-z]+(?:[-'’][A-Za-z]+)*/g,
+        token => hidden.has(normalizeWord(token)) ? '~' : token).trim();
+    const letters = surface.replace(/[-'’]/g, '').length;
+    return {meaning: /[\p{L}\p{N}]/u.test(masked) ? masked : '', initial: letters > 1 ? surface[0] : '', letters};
+}
+
+// Compare against all accepted forms before diagnosing a single edit. Never award credit here.
+export function spellingIssue(answer, {word, forms = []}) {
     const typed = normalizeWord(answer);
-    if (!typed) return false;
+    if (!typed) return null;
     const options = [word, ...forms].map(normalizeWord);
-    if (options.includes(typed)) return false;
-    return options.some(expected => {
-        if (Math.abs(expected.length - typed.length) > 1) return false;
-        let i = 0;
-        while (i < typed.length && typed[i] === expected[i]) i++;
-        if (expected.length === typed.length) return typed.slice(i + 1) === expected.slice(i + 1);
-        return expected.length > typed.length
-            ? expected.slice(i + 1) === typed.slice(i)
-            : typed.slice(i + 1) === expected.slice(i);
-    });
+    if (options.includes(typed)) return null;
+    for (const expected of options) {
+        const delta = expected.length - typed.length;
+        if (Math.abs(delta) > 1) continue;
+        let at = 0;
+        while (at < typed.length && typed[at] === expected[at]) at++;
+        if (delta === 1 && expected.slice(at + 1) === typed.slice(at)) return {kind:'missing', at, expected};
+        if (delta === -1 && typed.slice(at + 1) === expected.slice(at)) return {kind:'extra', at, expected};
+        if (delta !== 0) continue;
+        if (typed.slice(at + 1) === expected.slice(at + 1)) return {kind:'replaced', at, expected};
+        if (/^[a-z]{2}$/.test(expected.slice(at, at + 2)) &&
+            typed[at] === expected[at + 1] && typed[at + 1] === expected[at] &&
+            typed.slice(at + 2) === expected.slice(at + 2)) return {kind:'transposed', at, expected};
+    }
+    return null;
+}
+
+export function closeSpelling(answer, entry) {
+    return spellingIssue(answer, entry) !== null;
 }
 
 function buildWordGroups(vocabulary) {

@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {promisify} from 'node:util';
-import { closeSpelling, inferVocabularyForms, missingWords, scoreAnswers, segmentText } from '../shared/cloze.mjs';
+import { blankHint, closeSpelling, spellingIssue, inferVocabularyForms, missingWords, scoreAnswers, segmentText } from '../shared/cloze.mjs';
 import { clientIp, normalizeIp } from '../api/client-ip.mjs';
 import { registerEmailAuth } from '../api/email-auth.mjs';
 import { HttpError, isServerFault } from '../api/errors.mjs';
@@ -19,11 +19,45 @@ const vocabulary = [{ word: 'art' }, { word: "don't" }];
 
 test('close spelling is a one-edit hint, including declared forms, without granting credit', () => {
   const entry = {word: 'run', forms: ['running']};
-  for (const word of ['RUnn', 'ru', 'sun', 'runing']) {
+  for (const word of ['RUnn', 'ru', 'sun', 'runing', 'urn']) {
     assert.equal(closeSpelling(word, entry), true);
     assert.equal(scoreAnswers([entry], {1: word}).correct_count, 0);
   }
-  for (const word of ['', '  ', 'Run', 'Running', 'urn', 'other']) assert.equal(closeSpelling(word, entry), false);
+  for (const word of ['', '  ', 'Run', 'Running', 'other']) assert.equal(closeSpelling(word, entry), false);
+});
+
+test('blank hints describe the actual spelling without revealing the word or its variants', () => {
+  const entry = {word:'receive', forms:['received'], meaning:'接收，收到（receive / RECEIVED）'};
+  assert.deepEqual(blankHint('Received',entry),{meaning:'接收，收到（~ / ~）',initial:'R',letters:8});
+  assert.deepEqual(blankHint('receive',entry),{meaning:'接收，收到（~ / ~）',initial:'r',letters:7});
+  assert.deepEqual(blankHint('well-being',{word:'well-being'}),{meaning:'',initial:'w',letters:9});
+  assert.deepEqual(blankHint('don’t',{word:"don't",meaning:"  don't  "}),{meaning:'',initial:'d',letters:4});
+  assert.deepEqual(blankHint('I',{word:'I',meaning:'我'}),{meaning:'我',initial:'',letters:1});
+  assert.equal(blankHint('run',{word:'run',meaning:'进行（~ a test），running time'}).meaning,'进行（~ a test），running time');
+});
+
+test('a single spelling slip is explained without changing the exact grade', () => {
+  const entry = {word:'receive',forms:['received']};
+  for (const [answer,kind,at,expected] of [
+    ['  RECIEVE ', 'transposed', 3, 'receive'], ['erceive','transposed',0,'receive'],
+    ['receiev','transposed',5,'receive'], ['recieved','transposed',3,'received'],
+    ['reeive','missing',2,'receive'], ['receiv','missing',6,'receive'],
+    ['xreceive','extra',0,'receive'], ['receivee','extra',7,'receive'], ['receiva','replaced',6,'receive']
+  ]) {
+    assert.deepEqual(spellingIssue(answer,entry),{kind,at,expected},answer);
+    assert.equal(closeSpelling(answer,entry),true);
+    assert.equal(scoreAnswers([entry],{1:answer}).correct_count,0);
+  }
+  for (const answer of ['', ' ', 'receive', 'RECEIVED', 'receevi', 'recivee', 'recieev', 'remove']) {
+    assert.equal(spellingIssue(answer,entry),null,answer);
+  }
+  assert.equal(spellingIssue("Don’T",{word:"don't"}),null);
+  assert.equal(spellingIssue("do'nt",{word:"don't"}),null);
+  assert.equal(spellingIssue('on-ed',{word:'one-d'}),null);
+  assert.equal(spellingIssue('read',{word:'read',forms:['reads']}),null);
+  assert.equal(spellingIssue('ab',{word:'ba',forms:['ab']}),null);
+  assert.equal(spellingIssue('adopt',{word:'adapt'}).kind,'replaced');
+  assert.equal(scoreAnswers([{word:'adapt'},{word:'adopt'}],{1:'adopt',2:'adapt'}).correct_count,0);
 });
 
 test('review dates use Beijing midnight, require due answers and restart on a mistake', async () => {

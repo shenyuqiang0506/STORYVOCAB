@@ -413,6 +413,30 @@ test('disabling an account aborts in-flight background generation, releases quot
     assert.equal((await post('generate', body(), 403)).code, 'account_disabled');
 });
 
+test('adjacent spelling swaps stay wrong in cloze, custom reading and flash practice', options, async t => {
+    const {post, get, used} = await setup(t, () => assert.fail('spelling practice must not call a model'));
+    const {id} = await post('stories/import', {
+        title:'The parcel', en_paragraphs:['We received a parcel. We receive letters every week.'],
+        vocabulary:[{word:'receive',meaning:'收到'},{word:'parcel',meaning:'包裹'}]
+    }, 201);
+    const path = 'generations/'+id+'/practice';
+    const first = await post(path,{attempt_id:randomUUID(),answers:{1:'recieve',2:'parcel'}},200);
+    assert.equal(first.correct_count,1);
+    assert.equal(first.answer_items[0].correct,false);
+    const reading = await post(path,{attempt_id:randomUUID(),positions:[2],answers:{1:'recieved'}},200);
+    assert.equal(reading.correct_count,0);
+    const flash = await post('reviews/flash',{
+        attempt_id:randomUUID(),items:[{word:'receive',story_id:id,answer:'recieved'}]
+    },200);
+    assert.equal(flash.items[0].near,true);
+    assert.equal(flash.items[0].correct,false);
+    assert.equal(flash.correct_count,0);
+    assert.equal((await get('reviews')).mastery.find(m=>m.key==='receive').level,'struggling');
+    const corrected = await post(path,{attempt_id:randomUUID(),answers:{1:'RECEIVED',2:'parcel'}},200);
+    assert.equal(corrected.correct_count,2);
+    assert.equal(await used('alice'),0);
+});
+
 test('flash drill and multi-context lookup advance review ladder and mastery with zero AI calls', options, async t => {
     const {db, post, get, tokens, used} = await setup(t, () => assert.fail('flash drill must not call AI model'));
     const first = await post('stories/import', {

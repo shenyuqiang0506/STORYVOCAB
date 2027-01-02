@@ -15,6 +15,9 @@ export function isTargetWord(word: string): boolean;
 export function wordMatches(text: string): IterableIterator<RegExpMatchArray>;
 export function lemmaCandidates(word: string): string[];
 export function inferVocabularyForms(paragraphs: Paragraph[], vocabulary: Vocabulary[]): Vocabulary[];
+export function blankHint(surface: string, entry: Vocabulary): {meaning: string; initial: string; letters: number};
+export type SpellingIssue = {kind: 'missing' | 'extra' | 'replaced' | 'transposed'; at: number; expected: string};
+export function spellingIssue(answer: string, entry: Vocabulary): SpellingIssue | null;
 export function closeSpelling(answer: string, entry: Vocabulary): boolean;
 
 export function segmentText(text: string, vocabulary: Vocabulary[], options?: {includeWords?: boolean}):
