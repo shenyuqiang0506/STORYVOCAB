@@ -4,12 +4,15 @@ import {
     type ReadingBlank, type ReadingToken
 } from '../../shared/cloze.mjs';
 import {api, invalidateReviewsAndContexts, message, type MarkKind, type Practice, type Session, type StoryRecord} from './api';
+import {ClozeBlank, SpellingFeedback} from './ClozeBlank';
 import {ReadingWords, type WordList} from './ReadingWords';
 import {WordPreview} from './ListPreview';
 import {categories} from './ReaderBar';
 import './reading-review.css';
 
-type Round = {positions:number[]; hint:boolean; answers:Record<number,string>; attempt_id:string};
+// Boolean modes are also used by existing saved drafts.
+const hintModes = [['progressive','渐进提示'],[true,'首字母'],[false,'无提示']] as const;
+type Round = {positions:number[]; hint:typeof hintModes[number][0]; answers:Record<number,string>; attempt_id:string};
 type Props = {record:StoryRecord; draftKey:string; active:boolean; complete:boolean; onScore:(score:Practice)=>void;
     mode:Session['mode']; onSaved:(origins:NonNullable<StoryRecord['saved_sentences']>)=>void};
 const kinds = Object.keys(categories) as MarkKind[];
@@ -17,7 +20,7 @@ const kinds = Object.keys(categories) as MarkKind[];
 function restoreRound(key:string, tokens:ReadingToken[][]):Round | undefined {
     try {
         const data = JSON.parse(sessionStorage.getItem(key) ?? 'null');
-        if (data && readingBlanks(tokens,data.positions) && typeof data.hint === 'boolean' &&
+        if (data && readingBlanks(tokens,data.positions) && hintModes.some(([mode])=>mode===data.hint) &&
             typeof data.attempt_id === 'string' && data.answers && typeof data.answers === 'object' &&
             !Array.isArray(data.answers) && Object.values(data.answers).every(a => typeof a === 'string')) return data;
     } catch { /* Storage is optional. */ }
@@ -94,7 +97,7 @@ export function ReadingReview({record,draftKey,active,complete,onScore,mode,onSa
     const [pending,setPending] = useState(false);
     const [error,setError] = useState('');
     const [limit,setLimit] = useState(8);
-    const [hint,setHint] = useState(round?.hint ?? true);
+    const [hint,setHint] = useState<Round['hint']>(round?.hint ?? 'progressive');
     const defaults = review.length ? ['forget','vague','due','saved'].filter(k => pools[k].length) : ['target'];
     const [filters,setFilters] = useState<string[]>(defaults);
     const candidates = (keys:string[]) => distinct(keys.flatMap(k => pools[k]));
@@ -226,28 +229,33 @@ export function ReadingReview({record,draftKey,active,complete,onScore,mode,onSa
                         <button key={k} type="button" data-legend={k} aria-pressed={filters.includes(k)}
                             disabled={!pools[k].length} onClick={() => choose(filters.includes(k) ? filters.filter(v => v!==k) : [...filters,k],limit)}>
                             {k==='target' ? '目标词' : categories[k as MarkKind]} {pools[k].length}</button>)}</div>
-                    <div className="button-row">
-                        <label>自动选词<select value={limit} onChange={e => choose(filters,Number(e.target.value))}>
-                            {[3,5,8,10,15,20,30].map(n => <option key={n} value={n}>最多 {n} 词</option>)}</select></label>
-                        <label>难度<select value={hint ? 'easy' : 'hard'} onChange={e => setHint(e.target.value==='easy')}>
-                            <option value="easy">首字母提示</option><option value="hard">无提示</option></select></label>
+                    <div className="review-limits" role="group" aria-label="自动选词上限">
+                        <span>上限</span>
+                        {[3,5,8,10,15,20,30].map(n=><button key={n} type="button" aria-pressed={limit===n}
+                            onClick={()=>choose(filters,n)}>{n}</button>)}
                     </div>
-                    <p className="muted small">点击原文增减考点。同一个词只留一处，最多选 30 个。</p>
+                    <div className="switches review-hints" role="group" aria-label="挖空提示">
+                        {hintModes.map(([value,label])=><button key={label} type="button" aria-pressed={hint===value}
+                            onClick={()=>setHint(value)}>{label}</button>)}
+                    </div>
+                    <p className="muted small">点原文可增减考点，每个词只留一处。</p>
                 </div> : <div role="status">{result ?
                     '答对 ' + result.correct_count + ' / ' + result.total_count + ' 词 · ' + Math.round(result.ratio*100) + '%'
                     : '按原文词形填空，回车跳到下一空。'}</div>}
-                <div className="review-passage" lang="en" ref={passage} key={choosing ? 'choose' : round?.attempt_id}>
+                <div className="review-passage" lang="en" ref={passage} key={choosing ? 'choose' : round?.positions.join('-')}>
                     {tokens.map((para,i) => <p key={i}>{para.map((t,j) => {
                         if (!t.position) return t.text;
-                        if (choosing) return <button key={j} type="button" aria-pressed={selected.includes(t)} onClick={() => toggle(t)}>{t.text}</button>;
+                        if (choosing) return <button className="pick-token" key={j} type="button" aria-pressed={selected.includes(t)} onClick={() => toggle(t)}>{t.text}</button>;
                         const n = blanks.indexOf(t)+1;
                         if (!round || !n) return t.text;
                         const value = round.answers[n] ?? '';
                         if (result) return result.answer_items[n-1].correct ? <mark key={j}>{t.text} ✓</mark> :
-                            <mark className="missed" key={j}><s>{value || '未填'}</s> {t.text}</mark>;
-                        return <input key={j} type="text" maxLength={120} disabled={pending} aria-label={'第 ' + n + ' 空'}
-                            autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off"
-                            placeholder={round.hint && t.text.length>1 ? t.text[0]+'…' : String(n)}
+                            <mark className="missed" key={j}><s>{value || '未填'}</s>{' '}
+                                <SpellingFeedback surface={t.text} entry={{word:t.text}} answer={value}/></mark>;
+                        return <ClozeBlank key={j} number={n} surface={t.text}
+                            entry={story.vocabulary.find(entry=>entry.word===t.word) ?? {word:t.word}}
+                            withHint={round.hint==='progressive'} disabled={pending} aria-label={'第 '+n+' 空'}
+                            placeholder={round.hint===true && t.text.length>1 ? t.text[0]+'…' : String(n)}
                             value={value} onChange={e => save({...round,answers:{...round.answers,[n]:e.target.value},attempt_id:crypto.randomUUID()})}
                             onKeyDown={e => {
                                 if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;

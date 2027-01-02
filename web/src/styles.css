@@ -432,7 +432,7 @@ input:not([type='checkbox']), textarea, select {
 
 @media (forced-colors: none) {
     .field-grid select, .journal-selects select, .admin select, .admin .admin-filter-bar select,
-    .archive-filter select, .review-settings select, .book-filters select {
+    .archive-filter select, .book-filters select {
         appearance: none;
         padding-inline: .75rem 2.25rem;
         background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m5 9 7 7 7-7' fill='none' stroke='%2353665d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
@@ -1560,6 +1560,55 @@ mark.answer-word {
     gap: .25rem;
 }
 
+.blank-pair:has(.blank-field) {
+    vertical-align:baseline;
+    align-items:baseline;
+}
+
+.blank-field {
+    display:inline-grid;
+    grid-template-columns:minmax(0,1fr) auto;
+    align-items:stretch;
+    max-width:100%;
+    min-width:0;
+    vertical-align:middle;
+}
+
+.blank-hint-button {
+    display:inline-grid;
+    place-items:center;
+    color:var(--green);
+    font:600 .81rem/1 var(--font-ui);
+    background:transparent;
+    border:0;
+    border-radius:var(--radius-small);
+    width:2.2rem;
+    min-height:2.2rem;
+    padding:0;
+}
+
+.blank-hint-button:hover, .blank-hint-button[aria-expanded=true] {
+    background:var(--tint);
+}
+
+.blank-hint {
+    grid-column:1/-1;
+    display:grid;
+    min-width:100%;
+    width:0;
+    text-align:left;
+    font:500 var(--text-small)/1.45 var(--font-ui);
+    white-space:normal;
+    overflow-wrap:anywhere;
+    color:var(--green);
+}
+
+.blank-hint:not(:empty) {padding:.18rem .15rem .28rem}
+.blank-hint b {font:700 1rem/1.2 var(--font-mono)}
+.blank-hint span + span {color:var(--muted);font-size:var(--text-caption)}
+.blank-solution b {text-decoration:underline; text-underline-offset:.15em; text-decoration-thickness:2px}
+.blank-solution small {font-weight:400; color:var(--muted)}
+
 .blank-solution {
     color: var(--green);
     font: 600 .95rem/1.4 var(--font-ui);
@@ -1571,10 +1620,10 @@ mark.answer-word {
     color: var(--warning);
 }
 
-.english input.blank {
+:is(.english,.review-passage) input.blank {
     display: inline-block;
     width: 6.6em;
-    min-width: 6.6em;
+    min-width: 0;
     max-width: calc(100% - .24em);
     padding: .22em .45em;
     border-radius: var(--radius-small);

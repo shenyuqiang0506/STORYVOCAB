@@ -1,5 +1,6 @@
 import {useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent} from 'react';
 import {Icon} from './Icons';
+import {ClozeBlank, SpellingFeedback} from './ClozeBlank';
 import {AnswerFillSwitch, useAnswerFill} from './AnswerFill';
 import {normalizeWord, segmentText} from '../../shared/cloze.mjs';
 import {renderEnglish} from './english';
@@ -154,9 +155,11 @@ export function FlashPractice({onReviewsUpdated, onPickWords, pickIssue, onLooku
                         <span className={`flash-filled ${graded.correct ? 'correct' : 'incorrect'}`}>
                             {answer.trim() || '（未填）'}
                         </span>
-                        {!graded.correct && <span className="blank-solution">
-                            {graded.near && <span lang="zh">接近 · </span>}{card.surface}
-                        </span>}
+                        {!graded.correct && (mode==='spell' && graded.near ?
+                            <SpellingFeedback surface={card.surface} answer={answer} entry={words?{word:card.surface}:graded}/> :
+                            <span className="blank-solution">
+                                {graded.near && <span lang="zh">接近 · </span>}{card.surface}
+                            </span>)}
                     </span>;
                 }
                 if (mode === 'choice') {
@@ -166,20 +169,11 @@ export function FlashPractice({onReviewsUpdated, onPickWords, pickIssue, onLooku
                         {fill && answer ? <mark className="answer-word">{answer}</mark> : `第 ${index + 1} 题`}
                     </button>;
                 }
-                const blankWidth = answer.length > 6
-                    ? `calc(${Math.min(answer.length + 1, 34)}ch + 1.15em)`
-                    : undefined;
-                return <input className="blank"
-                              data-flash-index={index}
-                              style={blankWidth ? {width: blankWidth} : undefined}
-                              aria-label={`闪练第 ${index + 1} 题`}
-                              placeholder={`拼写 ${index + 1}`}
-                              autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off" maxLength={120}
-                              disabled={submitting}
-                              value={answer}
-                              onFocus={() => setActiveIndex(index)}
-                              onKeyDown={e => onSpellKeyDown(index, e)}
-                              onChange={e => setAnswer(index, e.target.value)}/>;
+                return <ClozeBlank surface={card.surface} number={index+1}
+                    entry={{word:card.word,forms:card.forms,meaning:card.meaning ?? undefined}}
+                    data-flash-index={index} aria-label={'闪练第 '+(index+1)+' 题'} placeholder={'拼写 '+(index+1)}
+                    disabled={submitting} value={answer} onFocus={()=>setActiveIndex(index)}
+                    onKeyDown={e=>onSpellKeyDown(index,e)} onChange={e=>setAnswer(index,e.target.value)}/>;
             })}
         </p>;
     }
@@ -274,10 +268,7 @@ export function FlashPractice({onReviewsUpdated, onPickWords, pickIssue, onLooku
                         <span className="muted small">出自《{card.story_title}》</span>
                     </div>
                     {renderCardSentence(card, idx)}
-                    {(card.zh || card.meaning) && <p className="flash-clue">
-                        {card.zh || (paper ? '词典释义 · ' : '语境释义：')+card.meaning}
-                        {card.zh && card.meaning && <span className="muted small">（词义：{card.meaning}）</span>}
-                    </p>}
+                    {card.zh && <p className="flash-clue">{card.zh}</p>}
                 </div>)}
             </div>}
 

@@ -10,18 +10,24 @@ body:has(.reading-review[open]) {overflow:hidden}
 .reading-review .reader-kinds {margin:0}
 .reading-review [data-legend=target] {--tone:var(--green); --soft:var(--tint)}
 .review-settings {display:grid; gap:.7rem; font-size:var(--text-small)}
-.review-settings label {display:flex; align-items:center; flex-wrap:wrap; gap:.4rem}
-.review-settings select {width:auto; padding-block:.35rem}
+.review-limits {display:flex; align-items:center; flex-wrap:wrap; gap:.15rem}
+.review-limits span {color:var(--muted); margin-right:.2rem}
+.review-limits button {
+    min-width:2rem; min-height:2.25rem; border:0; background:none; border-radius:var(--radius-small);
+    color:var(--green); padding:.2rem .35rem; font-variant-numeric:tabular-nums
+}
+.review-limits button[aria-pressed=true] {background:var(--tint); font-weight:700}
+.review-hints {justify-self:start}
 .review-passage {
+    overflow-wrap:anywhere;
     flex:1 1 auto; overflow:auto; min-height:min(10rem,32dvh); max-height:51dvh;
     padding:.7rem; background:var(--paper); border:1px solid var(--line); border-radius:var(--radius-control);
     font:1.27rem/2.05 var(--font-reading); overscroll-behavior:contain;
 }
 .review-passage p + p {margin-top:1rem}
-.review-passage button {background:none; color:inherit; border:0; border-radius:.2em; padding:0; line-height:1.65}
-.review-passage button:hover {text-decoration:underline}
-.review-passage button[aria-pressed=true] {background:var(--green); color:white}
-.review-passage input[type=text] {width:8.2em; max-width:100%; padding:.1em .45em; line-height:1.55; font-size:1.1rem; background:var(--tint)}
+.review-passage .pick-token {background:none; color:inherit; border:0; border-radius:.2em; padding:0; line-height:1.65}
+.review-passage .pick-token:hover {text-decoration:underline}
+.review-passage .pick-token[aria-pressed=true] {background:var(--green); color:white}
 .review-passage mark {background:var(--tint); color:var(--green); padding:.15rem .25rem}
 .review-passage .missed {color:var(--red); background:var(--error-bg)}
 .review-passage s {font-size:.9em}
@@ -35,8 +41,6 @@ body:has(.reading-review[open]) {overflow:hidden}
 .review-words span {font:1.2rem/1.6 var(--font-reading); overflow-wrap:anywhere}
 @media(max-width:560px) {
     .reading-review[open] {gap:.7rem}
-    .review-settings label {display:grid; gap:.2rem; flex:1 1 8rem; min-width:0}
-    .review-settings select {width:100%}
     .review-settings .reader-kinds {gap:.35rem}
     .review-settings .reader-kinds button {font-size:var(--text-caption); padding:.32rem .48rem}
     .review-passage {font-size:1.15rem}

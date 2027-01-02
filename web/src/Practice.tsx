@@ -6,7 +6,8 @@ import {ReadingReview} from './ReadingReview';
 import {ReadingQuiz} from './ReadingQuiz';
 import {Icon} from './Icons';
 import {useListPreview} from './ListPreview';
-import {closeSpelling, isTargetWord, normalizeWord, readingSentences, segmentText, type Sentence} from '../../shared/cloze.mjs';
+import {ClozeBlank} from './ClozeBlank';
+import {blankHint, isTargetWord, normalizeWord, readingSentences, segmentText, type Sentence} from '../../shared/cloze.mjs';
 import {renderEnglish} from './english';
 import {
     api,
@@ -195,6 +196,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
     const [score, setScore] = useState<Result | null>(null);
     const [staleWrong, setStaleWrong] = useState<Set<number>>(() => new Set());
     const [hints, setHints] = useState(false);
+    const [hintRound,setHintRound] = useState(0);
     const [hideHighlights, setHideHighlights] = useState(false);
     const [reveal, setReveal] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -379,6 +381,8 @@ export function Practice({id, session}: { id: string; session: Session }) {
         setScore(null);
         setStaleWrong(new Set());
         setReveal(false);
+        setHints(false);
+        setHintRound(round=>round+1);
         setError('');
         setMode('cloze');
         attempt.current = null;
@@ -408,7 +412,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
     const grades = new Map(score?.answer_items.map(item => [item.group_id, item.correct]));
     const quiz = mode === 'quiz' && !!story.questions?.length;
     const filling = mode === 'cloze' && !reveal;
-    const hasMeanings = story.vocabulary.some(item => item.meaning?.trim());
+    const hasMeanings = story.vocabulary.some(item => blankHint(item.word,item).meaning);
     const showHints = hints && hasMeanings;
 
     function marks(word:string) {
@@ -461,23 +465,10 @@ export function Practice({id, session}: { id: string; session: Session }) {
     function renderWords(segments: ReturnType<typeof segmentText>) {
         return renderEnglish(segments, ({text, group_id: group}) => {
             if (group !== undefined && filling) {
-                const grade = grades.get(group);
-                const answer = answers[group] ?? '';
-                const near = grade === false && closeSpelling(answer, story.vocabulary[group - 1]);
-                const blankWidth = answer.length > 6
-                    ? `calc(${Math.min(answer.length + 1, 36)}ch + 1.15em)`
-                    : undefined;
-                return <span className="blank-pair">
-                    <input className={`blank ${grade === true ? 'correct' : grade === false ? 'incorrect' : ''}`}
-                           style={blankWidth ? {width: blankWidth} : undefined}
-                           name={String(group)} aria-label={`空格 ${group}`} aria-invalid={grade === false || undefined}
-                           placeholder={String(group)} onKeyDown={advance}
-                           autoComplete="off" spellCheck={false} maxLength={120} value={answer}
-                           disabled={busy} onChange={event => update(group, event.target.value)}/>
-                    {grade === false && <span className="blank-solution">
-                        {near && <span lang="zh">接近 · </span>}{text}
-                    </span>}
-                </span>;
+                return <ClozeBlank surface={text} entry={story.vocabulary[group-1]} number={group}
+                    correct={grades.get(group)} value={answers[group] ?? ''} round={hintRound}
+                    name={String(group)} aria-label={'空格 '+group} placeholder={String(group)}
+                    onKeyDown={advance} disabled={busy} onChange={event=>update(group,event.target.value)}/>;
             }
             if (!isTargetWord(text) || text.length > 60) return null;
             if (journal && (hideHighlights || !reader.options.enabled.length)) return null;
@@ -530,11 +521,9 @@ export function Practice({id, session}: { id: string; session: Session }) {
                         <details>
                             <summary>作答说明</summary>
                             <p>相同编号只填一次。{story.vocabulary.some(item => item.forms?.length) && '原形和文中词形均可。'}
-                                按回车跳到下一处空格，填完后再按回车检查。</p>
+                                点灯泡看词义，再点看首字母和字母数。按回车跳到下一空或检查答案。</p>
                         </details>
                     </div>}
-                    {filling && score && score.correct_count < score.total_count &&
-                        <p className="muted small">错题旁为原文答案。「接近」表示差一个字母，仍计错。</p>}
                     <div key={mode} ref={reading} className="reading-text" role="region" aria-label="短文正文"
                          data-plain={mode === 'reading' && hideHighlights ? 'true' : undefined}
                          style={journal ? {'--reader-size':reader.options.size ? reader.options.size+'px' : undefined,
@@ -582,7 +571,7 @@ export function Practice({id, session}: { id: string; session: Session }) {
                         {filling && <button className="button primary" type="submit"
                                             disabled={busy}>{busy ? '检查中…' : '检查答案'}</button>}
                         {!exam && !focused && hasMeanings && <button className="button subtle" type="button" aria-pressed={hints}
-                                onClick={() => setHints(!hints)}>{hints ? '隐藏提示' : '显示提示'}</button>}
+                                onClick={() => setHints(!hints)}>{hints ? '隐藏全部提示' : '显示全部提示'}</button>}
                         {mode === 'reading' && !journal && <button className="button subtle" type="button" aria-pressed={hideHighlights}
                                                        onClick={() => setHideHighlights(v => !v)}>
                             {hideHighlights ? '显示高亮' : '隐藏高亮'}
@@ -630,8 +619,8 @@ export function Practice({id, session}: { id: string; session: Session }) {
             {!quiz && !exam && !focused && (showHints || past.length > 0) && <aside className="practice-tools">
                 {showHints && <section className="surface">
                     <h2>词义提示</h2>
-                    <ol className="notes">{story.vocabulary.map(({word, meaning}) =>
-                        <li key={word}>{meaning || '暂无释义'}</li>)}</ol>
+                    <ol className="notes">{story.vocabulary.map(entry =>
+                        <li key={entry.word}>{blankHint(entry.word,entry).meaning || '暂无释义'}</li>)}</ol>
                 </section>}
                 {past.length > 0 && <PracticeHistory past={past}/>}
             </aside>}
