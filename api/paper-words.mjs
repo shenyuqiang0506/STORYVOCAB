@@ -24,7 +24,7 @@ async function* submitted(db,session,{scope,ids}) {
     if (!available.length) return;
     const filter = {_id:{$in:available.map(g=>g.paper_id)}};
     const projection = {title:1,edition:1,year:1,exam:1,sheet:1,revision:1,solutions:1};
-    for (const source of scope==='queue' || !scope ? ['public','private','training'] : [scope]) {
+    for (const source of scope==='queue' || scope==='all' || !scope ? ['public','private','training'] : [scope]) {
         const papers = source==='public' ?
             db.collection('exam_papers').find({...filter,state:'published','sheet.0':{$exists:true}},{projection}) :
             source==='private' ? db.collection('private_papers').find({...filter,...mine,ready:true},{projection}) :
@@ -33,7 +33,10 @@ async function* submitted(db,session,{scope,ids}) {
             const id = identity(paper._id,paper.revision);
             const record = history.get(id);
             if (record?.submittedKeys && !record.training && !record.active) {
-                yield {paper,source,id,mistakes:record.questions,keys:record.submittedKeys};
+                // A submitted section unlocks only its own vocabulary, never the rest of the paper.
+                const visible = record.whole ? paper : {...paper,sheet:paper.sheet.filter(s=>
+                    s.questions.every(q=>record.submittedNumbers?.has(q.number)))};
+                yield {paper:visible,source,id,mistakes:record.questions,keys:record.submittedKeys};
             }
         }
     }
@@ -41,7 +44,7 @@ async function* submitted(db,session,{scope,ids}) {
 
 function filters(query) {
     const {scope='public',exam,year,paper,revision} = query;
-    if (!['public','private','training','queue'].includes(scope)) throw badInput('请选择试卷来源。');
+    if (!['all','public','private','training','queue'].includes(scope)) throw badInput('请选择试卷来源。');
     if (exam && (typeof exam!=='string' || !Object.hasOwn(examNames,exam))) throw badInput('请选择考试。');
     if (year && (typeof year!=='string' || !/^(19\d\d|20\d\d|2100)$/.test(year))) throw badInput('请选择年份。');
     if (paper!==undefined || revision!==undefined) {

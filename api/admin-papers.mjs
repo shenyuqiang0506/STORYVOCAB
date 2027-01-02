@@ -67,7 +67,9 @@ export function registerStudentPapers(app, db, authorize) {
         const {images = [], attribution} = paper;
         const detail = await training.detail(req.session, paper, req.query);
         const numbers = new Set(detail.sections.flatMap(section => section.questions.map(q => q.number)));
-        res.json({...paperInfo(paper), attribution, ...detail, images:images.filter(image => numbers.has(image.number))});
+        res.json({...paperInfo(paper), attribution, ...detail,
+            ...(detail.focus && {minutes:undefined,published_count:numbers.size}),
+            images:images.filter(image => numbers.has(image.number))});
     });
 }
 

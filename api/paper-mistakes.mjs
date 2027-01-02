@@ -13,7 +13,7 @@ export function subset(sheet, numbers) {
 // This also covers timeout grading and repeated submit requests without a second write.
 export async function mistakeHistory(db, owner, {includeSubmitted=false}={}) {
     const groups = new Map();
-    const fields = {paper_id:1,revision:1,run:1,submitted_at:1,'score.keys':1,responses:1};
+    const fields = {paper_id:1,revision:1,run:1,focus:1,numbers:1,submitted_at:1,'score.keys':1,responses:1};
     for (const drill of [false,true]) {
         const collection = db.collection(drill ? 'paper_drills' : 'paper_attempts');
         for await (const row of collection.find(owner,{projection:fields})) {
@@ -30,7 +30,11 @@ export async function mistakeHistory(db, owner, {includeSubmitted=false}={}) {
                 if (!drill) group.training = true;
                 continue;
             }
-            if (!drill && includeSubmitted) group.submittedKeys = row.score.keys;
+            if (!drill && includeSubmitted) {
+                Object.assign(group.submittedKeys ??= {},row.score.keys);
+                if (!row.focus) group.whole=true;
+                else for (const n of row.numbers) (group.submittedNumbers ??= new Set()).add(n);
+            }
             const order = row.submitted_at.toISOString() + row._id;
             for (const [n,key] of Object.entries(row.score.keys)) {
                 const selected = row.responses[n];

@@ -1,7 +1,6 @@
 import {cetSamples} from './cet-samples.mjs';
 
-// Editable format examples, never part of the automatically published catalogue.
-// Both levels share the same original text-only listening and careful-reading demos.
+// Original mock papers double as editable import examples. Listening uses a shared text-only demo.
 const listening = [
     ['Questions 1 to 7', [
         'The city pool will close on Monday for repairs to its roof. The work is expected to take two weeks. During this period members can use the school pool free of charge after four in the afternoon. Take your membership card with you. A free bus will leave the library every half hour. For updates, check the city website.',
@@ -64,6 +63,29 @@ const passages = [
     ]]
 ];
 
+const advancedPassages = [
+    ['Passage One', [
+        'A coastal city rewarded its contractors for every tree that survived its first summer. The policy seemed to work. Survival rates climbed, and photographs of newly planted avenues began to appear in the local press. A decade later, however, thermal images showed that the hottest streets had scarcely cooled.',
+        'The contractors had done precisely what the contract encouraged. They had selected compact, drought-resistant varieties that required little attention. Most had been planted on wide verges where roots had room to spread and watering trucks could stop safely. These were also the streets that already enjoyed the shade of mature trees.',
+        'A revised agreement measures how much shade pedestrians gain at noon on previously exposed routes. Because a young tree casts little shade, the city pays part of the fee on planting and the remainder in stages. The arrangement puts a premium on maintenance, an activity the previous contract had effectively treated as someone else’s concern.',
+        ['Why did the original policy initially appear successful?', 'It reduced maintenance costs/It attracted private donations/More trees survived their first summer/Temperatures fell across the city', 'C'],
+        ['What did the thermal images reveal?', 'A limited effect where cooling was most needed/A shortage of watering trucks/A change in the coastline/An error in counting trees', 'A'],
+        ['Why were wide verges attractive to the contractors?', 'They were the hottest locations/They guaranteed public approval/They had no mature trees/They made successful planting easier', 'D'],
+        ['What does the revised agreement reward?', 'The number of varieties planted/Additional shade on exposed routes/The speed of planting/Reductions in pedestrian traffic', 'B'],
+        ['Why is the fee paid in stages?', 'To discourage planting in summer/To cover the cost of publicity/To give contractors a reason to care for trees as they grow/To allow residents to select new varieties', 'C']
+    ]],
+    ['Passage Two', [
+        'During the digitisation of a regional newspaper archive, a librarian noticed that searches for a once prominent local poet returned remarkably few results. The spelling of the poet’s name had been consistent. What had varied was the quality of the paper on which the newspaper was printed.',
+        'Newsprint was scarce during the years in which the poet wrote most frequently. Ink had bled through the thin sheets, and the software that converted images into text routinely confused letters on one side with those on the other. An apparently persuasive account of a writer falling out of public favour had been built on a defect in the search tool.',
+        'The library now displays a sample of page images alongside the search results, including pages on which the software found no match. That may seem an odd service to offer a reader in a hurry. Yet it allows researchers to estimate what a search might have missed before deciding whether an absence is worth explaining.',
+        ['What puzzled the librarian?', 'The varying spelling of a name/A scarcity of results for a well-known poet/The price of digital storage/A missing newspaper collection', 'B'],
+        ['What made the software misread the pages?', 'Writing in the margins/Unfamiliar poetic forms/Frequent changes of typeface/Printing visible through the paper', 'D'],
+        ['What assumption did the discovery undermine?', 'The poet had become less popular/The poet had used a pen name/The archive was privately funded/The newspaper had changed owners', 'A'],
+        ['Why include images of pages with no reported match?', 'To illustrate printing techniques/To display more poems/To help readers assess missed evidence/To replace the search function', 'C'],
+        ['What is the main lesson of the passage?', 'Consider how a record was processed before interpreting a gap/Digitise the newest records first/Use only sources that agree/Measure popularity by publication dates alone', 'A']
+    ]]
+];
+
 const tasks = {
     cet4: [
         'Write an essay of 120 to 180 words on how students can make better use of a campus library.',
@@ -100,7 +122,7 @@ export function cetWholeExample(exam) {
     const [writing,chinese,english] = tasks[exam];
     const title = (exam==='cet4'?'大学英语四级':'大学英语六级')+' · 原创整卷示例';
     const listen = blocks(listening,1);
-    const reading = blocks(passages,46);
+    const reading = blocks(exam==='cet6'?advancedPassages:passages,46);
     const sets = cetSamples.filter(s=>s.exam===exam);
     const source = [title,'Part I Writing (30 minutes)','Directions: '+writing,
         'Part II Listening Comprehension','听力示例提供文字材料，请根据各段内容作答。',listen.source,

@@ -184,8 +184,7 @@ The instructions are clear enough when I am sitting at home. On the bus I often 
 
 export const postgraduateSamples = [firstCloze,firstReading,gaps,ordering,researchHeadings,secondCloze,secondReading,practicalHeadings,correspondences];
 
-// An editable import example for administrators. Unlike the objective practice
-// sets, this needs an explicit publication decision for the reference text.
+// The original English II mock also serves as an editable example for imports.
 export function englishTwoExample() {
     const source = [
         '# 英语（二）',
@@ -212,4 +211,34 @@ export function englishTwoExample() {
         '多年来，我每天都从那面墙前经过两次。如今，每当走在熟悉的路上，我都会想，还有什么是我看惯了却没留意的呢？'
     ].join('\n');
     return {exam:'postgraduate2',title:'考研英语二 · 原创整卷示例',source,answers};
+}
+
+// Reuse the existing English I exercises in a complete paper with original Part C and writing tasks.
+export function englishOneExample() {
+    const lines = [
+        ['A seed library lends packets of seeds to gardeners who agree to return a small share of what they grow.',
+            '种子图书馆把一包包种子借给园艺爱好者，借用者同意把自己收获的一小部分种子还回来。'],
+        ['What makes this arrangement unusual is that the item returned need not be identical to the one borrowed.',
+            '这种安排的特别之处在于，归还的东西不必与借走的完全相同。'],
+        ['As gardeners save seeds from plants that survive a dry summer, the collection gradually adapts to local conditions.',
+            '随着园艺爱好者从熬过干旱夏季的植株上留种，馆藏种子也逐渐适应了当地的环境。'],
+        ['Without a record of where each plant grew, however, it is hard to tell whether its success was due to its variety or to a sheltered spot.',
+            '不过，如果没有每株植物生长地点的记录，就很难判断它长得好究竟是因为品种优良，还是因为生长环境有遮蔽。'],
+        ['The notes that accompany a packet can therefore be as valuable to the next borrower as the seeds themselves.',
+            '因此，对下一位借用者来说，随附的笔记可能与种子本身同样宝贵。']
+    ];
+    const source = [
+        '# 英语（一）', firstCloze.source.replace('完形填空','## Section I Use of English'),
+        '## Section II Reading Comprehension','### Part A',firstReading.source,
+        gaps.source.replace('新题型 ·','### Part B'), '### Part C',
+        ...lines.map(([en],i)=>'('+(46+i)+') <u>'+en+'</u>'),
+        '## Section III Writing','### Part A','51. Directions:',
+        'Write a notice of about 100 words inviting students to a seed exchange. Explain when and where it will be held and what participants should bring. Sign it as Li Ming.',
+        '### Part B','52. Directions:',
+        'Write an essay of 160 to 200 words. Describe the drawing, explain its message and give an example from your own experience.',
+        '图示：两位学生在花园里交换种子。一位把种子装进信封，另一位在信封上画出种植步骤。图下写着“分享经验”。'
+    ].join('\n');
+    const answers = [firstCloze.answers,firstReading.answers,gaps.answers,
+        ...lines.map(([,zh],i)=>(46+i)+'. '+zh)].join('\n');
+    return {exam:'postgraduate1',title:'考研英语一 · 原创整卷示例',source,answers};
 }

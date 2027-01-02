@@ -1,4 +1,5 @@
 import {mistakeBook, selectMistakes, reviewMistake, subset} from './paper-mistakes.mjs';
+import {focusedSections} from './exam-catalog.mjs';
 import {answerNote} from './cet-training.mjs';
 import {trainingPaper} from './training-papers.mjs';
 import {parsePaper} from '../shared/exam-paper.mjs';
@@ -131,6 +132,7 @@ export function paperAttempts(app, db, authorize, published) {
         return paper;
     }
 
+    const activeElsewhere = () => new HttpError(409,'paper_active','本卷有其他作答，请刷新后继续。');
     function register(path,records,drill) {
         const latest = owner => records.findOne(owner, {sort:{run:-1}});
 
@@ -141,22 +143,33 @@ export function paperAttempts(app, db, authorize, published) {
             if (!Number.isInteger(minutes) || minutes < 0 || minutes > 240 || !Number.isSafeInteger(previous) || previous < 0) {
                 throw badInput('请选择不限时或 1 至 240 分钟。');
             }
+            const focus = req.body.focus ?? null;
+            if (drill && (focus!==null || minutes!==0)) throw badInput('错题复练不限时，请按错题选择。');
+            const sections = focusedSections(paper.sheet,focus);
+            // Keep one monotonically increasing run per paper so the existing unique index also
+            // serializes concurrent starts across sections. A retry belongs only to its own scope.
             const current = await settle(records, await latest(owner));
-            if (current && !current.submitted_at) return res.json(view(paper, current));
-            if (current || drill) await requireFinished(owner);
-            if (current?.run === previous + 1) return res.json(view(paper, current));
-            if ((current?.run ?? 0) !== previous) throw stale();
-            if (drill && minutes!==0) throw badInput('错题复练不限时。');
-            const keys = drill ? await selectMistakes(db,owner,req.body.numbers) : objectiveKeys(paper);
+            if (current && !current.submitted_at) {
+                if ((current.focus ?? null)!==focus) throw activeElsewhere();
+                return res.json(view(paper,current));
+            }
+            await requireFinished(owner);
+            const last = (current?.focus ?? null)===focus ? current : await latest({...owner,focus});
+            if (last && (last.previous ?? last.run-1)===previous) return res.json(view(paper,last));
+            if ((last?.run ?? 0)!==previous) throw stale();
+            const numbers = drill ? req.body.numbers : focus ? sections.flatMap(s=>s.questions.map(q=>q.number)) : null;
+            let keys = drill ? await selectMistakes(db,owner,numbers) : objectiveKeys(paper);
+            if (focus) keys = Object.fromEntries(numbers.filter(n=>Object.hasOwn(keys,n)).map(n=>[n,keys[n]]));
             const started_at = new Date();
-            const attempt = {...owner, _id:new ObjectId(), run:previous+1, keys, ...(drill && {numbers:req.body.numbers}), version:0, section:0, responses:{},
+            const attempt = {...owner, _id:new ObjectId(), run:(current?.run ?? 0)+1, previous, keys,
+                ...(focus && {focus}), ...(numbers && {numbers}), version:0, section:0, responses:{},
                 started_at, deadline:minutes ? new Date(+started_at + minutes*60_000) : null};
             try {
                 await records.insertOne(attempt);
             } catch (error) {
                 if (error.code !== 11000) throw error;
                 const existing = await latest(owner);
-                if (!existing) throw stale();
+                if (!existing || (existing.focus ?? null)!==focus || existing.submitted_at) throw stale();
                 return res.json(view(paper, existing));
             }
             await keepHistoryWrite(db, owner.user_id, owner.history_version, records.collectionName, attempt._id);
@@ -181,7 +194,7 @@ export function paperAttempts(app, db, authorize, published) {
             if (current.submitted_at || action === 'check') return res.json(view(paper, current));
             if (!['save','submit'].includes(action)) throw badInput('未知的作答操作。');
             if (version !== current.version) throw stale();
-            const changes = validate(drill ? subset(paper.sheet,current.numbers) : paper.sheet, req.body);
+            const changes = validate(current.numbers ? subset(paper.sheet,current.numbers) : paper.sheet, req.body);
             const submit = action === 'submit';
             if (submit) Object.assign(changes, {
                 submitted_at:new Date(), reason:'manual', score:grade(current.keys, changes.responses)
@@ -209,28 +222,53 @@ export function paperAttempts(app, db, authorize, published) {
                 return {sections:subset(paper.sheet,[number]),mistake};
             }
             const drill = query.drill==='1';
-            const records = drill ? drills : attempts;
-            const current = await settle(records, await records.findOne(owner,{sort:{run:-1}}));
-            if (drill && !current) throw missing();
-            if (current?.submitted_at) await requireFinished(owner);
-            return {sections:drill ? subset(paper.sheet,current.numbers) : paper.sheet,
-                attempt:current ? view(paper,current) : null};
+            if (drill) {
+                const current = await drills.findOne(owner,{sort:{run:-1}});
+                if (!current) throw missing();
+                if (current.submitted_at) await requireFinished(owner);
+                return {sections:subset(paper.sheet,current.numbers),attempt:view(paper,current)};
+            }
+            await expire(owner);
+            const active = await attempts.findOne({...owner,submitted_at:null});
+            // Even an old library link resumes the right draft and never exposes another result.
+            if (active && query.run!==undefined) throw activeElsewhere();
+            const focus = active ? active.focus ?? null : query.focus ?? null;
+            const sections = focusedSections(paper.sheet,focus);
+            const filter = {...owner,focus};
+            const archived = query.run!==undefined;
+            if (archived && !/^[1-9]\d{0,8}$/.test(String(query.run))) throw badInput('请选择有效的作答记录。');
+            const current = active ?? await attempts.findOne({...filter,...(archived && {run:Number(query.run)})},{sort:{run:-1}});
+            if (archived && !current) throw missing();
+            let history;
+            if (current?.submitted_at) {
+                await requireFinished(owner);
+                const neighbor = async (op,sort)=> (await attempts.findOne({...filter,run:{[op]:current.run},submitted_at:{$ne:null}},
+                    {sort:{run:sort},projection:{run:1}}))?.run;
+                const [older,newer] = await Promise.all([neighbor('$lt',-1),neighbor('$gt',1)]);
+                if (older || newer) history = {older,newer};
+            }
+            return {sections, ...(focus && {focus}), ...(history && {history}), attempt:current ? view(paper,current) : null};
         },
         async addProgress(session, items) {
             if (!items.length) return;
             const filter = {$or:items.map(paper=>scope(session,paper))};
+            await expire(filter);
             const rows = await attempts.aggregate([
-                {$match:filter},
-                {$sort:{paper_id:1,revision:1,run:-1}},
-                {$group:{_id:'$paper_id', submitted:{$first:'$submitted_at'}, deadline:{$first:'$deadline'}}}
+                {$match:filter},{$sort:{run:-1}},
+                {$group:{_id:{id:'$paper_id',focus:{$ifNull:['$focus',null]}},submitted:{$first:'$submitted_at'}}}
             ]).toArray();
-            const progress = new Map(rows.map(({_id, submitted, deadline}) => [
-                String(_id), submitted || (deadline && deadline<=new Date()) ? 'submitted' : 'active'
-            ]));
-            for await (const row of drills.find({...filter,submitted_at:null},{projection:{paper_id:1}})) {
-                progress.set(String(row.paper_id),'drilling');
+            const progress = new Map(items.map(item=>[String(item._id),item]));
+            for (const item of items) item.progress=null;
+            for (const {_id:{id,focus},submitted} of rows) {
+                const item = progress.get(String(id));
+                if (!submitted) {
+                    item.progress='active';
+                    item.activeFocus=focus;
+                } else if (!item.progress && (item.focus ?? null)===focus) item.progress='submitted';
             }
-            for (const item of items) item.progress = progress.get(String(item._id)) ?? null;
+            for await (const row of drills.find({...filter,submitted_at:null},{projection:{paper_id:1}})) {
+                progress.get(String(row.paper_id)).progress='drilling';
+            }
         }
     };
 }
